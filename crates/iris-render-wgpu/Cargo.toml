@@ -1,0 +1,20 @@
+[package]
+name = "iris-render-wgpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+iris-core = { path = "../iris-core" }
+iris-fonts = { path = "../iris-fonts" }
+iris-gpu-api = { path = "../iris-gpu-api" }
+iris-render-api = { path = "../iris-render-api" }
+wgpu = { workspace = true }
+winit = { workspace = true }
+egui = { workspace = true }
+egui-wgpu = { workspace = true }
+egui-winit = { workspace = true }
+bytemuck = { workspace = true }
+pollster = { workspace = true }
+log = { workspace = true }

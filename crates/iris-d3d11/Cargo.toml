@@ -1,0 +1,19 @@
+[package]
+name = "iris-d3d11"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+iris-core = { path = "../iris-core" }
+iris-fonts = { path = "../iris-fonts" }
+iris-render-api = { path = "../iris-render-api" }
+egui = { workspace = true }
+egui-winit = { workspace = true }
+winit = { workspace = true }
+bytemuck = { workspace = true }
+log = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }

@@ -1,0 +1,106 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build D3D11-only release
+        run: cargo build --release -p irispick --no-default-features
+      - name: Fetch pinned OCR models
+        run: python scripts/fetch-ocr-models.py --dest dist/ocr/ppocrv6-small
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item target/release/irispick.exe dist/irispick.exe
+          Copy-Item LICENSE dist/LICENSE
+          Copy-Item CREDIT.md dist/CREDIT.md
+          Copy-Item crates/iris-fonts/assets/LICENSE-tabler-icons.txt dist/LICENSE-tabler-icons.txt
+          if (-not (Test-Path dist/ocr/ppocrv6-small/det.onnx)) { throw "OCR models missing from dist" }
+          if (-not (Test-Path dist/ocr/ppocrv6-small/PaddleOCR-LICENSE.txt)) { throw "PaddleOCR license missing from dist" }
+          Compress-Archive -Path dist/* -DestinationPath "IrisPick-${{ github.ref_name }}-windows-x64.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: IrisPick-${{ github.ref_name }}-windows-x64
+          path: IrisPick-${{ github.ref_name }}-windows-x64.zip
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch pinned OCR models
+        run: python3 scripts/fetch-ocr-models.py
+      - name: Build and bundle
+        env:
+          # No signing certificate in CI; ad-hoc signature (TCC re-grant needed).
+          CODESIGN_IDENTITY: "-"
+        run: sh scripts/bundle-macos.sh target/IrisPick.app
+      - name: Verify macOS app bundle
+        run: |
+          test -x target/IrisPick.app/Contents/MacOS/irispick
+          test -f target/IrisPick.app/Contents/Resources/IrisPick.icns
+          test -f target/IrisPick.app/Contents/Resources/LICENSE
+          test -f target/IrisPick.app/Contents/Resources/CREDIT.md
+          test -f target/IrisPick.app/Contents/Resources/LICENSE-tabler-icons.txt
+          test -f target/IrisPick.app/Contents/Resources/ocr/ppocrv6-small/det.onnx
+          plutil -lint target/IrisPick.app/Contents/Info.plist
+          rm -rf target/verify.iconset
+          iconutil -c iconset target/IrisPick.app/Contents/Resources/IrisPick.icns -o target/verify.iconset
+          test -f target/verify.iconset/icon_512x512@2x.png
+          codesign --verify --deep --strict --verbose=2 target/IrisPick.app
+      - name: Package
+        run: |
+          arch=$(printf '%s' "${RUNNER_ARCH}" | tr '[:upper:]' '[:lower:]')
+          rm -f "IrisPick-${{ github.ref_name }}-macos-${arch}.dmg"
+          hdiutil create -volname "IrisPick ${{ github.ref_name }}" -srcfolder target/IrisPick.app -ov -format UDZO "IrisPick-${{ github.ref_name }}-macos-${arch}.dmg"
+      - name: Verify packaged app permissions
+        run: |
+          arch=$(printf '%s' "${RUNNER_ARCH}" | tr '[:upper:]' '[:lower:]')
+          mount=target/verify-dmg
+          rm -rf "$mount"
+          mkdir -p "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "IrisPick-${{ github.ref_name }}-macos-${arch}.dmg"
+          test -x "$mount/IrisPick.app/Contents/MacOS/irispick"
+          test -f "$mount/IrisPick.app/Contents/Resources/IrisPick.icns"
+          test -f "$mount/IrisPick.app/Contents/Resources/LICENSE"
+          test -f "$mount/IrisPick.app/Contents/Resources/CREDIT.md"
+          test -f "$mount/IrisPick.app/Contents/Resources/LICENSE-tabler-icons.txt"
+          test -f "$mount/IrisPick.app/Contents/Resources/ocr/ppocrv6-small/det.onnx"
+          codesign --verify --deep --strict --verbose=2 "$mount/IrisPick.app"
+          hdiutil detach "$mount" || hdiutil detach -force "$mount"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: IrisPick-${{ github.ref_name }}-macos
+          path: IrisPick-${{ github.ref_name }}-macos-*.dmg
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 \
+            || gh release create "${GITHUB_REF_NAME}" --generate-notes
+          gh release upload "${GITHUB_REF_NAME}" dist/* --clobber

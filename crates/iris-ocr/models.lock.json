@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "ppocrv6-small",
+  "name": "PP-OCRv6 small (det + rec)",
+  "license": "Apache-2.0",
+  "source": "https://huggingface.co/PaddlePaddle",
+  "files": {
+    "det": {
+      "file": "det.onnx",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx",
+      "bytes": 9880512,
+      "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+    },
+    "rec": {
+      "file": "rec.onnx",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+      "bytes": 21159378,
+      "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+    },
+    "dict": {
+      "file": "dict.txt",
+      "bundled": true,
+      "source": "crates/iris-ocr/assets/ppocrv6_small_dict.txt",
+      "note": "PostProcess.character_dict of the official PP-OCRv6_small_rec inference.yml; one scalar per line; space class appended by the CTC decoder",
+      "bytes": 74947,
+      "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
+    }
+  }
+}

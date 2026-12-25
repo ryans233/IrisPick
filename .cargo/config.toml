@@ -1,0 +1,10 @@
+# IrisPick's macOS app targets macOS 26+ (Info.plist LSMinimumSystemVersion).
+# The prebuilt static ONNX Runtime libraries used by ort-sys contain CoreML
+# objects built for macOS 13.4 and reference Clang's
+# ___isPlatformVersionAtLeast. Match the deployment target and explicitly link
+# Apple's compiler runtime so the final macOS binary links cleanly.
+[env]
+MACOSX_DEPLOYMENT_TARGET = { value = "26.0", force = true }
+
+[target.'cfg(target_vendor = "apple")']
+rustflags = ["-C", "link-arg=-fapple-link-rtlib"]

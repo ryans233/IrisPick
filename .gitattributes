@@ -1,0 +1,6 @@
+# Keep the repository canonical form LF on every platform.
+* text=auto eol=lf
+
+# FXC bytecode must never be line-ending normalized.
+*.cso binary
+*.png binary

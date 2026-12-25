@@ -1,0 +1,93 @@
+# Diagnostics and probes
+
+All probes are self-contained CLI entry points and exit without opening the
+resident app unless noted.
+
+```sh
+# Adapters, surface formats, colour spaces, HDR display metadata
+cargo run -p irispick -- --hdr-probe
+
+# Capture the cursor monitor and print format/stride/centre pixel + curve
+cargo run -p irispick -- --capture-probe
+cargo run -p irispick -- --capture-probe --at-x 600 --at-y 401
+cargo run -p irispick -- --capture-probe --repeat 5
+
+# Capture via the shared-texture path and import into wgpu (requires the
+# default wgpu-backend feature; on macOS, Screen Recording permission)
+cargo run -p irispick -- --zero-copy-probe
+
+# Detect the window/UI element under the cursor or an explicit physical pixel
+cargo run -p irispick -- --ui-element-probe
+cargo run -p irispick -- --ui-element-probe --at-x 600 --at-y 401
+cargo run -p irispick -- --ui-element-probe --element-query parent --element-steps 8
+
+# Effective tone-map settings, app curve path, and existence of app.json
+cargo run -p irispick -- --tonemap
+cargo run -p irispick -- --save-tonemap
+
+# Seed a demo annotation on a synthetic overlay for pipeline verification
+cargo run -p irispick -- --overlay --synthetic-frame --demo
+
+# About/settings windows and backend selection
+cargo run -p irispick -- --about --win-backend d3d11
+cargo run -p irispick -- --settings --win-backend wgpu
+
+# Compare both backends with the same synthetic frame or annotation set
+cargo run -p irispick -- --renderer-diff
+cargo run -p irispick -- --annotation-probe
+
+# Comparable benchmark using a synthetic frame
+cargo run -p irispick -- --bench --synthetic-frame --bench-cycles 2
+cargo run -p irispick -- --bench --synthetic-frame --bench-cycles 2 --win-backend wgpu
+
+# Inspect PNG header/chunk facts (bit depth, cICP, sRGB, pHYs)
+cargo run -p irispick -- --inspect PATH
+
+# Force the 8-bit SDR capture path on an HDR display
+IRISPICK_FORCE_SDR=1 cargo run -p irispick -- --capture-probe --repeat 3
+
+# Deterministic manual save target (skips the file dialog)
+IRISPICK_SAVE_PATH="$TEMP/iris-e2e/shot.png" cargo run -p irispick
+
+# Quick save without a dialog; variables and conflicts resolve from env
+IRISPICK_SAVE_QUICK_PATH="$TEMP/iris-e2e/quick_$yyyy-MM-dd_HH-mm-ss$.png" \
+  IRISPICK_SAVE_ON_CONFLICT=suffix cargo run -p irispick
+
+# OCR probe (requires fetched models)
+cargo run -p irispick -- --ocr-probe --ocr-file PATH --ocr-json
+
+# Pin crop regression path (synthetic readback, no need to keep the app open)
+cargo run -p irispick -- --pin-crop-probe --win-backend d3d11
+cargo run -p irispick -- --pin-crop-probe --win-backend wgpu
+
+# Unattended pin probes
+cargo run -p irispick -- --pin-text "probe" --pin-auto-exit 2 --win-backend d3d11
+cargo run -p irispick -- --pin-file PATH --pin-auto-exit 2 --win-backend wgpu
+
+# macOS synthetic overlay without Screen Recording permission
+cargo run -p irispick -- --overlay --synthetic-frame --demo
+```
+
+`--pin-crop-probe` reads back a synthetic selection crop exactly as the **Pin**
+button does. `--pin-auto-exit SECS` closes pin probes automatically.
+
+## Logs and measurements
+
+`RUST_LOG=info` enables lifecycle logs. The resident logs
+`screenshot end-to-end: X ms` when the first overlay frame is presented; the
+interval starts when the request reaches the app and includes dispatch,
+capture, GPU initialization and upload. Older phase logs remain for diagnosis
+but overlap on the cold path, so do not sum them.
+
+`--capture-probe` prints the raw scRGB value and the `#RRGGBB` produced by the
+same `ToneMapSettings` used by the GPU pass. It uses the CPU readback path;
+`--zero-copy-probe` exercises shared-texture import. On macOS both require
+Screen Recording permission; without it they print
+`screen capture permission denied`.
+
+`--renderer-diff` and `--annotation-probe` compare the two backends. Box-blur
+intermediates can differ by up to 9/255 in 8-bit output because of FP16
+rounding; preview-vs-commit parity is checked for mosaic/blur/masked-mosaic.
+
+The measurement references and provenance for optimization work are in
+[`CREDIT.md`](../CREDIT.md).

@@ -1,0 +1,18 @@
+[package]
+name = "iris-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+iris-i18n = { path = "../iris-i18n" }
+half = { workspace = true }
+tiny-skia = { workspace = true }
+cosmic-text = { workspace = true }
+swash = { workspace = true }
+png = { workspace = true }
+image = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }

@@ -1,0 +1,21 @@
+[package]
+name = "iris-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+iris-core = { path = "../iris-core" }
+iris-config = { path = "../iris-config" }
+iris-i18n = { path = "../iris-i18n" }
+iris-element = { path = "../iris-element" }
+iris-fonts = { path = "../iris-fonts" }
+iris-ocr = { path = "../iris-ocr" }
+iris-platform = { path = "../iris-platform" }
+iris-render-api = { path = "../iris-render-api" }
+winit = { workspace = true }
+egui = { workspace = true }
+log = { workspace = true }
+rfd = { workspace = true }
+rqrr = { workspace = true }

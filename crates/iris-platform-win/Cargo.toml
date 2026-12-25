@@ -1,0 +1,29 @@
+[package]
+name = "iris-platform-win"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["wgpu-backend"]
+# The Windows default backend is D3D11; release builds drop wgpu/DX12 with
+# `--no-default-features` (no wgpu crate, importer or DX12 stack).
+wgpu-backend = ["dep:wgpu", "iris-gpu-api/wgpu"]
+
+[dependencies]
+iris-core = { path = "../iris-core" }
+iris-config = { path = "../iris-config" }
+iris-i18n = { path = "../iris-i18n" }
+iris-element = { path = "../iris-element" }
+iris-gpu-api = { path = "../iris-gpu-api", default-features = false }
+iris-platform = { path = "../iris-platform" }
+wgpu = { workspace = true, optional = true }
+winit = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+chrono = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }
+windows-future = { workspace = true }

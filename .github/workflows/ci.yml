@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build --workspace
+      - run: cargo check -p irispick --no-default-features
+      - uses: actions/upload-artifact@v7
+        with:
+          name: irispick-${{ runner.os }}-${{ runner.arch }}-debug
+          path: target/debug/irispick.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build --workspace
+      - name: Fetch pinned OCR models
+        run: python3 scripts/fetch-ocr-models.py
+      - name: Build macOS app bundle (ad-hoc signed)
+        env:
+          CODESIGN_IDENTITY: "-"
+        run: sh scripts/bundle-macos.sh target/IrisPick.app
+      - name: Verify macOS app bundle
+        run: |
+          test -x target/IrisPick.app/Contents/MacOS/irispick
+          test -f target/IrisPick.app/Contents/Resources/IrisPick.icns
+          test -f target/IrisPick.app/Contents/Resources/LICENSE
+          test -f target/IrisPick.app/Contents/Resources/CREDIT.md
+          test -f target/IrisPick.app/Contents/Resources/LICENSE-tabler-icons.txt
+          test -f target/IrisPick.app/Contents/Resources/ocr/ppocrv6-small/det.onnx
+          plutil -lint target/IrisPick.app/Contents/Info.plist
+          rm -rf target/verify.iconset
+          iconutil -c iconset target/IrisPick.app/Contents/Resources/IrisPick.icns -o target/verify.iconset
+          test -f target/verify.iconset/icon_512x512@2x.png
+          codesign --verify --deep --strict --verbose=2 target/IrisPick.app
+      - name: Package macOS app
+        run: |
+          arch=$(printf '%s' "${RUNNER_ARCH}" | tr '[:upper:]' '[:lower:]')
+          rm -f "IrisPick-macOS-${arch}.dmg"
+          hdiutil create -volname IrisPick -srcfolder target/IrisPick.app -ov -format UDZO "IrisPick-macOS-${arch}.dmg"
+      - name: Verify packaged app permissions
+        run: |
+          arch=$(printf '%s' "${RUNNER_ARCH}" | tr '[:upper:]' '[:lower:]')
+          mount=target/verify-dmg
+          rm -rf "$mount"
+          mkdir -p "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "IrisPick-macOS-${arch}.dmg"
+          test -x "$mount/IrisPick.app/Contents/MacOS/irispick"
+          test -f "$mount/IrisPick.app/Contents/Resources/IrisPick.icns"
+          test -f "$mount/IrisPick.app/Contents/Resources/LICENSE"
+          test -f "$mount/IrisPick.app/Contents/Resources/CREDIT.md"
+          test -f "$mount/IrisPick.app/Contents/Resources/LICENSE-tabler-icons.txt"
+          test -f "$mount/IrisPick.app/Contents/Resources/ocr/ppocrv6-small/det.onnx"
+          codesign --verify --deep --strict --verbose=2 "$mount/IrisPick.app"
+          hdiutil detach "$mount" || hdiutil detach -force "$mount"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: IrisPick-macOS-${{ runner.arch }}-app
+          path: IrisPick-macOS-*.dmg
+          if-no-files-found: error

@@ -1,0 +1,13 @@
+[package]
+name = "iris-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+iris-i18n = { path = "../iris-i18n" }
+iris-core = { path = "../iris-core" }
+iris-element = { path = "../iris-element" }
+winit = { workspace = true }
+thiserror = { workspace = true }

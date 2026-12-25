@@ -1,0 +1,37 @@
+[package]
+name = "iris-platform-mac"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+iris-core = { path = "../iris-core" }
+iris-config = { path = "../iris-config" }
+iris-i18n = { path = "../iris-i18n" }
+iris-element = { path = "../iris-element" }
+iris-gpu-api = { path = "../iris-gpu-api" }
+iris-platform = { path = "../iris-platform" }
+wgpu = { workspace = true }
+winit = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+chrono = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+objc2-screen-capture-kit = "0.3.2"
+objc2-metal = { version = "0.3.2", features = ["objc2-io-surface"] }
+objc2-quartz-core = "0.3.2"
+objc2-io-surface = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-core-media = "0.3.2"
+objc2-core-video = { version = "0.3.2", features = ["objc2-io-surface"] }
+block2 = "0.6"
+dispatch2 = "0.3"
+libc = "0.2"
+global-hotkey = "0.10"
+objc2-application-services = "0.3.2"

@@ -1,0 +1,36 @@
+[package]
+name = "irispick"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "irispick"
+path = "src/main.rs"
+
+[features]
+default = ["wgpu-backend"]
+# Windows release builds use `--no-default-features` for a D3D11-only binary.
+wgpu-backend = ["iris-render/wgpu-backend", "iris-native/wgpu-backend"]
+
+[dependencies]
+iris-config = { path = "../../crates/iris-config" }
+iris-core = { path = "../../crates/iris-core" }
+iris-i18n = { path = "../../crates/iris-i18n" }
+iris-element = { path = "../../crates/iris-element" }
+iris-native = { path = "../../crates/iris-native", default-features = false }
+iris-ocr = { path = "../../crates/iris-ocr" }
+iris-platform = { path = "../../crates/iris-platform" }
+iris-render = { path = "../../crates/iris-render", default-features = false }
+iris-ui = { path = "../../crates/iris-ui" }
+winit = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }
+rfd = { workspace = true }
+serde_json = { workspace = true }
+
+[build-dependencies]
+embed-resource = { workspace = true }

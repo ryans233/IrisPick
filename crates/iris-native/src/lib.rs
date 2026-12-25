@@ -1,0 +1,191 @@
+//! Target-specific composition root for the native backends.
+//!
+//! Keeps every `cfg(windows)` / `cfg(target_os = "macos")` choice in one crate
+//! so the application entry point and the resident lifecycle are platform-free.
+
+pub use iris_platform::{AppEvent, AppService};
+
+use iris_platform::{CaptureError, Platform};
+
+use std::sync::Arc;
+
+use iris_element::UiElementDetector;
+use iris_gpu_api::SharedTextureImporter;
+
+#[cfg(all(windows, feature = "wgpu-backend"))]
+pub fn importer() -> Arc<dyn SharedTextureImporter> {
+    iris_platform_win::importer()
+}
+
+/// D3D11-only Windows builds never call `SharedTextureImporter::import`; the
+/// host is handed an empty implementation so the composition-root signature
+/// stays backend-neutral.
+#[cfg(all(windows, not(feature = "wgpu-backend")))]
+pub fn importer() -> Arc<dyn SharedTextureImporter> {
+    struct NoWgpuImporter;
+    impl SharedTextureImporter for NoWgpuImporter {}
+    Arc::new(NoWgpuImporter)
+}
+
+#[cfg(target_os = "macos")]
+pub fn importer() -> Arc<dyn SharedTextureImporter> {
+    iris_platform_mac::importer()
+}
+
+#[cfg(windows)]
+pub fn cursor_position() -> Option<(i32, i32)> {
+    iris_platform_win::cursor_position().map(|point| (point.x, point.y))
+}
+
+#[cfg(target_os = "macos")]
+pub fn cursor_position() -> Option<(i32, i32)> {
+    iris_platform_mac::cursor_physical()
+}
+
+#[cfg(windows)]
+pub fn ui_detector() -> Arc<dyn UiElementDetector> {
+    Arc::new(iris_platform_win::ui_detect::WindowsUiDetector::new())
+}
+
+#[cfg(target_os = "macos")]
+pub fn ui_detector() -> Arc<dyn UiElementDetector> {
+    Arc::new(iris_platform_mac::ui_detect::MacUiDetector::new())
+}
+
+/// Construct the one platform-independent OCR service for the process.
+///
+/// This owns only a worker thread; the model and ONNX Runtime sessions are
+/// loaded lazily on the first OCR request, and released after the idle timeout.
+pub fn ocr_service() -> Arc<iris_ocr::OcrService> {
+    Arc::new(iris_ocr::OcrService::new(
+        iris_ocr::OcrServiceConfig::from_env(),
+    ))
+}
+
+/// Preferred system language as a locale tag. The app resolves a supported
+/// UI language from it and falls back to English when none matches.
+#[cfg(windows)]
+pub fn system_locale() -> Option<String> {
+    iris_platform_win::system_locale()
+}
+
+/// Preferred system language as a locale tag.
+#[cfg(target_os = "macos")]
+pub fn system_locale() -> Option<String> {
+    iris_platform_mac::system_locale()
+}
+
+/// Locale fallback for targets without a native language query.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn system_locale() -> Option<String> {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()))
+        .filter(|value| value != "C" && value != "POSIX")
+}
+
+#[cfg(windows)]
+pub fn platform() -> Result<Platform, CaptureError> {
+    iris_platform_win::platform()
+}
+
+#[cfg(target_os = "macos")]
+pub fn platform() -> Result<Platform, CaptureError> {
+    iris_platform_mac::platform()
+}
+
+#[cfg(windows)]
+pub fn start_service(
+    on_event: impl Fn(AppEvent) + Send + Sync + 'static,
+    hotkeys: iris_config::HotkeySettings,
+) -> Result<Box<dyn AppService>, String> {
+    Ok(Box::new(iris_platform_win::tray::PlatformService::start(
+        on_event, hotkeys,
+    )?))
+}
+
+#[cfg(target_os = "macos")]
+pub fn start_service(
+    on_event: impl Fn(AppEvent) + Send + Sync + 'static,
+    hotkeys: iris_config::HotkeySettings,
+) -> Result<Box<dyn AppService>, String> {
+    Ok(Box::new(
+        iris_platform_mac::service::PlatformService::start(on_event, hotkeys)?,
+    ))
+}
+
+#[cfg(windows)]
+pub fn init_process() {
+    iris_platform_win::init_dpi_awareness();
+}
+
+#[cfg(target_os = "macos")]
+pub fn init_process() {
+    iris_platform_mac::init_process();
+}
+
+#[cfg(windows)]
+pub fn trim_working_set() {
+    iris_platform_win::trim_working_set();
+}
+
+#[cfg(target_os = "macos")]
+pub fn trim_working_set() {
+    iris_platform_mac::trim_working_set();
+}
+
+#[cfg(windows)]
+pub fn acquire_single_instance() -> bool {
+    iris_platform_win::tray::acquire_single_instance()
+}
+
+#[cfg(target_os = "macos")]
+pub fn acquire_single_instance() -> bool {
+    iris_platform_mac::acquire_single_instance()
+}
+
+#[cfg(windows)]
+pub fn signal_existing_instance() {
+    iris_platform_win::tray::signal_existing_instance();
+}
+
+#[cfg(target_os = "macos")]
+pub fn signal_existing_instance() {
+    iris_platform_mac::signal_existing_instance();
+}
+
+/// Whether launching the resident app at user login is currently enabled.
+#[cfg(windows)]
+pub fn launch_at_login_enabled() -> Result<bool, String> {
+    iris_platform_win::startup::launch_at_login_enabled()
+}
+
+/// Whether launching the resident app at user login is currently enabled.
+#[cfg(target_os = "macos")]
+pub fn launch_at_login_enabled() -> Result<bool, String> {
+    iris_platform_mac::startup::launch_at_login_enabled()
+}
+
+/// Other targets have no startup integration yet.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn launch_at_login_enabled() -> Result<bool, String> {
+    Ok(false)
+}
+
+/// Enable or disable launching the resident app at user login.
+#[cfg(windows)]
+pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
+    iris_platform_win::startup::set_launch_at_login(enabled)
+}
+
+/// Enable or disable launching the resident app at user login.
+#[cfg(target_os = "macos")]
+pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
+    iris_platform_mac::startup::set_launch_at_login(enabled)
+}
+
+/// Other targets have no startup integration yet.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn set_launch_at_login(_enabled: bool) -> Result<(), String> {
+    Err(iris_i18n::t("Launch at login is not supported on this platform.").to_string())
+}

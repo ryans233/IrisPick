@@ -1,0 +1,19 @@
+[package]
+name = "iris-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["wgpu-backend"]
+# Windows release builds drop wgpu/DX12 by building without default features.
+wgpu-backend = ["dep:iris-render-wgpu", "iris-gpu-api/wgpu"]
+
+[dependencies]
+iris-gpu-api = { path = "../iris-gpu-api", default-features = false }
+iris-render-api = { path = "../iris-render-api" }
+iris-render-wgpu = { path = "../iris-render-wgpu", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+iris-d3d11 = { path = "../iris-d3d11" }

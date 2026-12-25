@@ -1,0 +1,94 @@
+[profile.dev]
+# A desktop app: even the debug build should feel responsive (colour math,
+# PNG compression and readback dominate otherwise).
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+# Compact, fast-starting binary; the screenshot hot path is capture/GPU
+# bound, so the only cost is a slightly longer release build.
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[profile.release.build-override]
+# `.cargo/config.toml` forces MACOSX_DEPLOYMENT_TARGET for the ONNX Runtime
+# static libraries. With that env set, rustc/ld emits stripped proc-macro
+# dylibs with a malformed LINKEDIT string pool, so rustc cannot dlopen them
+# ("can't find crate for *_derive"). Keep build-time host artifacts unstripped;
+# the final target binary still strips via the release profile above.
+strip = "none"
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/iris-core",
+    "crates/iris-config",
+    "crates/iris-d3d11",
+    "crates/iris-element",
+    "crates/iris-fonts",
+    "crates/iris-gpu-api",
+    "crates/iris-i18n",
+    "crates/iris-native",
+    "crates/iris-ocr",
+    "crates/iris-platform",
+    "crates/iris-platform-win",
+    "crates/iris-platform-mac",
+    "crates/iris-render",
+    "crates/iris-render-api",
+    "crates/iris-render-wgpu",
+    "crates/iris-ui",
+    "apps/irispick",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+
+[workspace.dependencies]
+wgpu = "30.0.2"
+winit = "0.30.13"
+egui = { version = "0.37.0", features = ["default_fonts"] }
+egui-wgpu = "0.37.0"
+egui-winit = "0.37.0"
+windows = { version = "0.62.2", features = [
+  "Foundation", "Globalization", "Graphics", "Graphics_Capture", "Graphics_DirectX_Direct3D11",
+  "Graphics_Imaging", "Media", "Media_Ocr", "Storage", "Storage_Streams",
+  "Win32_Devices_Display", "Win32_Foundation", "Win32_Globalization",
+  "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
+  "Win32_Security",
+  "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_ProcessStatus",
+  "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Ole",
+  "Win32_System_Variant",
+  "Win32_UI_Accessibility",
+  "Win32_System_WinRT", "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+  "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+bytemuck = { version = "1", features = ["derive"] }
+half = { version = "2", features = ["bytemuck"] }
+pollster = "0.4"
+tiny-skia = "0.12"
+cosmic-text = "0.19"
+swash = "0.2.10"
+png = "0.18.1"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4.5", features = ["derive"] }
+log = "0.4"
+env_logger = "0.11"
+thiserror = "2"
+anyhow = "1"
+rqrr = { version = "0.11", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+windows-future = "0.3"
+embed-resource = "3.0.12"
