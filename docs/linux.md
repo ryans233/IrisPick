@@ -18,7 +18,9 @@ On GNOME, the first capture prompts through the `ScreenCast` portal (keep
 **Remember this selection** checked), and the first overlay asks to allow
 inhibiting shortcuts. Approve each once and keep the packaged
 `io.github.irispick.IrisPick.desktop` installed; GNOME stores both grants per
-app id and reuses them for later screenshots.
+app id and reuses them for later screenshots. Every capture path, including
+one-shot CLI probes, registers the same app id with the portal so an occasional
+probe does not replace the saved ScreenCast grant with an anonymous one.
 
 Common across supported Wayland compositors:
 

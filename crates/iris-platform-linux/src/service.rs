@@ -276,6 +276,16 @@ fn action_from_shortcut_id(id: &str) -> Option<AppEvent> {
     }
 }
 
+/// Register this process with the right `app_id` so every portal request shares
+/// the app's stored permissions and ScreenCast restore token.
+pub(crate) async fn register_host_portal_app() {
+    if let Ok(app_id) = APP_ID.parse::<ashpd::AppID>()
+        && let Err(err) = ashpd::register_host_app(app_id).await
+    {
+        log::debug!("host portal registry register({APP_ID}) skipped: {err}");
+    }
+}
+
 async fn run_global_shortcuts(
     callback: Callback,
     hotkeys: HotkeySettings,
@@ -283,11 +293,7 @@ async fn run_global_shortcuts(
 ) {
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 
-    if let Ok(app_id) = APP_ID.parse::<ashpd::AppID>()
-        && let Err(err) = ashpd::register_host_app(app_id).await
-    {
-        log::debug!("host portal registry register({APP_ID}) skipped: {err}");
-    }
+    register_host_portal_app().await;
 
     let portal = match GlobalShortcuts::new().await {
         Ok(portal) => portal,

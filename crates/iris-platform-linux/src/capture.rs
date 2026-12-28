@@ -2079,6 +2079,7 @@ async fn capture_portal_screencast(monitor: &MonitorInfo) -> Result<CapturedFram
     use ashpd::desktop::PersistMode;
     use ashpd::desktop::screencast::{CursorMode, Screencast, SourceType};
 
+    crate::service::register_host_portal_app().await;
     let proxy = Screencast::new()
         .await
         .map_err(|err| CaptureError::Backend(format!("screencast proxy: {err}")))?;
@@ -2230,6 +2231,7 @@ fn crop_rgba_to_monitor(
 async fn capture_portal_screenshot(monitor: &MonitorInfo) -> Result<CapturedFrame, CaptureError> {
     use ashpd::desktop::screenshot::Screenshot;
 
+    crate::service::register_host_portal_app().await;
     let response = Screenshot::request()
         .interactive(false)
         .modal(false)
