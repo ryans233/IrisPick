@@ -22,7 +22,8 @@ app id and reuses them for later screenshots.
 
 Common across supported Wayland compositors:
 
-- **HDR display metadata**: queried via `wp-color-management-v1`. FP16 linear scRGB capture is only enabled when the compositor reports `ExtLinear` + sRGB/BT.709 primaries; PQ (`St2084Pq`), HLG, and wide-gamut outputs degrade to compositor-tonemapped 8-bit sRGB to avoid brightness/color errors.
+- **HDR capture**: display metadata is queried via `wp-color-management-v1`. Direct Wayland DMA-BUF capture uses FP16 linear scRGB when the compositor reports `ExtLinear` + sRGB/BT.709 primaries. On GNOME, PQ/BT.2020 displays are captured through the `ScreenCast` portal: IrisPick connects to the PipeWire stream natively, requests `xBGR_210LE` DMA-BUF frames, and decodes PQ/BT.2020 to linear scRGB before tone mapping. HLG or other wide-gamut direct-capture outputs degrade to compositor-tonemapped 8-bit sRGB rather than misinterpreting code values.
+- **HDR default curve**: peak and full-frame luminance come from the connector's CTA-861 HDR Static Metadata in EDID (matching Windows DXGI defaults), falling back to 1000 nits when absent.
 - **Keyboard shortcut inhibition**: `zwp_keyboard_shortcuts_inhibit_manager_v1` keeps `Esc`, `Tab`, and modifier chords routed to the overlay while active.
 - **Persistent clipboard**: `ext-data-control-v1` / `wlr-data-control-unstable-v1` via `wl-clipboard-rs` (with a one-shot helper subprocess when not running as a daemon), falling back to `arboard`.
 - **System tray**: `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`.

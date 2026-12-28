@@ -116,8 +116,9 @@ operation hints, smooth sampling and guide color are also configurable there.
 On an HDR display, IrisPick captures the full HDR range and converts it to SDR
 while displaying the overlay. All exported and copied images are 8-bit sRGB.
 Default curve settings leave SDR content unchanged — desktop white stays
-`#FFFFFF`. HDR capture is available on Windows and on Apple Silicon Macs; Intel
-Macs use SDR.
+`#FFFFFF`. HDR capture is available on Windows, on Apple Silicon Macs, and on
+Linux GNOME sessions using the ScreenCast portal (PQ/BT.2020 displays); Intel
+Macs and other Linux compositors use SDR capture.
 
 Press `H` (configurable) or click the sliders button to open the live
 `HDR → SDR curve` panel. Every slider re-runs the same tone-map pass on the

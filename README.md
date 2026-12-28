@@ -35,7 +35,8 @@ later shots.
 
 Default settings leave SDR content unchanged — normal white stays white — and
 all copied or saved images are standard sRGB files. HDR capture is available on
-Windows and on Apple Silicon Macs.
+Windows, on Apple Silicon Macs, and on Linux GNOME sessions (via the ScreenCast
+portal).
 
 ### Local OCR, directly on the screenshot
 

@@ -29,8 +29,10 @@ ashpd = { version = "0.11", default-features = false, features = ["async-std", "
 async-channel = "2.5"
 futures-lite = "2"
 futures-util = { version = "0.3", default-features = false }
+half = { workspace = true }
 libc = "0.2"
 percent-encoding = "2"
+pipewire = { version = "0.10", features = ["v0_3_33"] }
 rfd = { workspace = true }
 serde_json = { workspace = true }
 url = "2"

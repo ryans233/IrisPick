@@ -42,6 +42,7 @@
           pkgs.vulkan-loader
           pkgs.libGL
           pkgs.fontconfig.lib
+          pkgs.pipewire
           pkgs.stdenv.cc.cc.lib
           (pkgs.libx11 or pkgs.xorg.libX11)
           (pkgs.libxcursor or pkgs.xorg.libXcursor)
@@ -101,6 +102,7 @@
             pkgs.pkg-config
           ]
           ++ pkgs.lib.optionals isLinux [
+            pkgs.rustPlatform.bindgenHook
             pkgs.patchelf
           ];
 
@@ -108,7 +110,10 @@
             pkgs.aws-lc
             pkgs.onnxruntime
           ]
-          ++ linuxRuntimeLibs;
+          ++ linuxRuntimeLibs
+          ++ pkgs.lib.optionals isLinux [
+            pkgs.pipewire.dev
+          ];
 
           nativeCheckInputs = pkgs.lib.optionals isLinux [
             pkgs.fontconfig
@@ -304,6 +309,8 @@
                 vulkan-loader
                 fontconfig
                 noto-fonts-cjk-sans
+                pipewire.dev
+                rustPlatform.bindgenHook
               ];
 
             env = {

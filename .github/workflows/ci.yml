@@ -98,7 +98,9 @@ jobs:
             libx11-dev \
             libxcursor-dev \
             libxi-dev \
-            libxrandr-dev
+            libxrandr-dev \
+            libpipewire-0.3-dev \
+            libclang-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

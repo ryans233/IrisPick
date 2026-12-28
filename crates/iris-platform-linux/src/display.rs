@@ -179,6 +179,74 @@ impl Dispatch<WpImageDescriptionInfoV1, u32> for State {
     }
 }
 
+/// Decode CTA-861 HDR Static Metadata desired-content luminance from EDID.
+///
+/// Windows DXGI exposes these as `MaxLuminance` / `MaxFullFrameLuminance`.
+/// Wayland's PQ image description reports the 10,000-nit PQ container instead
+/// of the panel's actual peak, so use the EDID values when present.
+fn parse_edid_hdr_luminance(edid: &[u8]) -> Option<(f32, f32)> {
+    const HEADER: [u8; 8] = [0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00];
+    if edid.len() < 128 || !edid.starts_with(&HEADER) {
+        return None;
+    }
+    for block in edid.as_chunks::<128>().0.iter().skip(1) {
+        if block[0] != 0x02 {
+            continue;
+        }
+        let dtd_offset = block[2] as usize;
+        if !(4..=127).contains(&dtd_offset) {
+            continue;
+        }
+        let mut i = 4;
+        while i < dtd_offset {
+            let header = block[i];
+            let tag = header >> 5;
+            let len = (header & 0x1F) as usize;
+            let start = i + 1;
+            let Some(end) = start.checked_add(len).filter(|end| *end <= dtd_offset) else {
+                break;
+            };
+            if tag == 7 && len >= 4 && block[start] == 0x06 {
+                let body = &block[start + 1..end];
+                let decode = |code: u8| -> f32 {
+                    if code == 0 {
+                        0.0
+                    } else {
+                        50.0 * 2.0_f32.powf(code as f32 / 32.0)
+                    }
+                };
+                let max = decode(body.get(2).copied().unwrap_or(0));
+                if max > 0.0 {
+                    let full = decode(body.get(3).copied().unwrap_or(0));
+                    return Some((max, if full > 0.0 { full } else { max }));
+                }
+            }
+            i = end;
+        }
+    }
+    None
+}
+
+/// Read the connector's EDID from DRM sysfs and decode HDR desired luminance.
+fn read_drm_hdr_luminance(connector: &str) -> Option<(f32, f32)> {
+    let suffix = format!("-{connector}");
+    let entries = std::fs::read_dir("/sys/class/drm").ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name != connector && !name.ends_with(&suffix) {
+            continue;
+        }
+        let Ok(edid) = std::fs::read(entry.path().join("edid")) else {
+            continue;
+        };
+        if let Some(luminance) = parse_edid_hdr_luminance(&edid) {
+            return Some(luminance);
+        }
+    }
+    None
+}
+
 fn hdr_info_from_color_description(
     tf: Option<TransferFunction>,
     primaries: Option<Primaries>,
@@ -194,23 +262,27 @@ fn hdr_info_from_color_description(
     let effective_max = max_from_cll.or(max_from_target).or(max_from_primary);
 
     // IrisPick's FP16 capture contract is linear scRGB (BT.709/sRGB primaries,
-    // 1.0 == 80 nits). Wayland v1 capture protocols do not negotiate buffer
-    // transfer functions, so PQ/HLG or wide-gamut outputs must degrade to
+    // 1.0 == 80 nits). GNOME ScreenCast exposes PQ/BT.2020 10-bit frames; the
+    // portal capture path requests and decodes those into linear scRGB. Other
+    // HDR signals (HLG or non-BT.2020 primaries) are still degraded to
     // compositor-tonemapped 8-bit sRGB rather than misinterpreting code values.
-    if !matches!(tf, Some(TransferFunction::ExtLinear)) {
+    let pq_bt2020 = matches!(tf, Some(TransferFunction::St2084Pq))
+        && matches!(primaries, Some(Primaries::Bt2020));
+    let linear_srgb = matches!(tf, Some(TransferFunction::ExtLinear))
+        && matches!(primaries, None | Some(Primaries::Srgb));
+    if !pq_bt2020 && !linear_srgb {
         if matches!(tf, Some(TransferFunction::St2084Pq | TransferFunction::Hlg)) {
             log::debug!(
-                "HDR output uses {:?} transfer function; degrading capture to 8-bit sRGB",
-                tf
+                "HDR output uses {:?}/{:?}; degrading capture to 8-bit sRGB",
+                tf,
+                primaries
+            );
+        } else if matches!(tf, Some(TransferFunction::ExtLinear)) {
+            log::debug!(
+                "HDR output uses non-sRGB primaries {:?}; degrading capture to 8-bit sRGB",
+                primaries
             );
         }
-        return None;
-    }
-    if !matches!(primaries, None | Some(Primaries::Srgb)) {
-        log::debug!(
-            "HDR output uses non-sRGB primaries {:?}; degrading capture to 8-bit sRGB",
-            primaries
-        );
         return None;
     }
 
@@ -232,6 +304,7 @@ fn hdr_info_from_color_description(
         min_nits,
         sdr_white_nits,
         unit_nits: 80.0,
+        pq_bt2020,
     })
 }
 
@@ -369,7 +442,14 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
             0
         };
         let bounds = RectI::new(x, y, width, height);
-        let hdr = hdr_info_from_color_description(
+        let edid_hdr = if matches!(entry.color.tf_named, Some(TransferFunction::St2084Pq))
+            && matches!(entry.color.primaries_named, Some(Primaries::Bt2020))
+        {
+            entry.name.as_deref().and_then(read_drm_hdr_luminance)
+        } else {
+            None
+        };
+        let mut hdr = hdr_info_from_color_description(
             entry.color.tf_named,
             entry.color.primaries_named,
             entry.color.luminances,
@@ -377,6 +457,24 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
             entry.color.target_max_cll,
             entry.color.target_max_fall,
         );
+        if let Some(h) = hdr.as_mut()
+            && h.pq_bt2020
+        {
+            if let Some((max, full)) = edid_hdr {
+                h.max_nits = max.max(h.sdr_white_nits);
+                h.max_full_frame_nits = full.clamp(h.sdr_white_nits, h.max_nits);
+                log::debug!(
+                    "EDID HDR luminance for {}: max={:.1} nits full-frame={:.1} nits",
+                    entry.name.as_deref().unwrap_or("?"),
+                    h.max_nits,
+                    h.max_full_frame_nits
+                );
+            } else if h.max_full_frame_nits >= 9999.0 {
+                // The Wayland description only reports the 10,000-nit PQ
+                // container when no panel-specific FALL metadata exists.
+                h.max_full_frame_nits = 1000.0_f32.max(h.sdr_white_nits).min(h.max_nits);
+            }
+        }
         monitors.push(MonitorInfo {
             id: index as u32,
             device_name: entry.name.unwrap_or_else(|| format!("wl-output-{index}")),
@@ -570,6 +668,23 @@ mod tests {
     }
 
     #[test]
+    fn parses_edid_hdr_desired_luminance() {
+        let mut edid = vec![0u8; 256];
+        edid[..8].copy_from_slice(&[0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00]);
+        let block = &mut edid[128..256];
+        block[0] = 0x02;
+        block[2] = 4 + 7;
+        // CTA tag 7 (extended), length 6: HDR static metadata, SDR+PQ,
+        // metadata type 1, 455.5-nit max and max-frame-average, min code 2.
+        block[4] = (7 << 5) | 6;
+        block[5..11].copy_from_slice(&[0x06, 0x05, 0x01, 0x66, 0x66, 0x02]);
+        let (max, full) = parse_edid_hdr_luminance(&edid).unwrap();
+        assert!((max - 455.515).abs() < 0.1, "max={max}");
+        assert!((full - 455.515).abs() < 0.1, "full={full}");
+        assert!(parse_edid_hdr_luminance(&edid[..64]).is_none());
+    }
+
+    #[test]
     fn derives_hdr_metadata_from_color_description() {
         // Standard SDR gamma22 / sRGB returns None.
         assert!(
@@ -584,19 +699,22 @@ mod tests {
             .is_none()
         );
 
-        // PQ and HLG outputs degrade to 8-bit sRGB because v1 capture does not
-        // negotiate EOTF/gamut conversion.
-        assert!(
-            hdr_info_from_color_description(
-                Some(TransferFunction::St2084Pq),
-                Some(Primaries::Bt2020),
-                Some((50, 10000, 203)),
-                Some((50, 1000)),
-                None,
-                Some(600),
-            )
-            .is_none()
-        );
+        // PQ/BT.2020 is offered by GNOME ScreenCast and decoded to scRGB by
+        // the native portal capture path.
+        let pq = hdr_info_from_color_description(
+            Some(TransferFunction::St2084Pq),
+            Some(Primaries::Bt2020),
+            Some((50, 10000, 203)),
+            Some((50, 1000)),
+            None,
+            Some(600),
+        )
+        .unwrap();
+        assert!(pq.pq_bt2020);
+        assert_eq!(pq.max_nits, 1000.0);
+        assert_eq!(pq.max_full_frame_nits, 600.0);
+        assert_eq!(pq.sdr_white_nits, 203.0);
+        assert_eq!(pq.unit_nits, 80.0);
         assert!(
             hdr_info_from_color_description(
                 Some(TransferFunction::Hlg),
@@ -634,5 +752,6 @@ mod tests {
         assert_eq!(ext.max_full_frame_nits, 800.0);
         assert_eq!(ext.sdr_white_nits, 100.0);
         assert_eq!(ext.unit_nits, 80.0);
+        assert!(!ext.pq_bt2020);
     }
 }

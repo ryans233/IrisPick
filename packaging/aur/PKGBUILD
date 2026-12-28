@@ -19,11 +19,13 @@ depends=(
   'libxi'
   'libxrandr'
   'hicolor-icon-theme'
+  'pipewire'
 )
 makedepends=(
   'git'
   'cargo'
   'python'
+  'clang'
 )
 optdepends=(
   'xdg-desktop-portal: Portal capture fallback and global shortcuts'

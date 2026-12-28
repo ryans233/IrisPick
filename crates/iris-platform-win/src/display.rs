@@ -151,6 +151,7 @@ fn find_output(
                                 min_nits: d1.MinLuminance,
                                 sdr_white_nits: query_sdr_white_level(device_name).unwrap_or(200.0),
                                 unit_nits: iris_core::color::NITS_PER_SCRGB_UNIT,
+                                pq_bt2020: false,
                             })
                         } else {
                             None

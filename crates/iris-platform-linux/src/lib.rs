@@ -17,6 +17,7 @@ pub mod clipboard;
 pub mod display;
 #[cfg(feature = "wgpu-backend")]
 pub mod gpu;
+mod pipewire_capture;
 pub mod service;
 pub mod startup;
 pub mod tray;

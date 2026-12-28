@@ -361,7 +361,6 @@ fn worker_loop(rx: Receiver<Job>) {
     }
 }
 
-#[cfg(feature = "wgpu-backend")]
 fn env_truthy(name: &str) -> bool {
     matches!(
         std::env::var(name)
@@ -963,7 +962,7 @@ fn try_ext_dmabuf_capture(
     if state.dmabuf_offers.is_empty() {
         return Err("compositor offered no DMA-BUF formats".into());
     }
-    let want_hdr = monitor.hdr.is_some() && !env_truthy("IRISPICK_FORCE_SDR");
+    let want_hdr = monitor.hdr.is_some_and(|h| !h.pq_bt2020) && !env_truthy("IRISPICK_FORCE_SDR");
     let allocator = ensure_allocator(allocator_slot, state.dmabuf_device)?;
     let alloc = allocator.allocate(state.width, state.height, &state.dmabuf_offers, want_hdr)?;
 
@@ -1037,6 +1036,7 @@ fn try_ext_dmabuf_capture(
     let color_state = if format.is_hdr() {
         monitor
             .hdr
+            .filter(|h| !h.pq_bt2020)
             .map(|h| h.color_state())
             .unwrap_or_else(|| format.default_color_state())
     } else {
@@ -1537,7 +1537,7 @@ fn try_wlr_dmabuf_capture(
                 .unwrap_or_default(),
         })
         .collect();
-    let want_hdr = monitor.hdr.is_some() && !env_truthy("IRISPICK_FORCE_SDR");
+    let want_hdr = monitor.hdr.is_some_and(|h| !h.pq_bt2020) && !env_truthy("IRISPICK_FORCE_SDR");
     let allocator = ensure_allocator(allocator_slot, None)?;
     let alloc = allocator.allocate(width, height, &offers, want_hdr)?;
 
@@ -1601,6 +1601,7 @@ fn try_wlr_dmabuf_capture(
     let color_state = if format.is_hdr() {
         monitor
             .hdr
+            .filter(|h| !h.pq_bt2020)
             .map(|h| h.color_state())
             .unwrap_or_else(|| format.default_color_state())
     } else {
@@ -2042,6 +2043,14 @@ fn clear_screencast_token() {
     }
 }
 
+fn dup_owned_fd(fd: std::os::fd::RawFd) -> Result<OwnedFd, String> {
+    let dup = unsafe { libc::dup(fd) };
+    if dup < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(unsafe { OwnedFd::from_raw_fd(dup) })
+}
+
 fn has_gst_launch() -> bool {
     Command::new("gst-launch-1.0")
         .arg("--version")
@@ -2052,7 +2061,8 @@ fn has_gst_launch() -> bool {
 }
 
 fn capture_portal(monitor: &MonitorInfo) -> Result<CapturedFrame, CaptureError> {
-    if has_gst_launch() {
+    let wants_hdr = monitor.hdr.is_some_and(|h| h.pq_bt2020) && !env_truthy("IRISPICK_FORCE_SDR");
+    if wants_hdr || has_gst_launch() {
         match block_on_timeout(PORTAL_TIMEOUT, capture_portal_screencast(monitor)) {
             Ok(frame) => return Ok(frame),
             Err(err) => {
@@ -2119,6 +2129,26 @@ async fn capture_portal_screencast(monitor: &MonitorInfo) -> Result<CapturedFram
             .map_err(|err| CaptureError::Backend(format!("open_pipe_wire_remote: {err}")))?;
 
         use std::os::fd::AsRawFd;
+        let wants_hdr =
+            monitor.hdr.is_some_and(|h| h.pq_bt2020) && !env_truthy("IRISPICK_FORCE_SDR");
+        if wants_hdr {
+            let native_fd = dup_owned_fd(pw_fd.as_raw_fd())
+                .map_err(|err| CaptureError::Backend(format!("dup PipeWire HDR fd: {err}")))?;
+            match crate::pipewire_capture::capture_hdr_frame(native_fd, node_id, monitor) {
+                Ok(frame) => return Ok(frame),
+                Err(err) => {
+                    log::debug!(
+                        "native PipeWire HDR capture failed ({err}); falling back to gst-launch"
+                    );
+                }
+            }
+        }
+        if !has_gst_launch() {
+            return Err(CaptureError::Backend(
+                "HDR PipeWire capture failed and gst-launch-1.0 is unavailable".into(),
+            ));
+        }
+
         let dup_fd = unsafe { libc::dup(pw_fd.as_raw_fd()) };
         if dup_fd < 0 {
             return Err(CaptureError::Backend("dup pipewire fd failed".into()));

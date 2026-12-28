@@ -2306,10 +2306,65 @@ fn upload_textures(
             gpu.queue.submit([encoder.finish()]);
             return Ok(Some(imported));
         }
-        // CPU fallback (no shared handle): apply the same maths on the CPU.
-        let (data, bytes_per_row) = pack_tonemapped(frame, tone);
-        write_and_copy(gpu, base, composite, &data, bytes_per_row, size);
-        return Ok(None);
+        // CPU HDR frame (e.g. portal PipeWire capture): keep the raw FP16
+        // source in a texture so curve edits re-run the same GPU tone pass.
+        let hdr_source = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hdr-cpu-source"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let row = frame.width as usize * 8;
+        let total = row * frame.height as usize;
+        let (data, bytes_per_row) = if frame.stride == row
+            && row.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize)
+            && frame.bytes.len() >= total
+        {
+            (
+                std::borrow::Cow::Borrowed(&frame.bytes[..total]),
+                row as u32,
+            )
+        } else {
+            let (packed, padded) = pack_frame(frame);
+            (std::borrow::Cow::Owned(packed), padded)
+        };
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &hdr_source,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: Some(size.height),
+            },
+            size,
+        );
+        let source = hdr_source.create_view(&wgpu::TextureViewDescriptor::default());
+        let target = base.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("hdr-upload"),
+            });
+        tonemap.record(
+            gpu,
+            &mut encoder,
+            &source,
+            &target,
+            tone,
+            frame.color_state.source_scale(),
+        );
+        copy_base_to_composite(&mut encoder, base, composite, size);
+        gpu.queue.submit([encoder.finish()]);
+        return Ok(Some(hdr_source));
     }
 
     // A tightly packed row that is already 256-byte aligned can be uploaded
@@ -2446,28 +2501,6 @@ fn pack_frame(frame: &CapturedFrame) -> (Vec<u8>, u32) {
     for y in 0..frame.height as usize {
         let src = &frame.bytes[y * frame.stride..y * frame.stride + row];
         data[y * padded..y * padded + row].copy_from_slice(src);
-    }
-    (data, padded as u32)
-}
-
-/// CPU fallback for HDR frames that did not arrive as a shared texture.
-fn pack_tonemapped(frame: &CapturedFrame, tone: &ToneMapSettings) -> (Vec<u8>, u32) {
-    let row = frame.width as usize * 4;
-    let padded = align_up(row, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
-    let mut data = vec![0u8; padded * frame.height as usize];
-    for y in 0..frame.height as usize {
-        let out = &mut data[y * padded..y * padded + row];
-        for x in 0..frame.width as usize {
-            let Some(px) = frame.linear_pixel(x as u32, y as u32) else {
-                continue;
-            };
-            let s = tone.to_srgb8(px);
-            let o = x * 4;
-            out[o] = s.b;
-            out[o + 1] = s.g;
-            out[o + 2] = s.r;
-            out[o + 3] = s.a;
-        }
     }
     (data, padded as u32)
 }

@@ -264,6 +264,7 @@ fn describe(id: CGDirectDisplayID, index: u32, screens: &[ScreenInfo]) -> Monito
             min_nits: 0.0,
             sdr_white_nits: EDR_REFERENCE_WHITE_NITS,
             unit_nits: EDR_REFERENCE_WHITE_NITS,
+            pq_bt2020: false,
         });
 
     MonitorInfo {

@@ -5,6 +5,10 @@
 - Rust **1.92+** (the workspace uses edition 2024; `rust-toolchain.toml`
   selects stable).
 - Windows 10/11 for the Windows backend; macOS 26+ for the macOS backend.
+- Linux builds need `libpipewire-0.3` development headers and `libclang` for the
+  `pipewire` crate's bindgen step (`libpipewire-0.3-dev` + `libclang-dev` on
+  Debian/Ubuntu, `pipewire-devel` + `clang` on Fedora, `pipewire` + `clang` on
+  Arch and Nix).
 - The OCR runtime is statically linked through `ort-sys`. Model weights are
   downloaded separately and are not committed to Git.
 
