@@ -22,6 +22,9 @@ inhibiting shortcuts. Approve each once and keep the packaged
 app id and reuses them for later screenshots. Every capture path, including
 one-shot CLI probes, registers the same app id with the portal so an occasional
 probe does not replace the saved ScreenCast grant with an anonymous one.
+On GNOME, IrisPick synchronizes its configured global shortcuts into GNOME's
+stored `GlobalShortcuts` entries before binding, so changed hotkeys take effect
+after restarting IrisPick.
 
 GNOME does not expose a window list to ordinary Wayland clients. For window
 and accessibility element detection, IrisPick ships an embedded GNOME Shell

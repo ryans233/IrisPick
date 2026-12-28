@@ -166,6 +166,87 @@ pub fn hotkey_to_xdg_trigger(hotkey: &Hotkey) -> Option<String> {
     Some(parts.join("+"))
 }
 
+fn hotkey_to_gnome_accelerator(hotkey: &Hotkey) -> Option<String> {
+    let trigger = hotkey_to_xdg_trigger(hotkey)?;
+    let mut accelerator = String::new();
+    let mut parts = trigger.split('+').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            accelerator.push_str(part);
+            break;
+        }
+        match part {
+            "CTRL" => accelerator.push_str("<Control>"),
+            "ALT" => accelerator.push_str("<Alt>"),
+            "SHIFT" => accelerator.push_str("<Shift>"),
+            "LOGO" => accelerator.push_str("<Super>"),
+            _ => return None,
+        }
+    }
+    Some(accelerator)
+}
+
+fn gvariant_quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('\'');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// GNOME's GlobalShortcuts provider keeps an app's bound shortcuts in dconf
+/// and preserves those stored bindings on later `BindShortcuts` calls, ignoring
+/// new `preferred_trigger` values. Write IrisPick's current settings back to
+/// that store before binding so hotkey changes take effect after restart.
+fn gnome_stored_shortcuts_value(hotkeys: &HotkeySettings) -> String {
+    let mut entries = Vec::with_capacity(3);
+    for (action, binding) in hotkeys.entries() {
+        let description = match action {
+            HotkeyAction::Screenshot => iris_i18n::t("Screenshot"),
+            HotkeyAction::PinClipboard => iris_i18n::t("Pin Clipboard"),
+            HotkeyAction::RestorePin => iris_i18n::t("Restore Last Pin"),
+        };
+        let shortcuts = match hotkey_to_gnome_accelerator(binding) {
+            Some(accelerator) => format!("<[{}]>", gvariant_quote(&accelerator)),
+            None => "<@as []>".to_string(),
+        };
+        entries.push(format!(
+            "({}, {{'shortcuts': {}, 'description': <{}>}})",
+            gvariant_quote(shortcut_id(action)),
+            shortcuts,
+            gvariant_quote(description),
+        ));
+    }
+    format!("@a(sa{{sv}}) [{}]", entries.join(", "))
+}
+
+fn sync_gnome_stored_shortcuts(hotkeys: &HotkeySettings) {
+    if !crate::gnome_extension::is_gnome_session() {
+        return;
+    }
+    let path = format!("/org/gnome/settings-daemon/global-shortcuts/{APP_ID}/shortcuts");
+    let value = gnome_stored_shortcuts_value(hotkeys);
+    match std::process::Command::new("dconf")
+        .args(["write", &path, &value])
+        .status()
+    {
+        Ok(status) if status.success() => {
+            log::info!("synced GNOME global shortcuts for {APP_ID}");
+        }
+        Ok(status) => log::warn!("dconf write GNOME global shortcuts failed: {status}"),
+        Err(err) => log::debug!("dconf unavailable; GNOME shortcut sync skipped: {err}"),
+    }
+}
+
 /// Acquire the per-user single-instance `flock` lock. Returns `false` when
 /// another resident IrisPick instance is already running.
 pub fn acquire_single_instance() -> bool {
@@ -294,6 +375,7 @@ async fn run_global_shortcuts(
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 
     register_host_portal_app().await;
+    sync_gnome_stored_shortcuts(&hotkeys);
 
     let portal = match GlobalShortcuts::new().await {
         Ok(portal) => portal,
@@ -336,8 +418,14 @@ async fn run_global_shortcuts(
     match portal.bind_shortcuts(&session, &defs, None).await {
         Ok(req) => match req.response() {
             Ok(bound) => log::info!(
-                "GlobalShortcuts bound {} shortcut(s)",
-                bound.shortcuts().len()
+                "GlobalShortcuts bound {} shortcut(s): {}",
+                bound.shortcuts().len(),
+                bound
+                    .shortcuts()
+                    .iter()
+                    .map(|shortcut| format!("{}={}", shortcut.id(), shortcut.trigger_description()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             Err(err) => {
                 log::info!("GlobalShortcuts bind declined/unsupported: {err}");
@@ -565,5 +653,41 @@ mod tests {
             key: String::new(),
         };
         assert_eq!(hotkey_to_xdg_trigger(&empty), None);
+    }
+
+    #[test]
+    fn formats_gnome_stored_shortcuts() {
+        let hotkeys = HotkeySettings {
+            screenshot: Hotkey {
+                modifiers: Modifier {
+                    control: true,
+                    alt: true,
+                    ..Modifier::NONE
+                },
+                key: "A".into(),
+            },
+            pin_clipboard: Hotkey {
+                modifiers: Modifier {
+                    control: true,
+                    alt: true,
+                    ..Modifier::NONE
+                },
+                key: "Q".into(),
+            },
+            restore_pin: Hotkey {
+                modifiers: Modifier::NONE,
+                key: String::new(),
+            },
+        };
+        let value = gnome_stored_shortcuts_value(&hotkeys);
+        assert!(value.starts_with("@a(sa{sv}) ["));
+        assert!(value.contains(
+            "('screenshot', {'shortcuts': <['<Control><Alt>a']>, 'description': <'Screenshot'>})"
+        ));
+        assert!(value.contains("('pin_clipboard', {'shortcuts': <['<Control><Alt>q']>, 'description': <'Pin Clipboard'>})"));
+        assert!(value.contains(
+            "('restore_pin', {'shortcuts': <@as []>, 'description': <'Restore Last Pin'>})"
+        ));
+        assert_eq!(gvariant_quote("a'b"), "'a\\'b'");
     }
 }
