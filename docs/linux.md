@@ -14,6 +14,12 @@ systemd daemon backed by Unix socket IPC.
 | **KDE Plasma (KWin)** | `org.kde.KWin.ScreenShot2` → `xdg-desktop-portal` | Portal fallback | KWin Scripting `workspace.cursorPos` | KWin Scripting stacking order (current desktop/activity) | KWin Scripting `keepAbove` / `skipTaskbar` / `frameGeometry` |
 | **Other Wayland** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`) | CPU fallback | Primary `wl_output` | Manual selection | Manual compositor window rules |
 
+On GNOME, the first capture prompts through the `ScreenCast` portal (keep
+**Remember this selection** checked), and the first overlay asks to allow
+inhibiting shortcuts. Approve each once and keep the packaged
+`io.github.irispick.IrisPick.desktop` installed; GNOME stores both grants per
+app id and reuses them for later screenshots.
+
 Common across supported Wayland compositors:
 
 - **HDR display metadata**: queried via `wp-color-management-v1`. FP16 linear scRGB capture is only enabled when the compositor reports `ExtLinear` + sRGB/BT.709 primaries; PQ (`St2084Pq`), HLG, and wide-gamut outputs degrade to compositor-tonemapped 8-bit sRGB to avoid brightness/color errors.

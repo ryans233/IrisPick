@@ -171,7 +171,7 @@ impl WindowOps for LinuxWindowOps {
         _monitor: &MonitorInfo,
     ) -> WindowAttributes {
         attrs
-            .with_name("io.github.irispick.IrisPick.overlay", "irispick-overlay")
+            .with_name(crate::APP_ID, "irispick-overlay")
             .with_fullscreen(Some(Fullscreen::Borderless(None)))
     }
 

@@ -18,7 +18,6 @@ use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, QueueHandle};
 
 pub const PIN_APP_ID: &str = "io.github.irispick.IrisPick.pin";
-pub const OVERLAY_APP_ID: &str = "io.github.irispick.IrisPick.overlay";
 
 static PIN_IDS_SEEN: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
 static RULES_APPLIED: OnceLock<()> = OnceLock::new();
@@ -472,7 +471,7 @@ pub fn ensure_session_pin_rules() {
                 "keyword windowrulev2 float,class:^(io\\.github\\.irispick\\.IrisPick\\.pin)$",
                 "keyword windowrulev2 pin,class:^(io\\.github\\.irispick\\.IrisPick\\.pin)$",
                 "keyword windowrulev2 noborder,class:^(io\\.github\\.irispick\\.IrisPick\\.pin)$",
-                "keyword windowrulev2 noanim,class:^(io\\.github\\.irispick\\.IrisPick\\.(pin|overlay))$",
+                "keyword windowrulev2 noanim,class:^(io\\.github\\.irispick\\.IrisPick(\\.pin)?)$",
             ];
             for rule in rules {
                 let _ = hyprland_request(&sock, rule);
