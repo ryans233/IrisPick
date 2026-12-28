@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iris_render_api::{SimpleUi, SimpleWindow, SimpleWindowHost, SimpleWindowOptions};
-use winit::dpi::PhysicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize, Size};
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
@@ -209,9 +209,14 @@ impl WgpuSimpleWindow {
         gpu: Option<GpuContext>,
         content: Box<dyn SimpleUi>,
     ) -> Result<Self, String> {
+        let requested_size: Size = if options.logical_size {
+            LogicalSize::new(options.size.0, options.size.1).into()
+        } else {
+            PhysicalSize::new(options.size.0, options.size.1).into()
+        };
         let mut attrs = Window::default_attributes()
             .with_title(&options.title)
-            .with_inner_size(PhysicalSize::new(options.size.0, options.size.1))
+            .with_inner_size(requested_size)
             .with_resizable(options.resizable)
             .with_decorations(options.decorations)
             .with_transparent(options.transparent)

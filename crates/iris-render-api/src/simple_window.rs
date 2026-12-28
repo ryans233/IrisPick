@@ -60,7 +60,13 @@ pub trait SimpleWindow {
 #[derive(Clone, Debug)]
 pub struct SimpleWindowOptions {
     pub title: String,
+    /// Requested inner size in physical pixels, or logical points when
+    /// [`Self::logical_size`] is set.
     pub size: (u32, u32),
+    /// Interpret [`Self::size`] as logical points and let the window system
+    /// apply the actual (including fractional) window scale factor. Needed
+    /// on Wayland where no primary monitor is reported before creation.
+    pub logical_size: bool,
     pub resizable: bool,
     /// `true` (the default) closes on Esc. Set `false` when the content uses
     /// Esc for its own cancel/edit action.
@@ -88,6 +94,7 @@ impl SimpleWindowOptions {
         Self {
             title: title.into(),
             size,
+            logical_size: false,
             resizable: false,
             close_on_escape: true,
             always_on_top: false,
@@ -101,6 +108,12 @@ impl SimpleWindowOptions {
 
     pub fn resizable(mut self, resizable: bool) -> Self {
         self.resizable = resizable;
+        self
+    }
+
+    /// Interpret [`Self::size`] as logical points instead of physical pixels.
+    pub fn logical_size(mut self, logical_size: bool) -> Self {
+        self.logical_size = logical_size;
         self
     }
 

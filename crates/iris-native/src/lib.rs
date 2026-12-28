@@ -123,6 +123,19 @@ pub fn system_locale() -> Option<String> {
     iris_platform_mac::system_locale()
 }
 
+/// Logical dimensions of the monitor new windows open on, when the platform
+/// can report them independently of winit (Wayland fractional scaling).
+#[cfg(target_os = "linux")]
+pub fn logical_monitor_size() -> Option<(f64, f64)> {
+    iris_platform_linux::display::wayland_logical_size()
+}
+
+/// Non-Wayland platforms let winit's monitor scale determine window sizing.
+#[cfg(not(target_os = "linux"))]
+pub fn logical_monitor_size() -> Option<(f64, f64)> {
+    None
+}
+
 /// Locale fallback for targets without a native language query.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn system_locale() -> Option<String> {

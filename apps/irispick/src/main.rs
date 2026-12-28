@@ -32,41 +32,63 @@ use resident::{StartupPin, run_resident};
 pub(crate) const WGPU_BACKEND_AVAILABLE: bool =
     cfg!(not(windows)) || cfg!(feature = "wgpu-backend");
 
-/// Default settings window geometry in logical points, scaled to the primary
-/// monitor and clamped so the window fits smaller desktops.
-pub(crate) fn settings_window_options(event_loop: &ActiveEventLoop) -> SimpleWindowOptions {
-    let mut width = 1100.0_f64;
-    let mut height = 820.0_f64;
-    if let Some(monitor) = event_loop.primary_monitor() {
-        let scale = monitor.scale_factor();
-        width *= scale;
-        height *= scale;
-        let size = monitor.size();
-        width = width.min(size.width as f64 * 0.9);
-        height = height.min(size.height as f64 * 0.9);
+/// Logical dimensions of the monitor new windows open on. Wayland reports
+/// no primary monitor through winit and only an integer output scale, so ask
+/// the platform layer for the compositor's fractional logical size first.
+fn monitor_logical_size(event_loop: &ActiveEventLoop) -> Option<(f64, f64)> {
+    if let Some(size) = iris_native::logical_monitor_size() {
+        return Some(size);
     }
-    SimpleWindowOptions::new(
-        iris_i18n::t("IrisPick Settings"),
-        (width as u32, height as u32),
-    )
-    .resizable(true)
-    .close_on_escape(false)
+    let monitor = event_loop
+        .primary_monitor()
+        .or_else(|| event_loop.available_monitors().next())?;
+    let scale = monitor.scale_factor().max(0.5);
+    let size = monitor.size();
+    (size.width > 0 && size.height > 0).then(|| {
+        (
+            f64::from(size.width) / scale,
+            f64::from(size.height) / scale,
+        )
+    })
 }
 
-/// Physical about-window geometry scaled from the logical design size.
-pub(crate) fn about_window_options(event_loop: &ActiveEventLoop) -> SimpleWindowOptions {
-    let scale = event_loop
-        .primary_monitor()
-        .map(|monitor| monitor.scale_factor())
-        .unwrap_or(1.0);
-    let (width, height) = ABOUT_WINDOW_SIZE;
-    SimpleWindowOptions::new(
-        iris_i18n::t("About IrisPick"),
-        (
-            (width as f64 * scale).round() as u32,
-            (height as f64 * scale).round() as u32,
-        ),
+/// Clamp a logical design size to 90% of the monitor so the window stays
+/// usable on smaller desktops.
+fn clamp_logical_window_size(design: (f64, f64), monitor: Option<(f64, f64)>) -> (u32, u32) {
+    let (mut width, mut height) = design;
+    if let Some((monitor_width, monitor_height)) = monitor
+        && monitor_width > 0.0
+        && monitor_height > 0.0
+    {
+        width = width.min(monitor_width * 0.9);
+        height = height.min(monitor_height * 0.9);
+    }
+    (
+        (width.round() as u32).max(1),
+        (height.round() as u32).max(1),
     )
+}
+
+/// Default settings window geometry in logical points, clamped to the
+/// monitor so the window fits smaller desktops. The window system applies the
+/// actual scale factor, which keeps the size right on fractional Wayland
+/// desktops as well as integer HiDPI displays.
+pub(crate) fn settings_window_options(event_loop: &ActiveEventLoop) -> SimpleWindowOptions {
+    let size = clamp_logical_window_size((1100.0, 820.0), monitor_logical_size(event_loop));
+    SimpleWindowOptions::new(iris_i18n::t("IrisPick Settings"), size)
+        .logical_size(true)
+        .resizable(true)
+        .close_on_escape(false)
+}
+
+/// About-window geometry in logical points, scaled by the window system.
+pub(crate) fn about_window_options(event_loop: &ActiveEventLoop) -> SimpleWindowOptions {
+    let (width, height) = ABOUT_WINDOW_SIZE;
+    let size = clamp_logical_window_size(
+        (f64::from(width), f64::from(height)),
+        monitor_logical_size(event_loop),
+    );
+    SimpleWindowOptions::new(iris_i18n::t("About IrisPick"), size).logical_size(true)
 }
 
 #[derive(Parser, Debug)]
@@ -702,5 +724,30 @@ fn ensure_app_curve(platform: &Platform) {
     match iris_core::color::ensure_app_tonemap(&color) {
         Ok(path) => log::info!("app curve: {}", path.display()),
         Err(err) => log::warn!("app curve: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_logical_window_size;
+
+    #[test]
+    fn clamps_logical_window_size_to_monitor() {
+        assert_eq!(
+            clamp_logical_window_size((1100.0, 820.0), Some((1920.0, 1080.0))),
+            (1100, 820)
+        );
+        assert_eq!(
+            clamp_logical_window_size((1100.0, 820.0), Some((1280.0, 720.0))),
+            (1100, 648)
+        );
+        assert_eq!(
+            clamp_logical_window_size((440.0, 400.0), Some((0.0, 0.0))),
+            (440, 400)
+        );
+        assert_eq!(
+            clamp_logical_window_size((1100.0, 820.0), None),
+            (1100, 820)
+        );
     }
 }

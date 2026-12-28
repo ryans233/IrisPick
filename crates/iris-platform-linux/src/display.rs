@@ -495,6 +495,23 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
     Some(monitors)
 }
 
+/// Logical (compositor-coordinate) size of the first Wayland output, or
+/// `None` when no Wayland output could be queried. Used to clamp default
+/// window sizes on fractional-scaling desktops, where winit exposes no
+/// primary monitor and only an integer output scale.
+pub fn wayland_logical_size() -> Option<(f64, f64)> {
+    let monitors = query_wayland_monitors()?;
+    let monitor = monitors.into_iter().next()?;
+    if monitor.bounds_phys.w <= 0 || monitor.bounds_phys.h <= 0 {
+        return None;
+    }
+    let scale = f64::from(monitor.scale.max(0.5));
+    Some((
+        f64::from(monitor.bounds_phys.w) / scale,
+        f64::from(monitor.bounds_phys.h) / scale,
+    ))
+}
+
 /// Enumerate connected Wayland outputs, falling back to a synthetic 1080p
 /// monitor when no Wayland compositor is reachable (e.g. headless CI).
 pub fn monitors() -> Vec<MonitorInfo> {

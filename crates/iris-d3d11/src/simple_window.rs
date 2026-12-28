@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iris_render_api::{SimpleUi, SimpleWindow, SimpleWindowHost, SimpleWindowOptions};
-use winit::dpi::PhysicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize, Size};
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
@@ -42,9 +42,14 @@ impl D3d11SimpleWindow {
         device: D3d11Device,
         content: Box<dyn SimpleUi>,
     ) -> Result<Self, String> {
+        let requested_size: Size = if options.logical_size {
+            LogicalSize::new(options.size.0, options.size.1).into()
+        } else {
+            PhysicalSize::new(options.size.0, options.size.1).into()
+        };
         let mut attrs = Window::default_attributes()
             .with_title(&options.title)
-            .with_inner_size(PhysicalSize::new(options.size.0, options.size.1))
+            .with_inner_size(requested_size)
             .with_resizable(options.resizable)
             .with_decorations(options.decorations)
             .with_visible(options.visible);
@@ -59,7 +64,8 @@ impl D3d11SimpleWindow {
                 .create_window(attrs)
                 .map_err(|e| format!("create_window: {e}"))?,
         );
-        let size = (options.size.0.max(1), options.size.1.max(1));
+        let inner = window.inner_size();
+        let size = (inner.width.max(1), inner.height.max(1));
         let hwnd = hwnd(&window).ok_or_else(|| "no native window handle".to_string())?;
         let surface = D3d11Surface::new(&device, hwnd, size.0, size.1, SurfaceMode::Flip)?;
         let mut ui = D3d11Ui::new(&device)?;
