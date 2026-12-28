@@ -5102,7 +5102,6 @@ code {
 
 .doc-section {
   min-width: 0;
-  scroll-margin-top: 96px;
 }
 
 .doc-section + .doc-section {
@@ -5128,7 +5127,6 @@ code {
   line-height: 1.25;
   letter-spacing: -0.02em;
   color: var(--text);
-  scroll-margin-top: 96px;
 }
 
 .doc-section p {
@@ -5401,6 +5399,7 @@ code {
 }
 
 .doc-section .faq {
+  grid-template-columns: minmax(0, 1fr);
   margin-top: 14px;
 }
 
