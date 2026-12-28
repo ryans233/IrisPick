@@ -562,9 +562,7 @@ impl SettingsUi {
     }
 
     fn accept_recorded_binding(&mut self, target: RecordTarget, binding: Hotkey) {
-        if matches!(target, RecordTarget::Global(_))
-            && (!binding.modifiers.is_none() || !global_key_supported(&binding.key))
-        {
+        if matches!(target, RecordTarget::Global(_)) && !global_key_supported(&binding.key) {
             self.set_status(
                 iris_i18n::t(
                     "Global hotkeys support letters, digits, F1–F12 and generic modifiers.",
@@ -2813,5 +2811,33 @@ mod tests {
         .with_diagnostics_provider(|| None);
         assert!(ui.desktop_diagnostics.is_none());
         assert!(ui.diagnostics_provider.is_none());
+    }
+
+    #[test]
+    fn records_global_hotkey_modifier_combinations() {
+        let mut ui = SettingsUi::new(
+            RuntimeSettings::default(),
+            HotkeySettings::default(),
+            ToneMapSettings::default(),
+        );
+        ui.recording = Some(RecordTarget::Global(0));
+        ui.handle_native_key_code(KeyCode::ControlLeft, true, false);
+        ui.handle_native_key_code(KeyCode::AltLeft, true, false);
+        ui.handle_native_key_code(KeyCode::KeyA, true, false);
+        let screenshot = &ui.hotkeys.screenshot;
+        assert_eq!(screenshot.key, "A");
+        assert!(screenshot.modifiers.control);
+        assert!(screenshot.modifiers.alt);
+        assert_eq!(screenshot.label(), "Ctrl+Alt+A");
+
+        ui.handle_native_key_code(KeyCode::AltLeft, false, false);
+        ui.handle_native_key_code(KeyCode::ControlLeft, false, false);
+        ui.hotkeys.restore_pin = Hotkey {
+            modifiers: Modifier::NONE,
+            key: String::new(),
+        };
+        ui.recording = Some(RecordTarget::Global(2));
+        ui.handle_native_key_code(KeyCode::BracketLeft, true, false);
+        assert!(!ui.hotkeys.restore_pin.is_bound());
     }
 }
