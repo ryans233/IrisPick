@@ -17,10 +17,16 @@ impl OverlaySession {
         self.show_shortcut_hints = settings.show_shortcut_hints;
         self.win_uia = settings.win_uia;
         self.elements_enabled = settings.linux_elements;
+        self.atspi_enabled = settings.linux_atspi;
+        self.element_only_window = cfg!(target_os = "linux") && !settings.linux_atspi;
+        self.element_configured = false;
         if !self.elements_enabled {
             self.element_mode = false;
             self.element_preview = None;
             self.element_result = None;
+        }
+        if self.element_detection_available() {
+            self.configure_detector();
         }
     }
 
@@ -134,7 +140,7 @@ impl OverlaySession {
         // Element detection is part of the screenshot mode from the start;
         // `W` only turns it off/on again (e.g. to draw a manual selection).
         self.element_mode = self.elements_enabled && self.platform.element_detector.is_some();
-        self.element_only_window = false;
+        self.element_only_window = cfg!(target_os = "linux") && !self.atspi_enabled;
         self.element_configured = false;
         self.element_preview = None;
         self.element_result = None;
@@ -338,6 +344,7 @@ impl OverlaySession {
             prompt_rect: None,
             monitor: native_handle,
             monitor_bounds: bounds,
+            atspi_enabled: false,
             element_mode: true,
             element_configured: false,
             element_preview: None,

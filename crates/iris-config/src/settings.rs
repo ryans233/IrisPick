@@ -58,6 +58,10 @@ pub struct RuntimeSettings {
     /// Linux-only window and accessibility element detection. Enabled by
     /// default; on GNOME it requires the IrisPick shell extension.
     pub linux_elements: bool,
+    /// Linux-only AT-SPI control-level refinement. Off by default: element
+    /// detection defaults to top-level window rectangles; enable this to
+    /// refine them with AT-SPI controls (or toggle per capture with Shift+Tab).
+    pub linux_atspi: bool,
     /// Default opacity of a new pin window (0.1–1.0).
     pub pin_opacity: f32,
     /// Opacity applied while mouse passthrough is enabled.
@@ -116,6 +120,7 @@ impl Default for RuntimeSettings {
             zero_copy: true,
             win_uia: false,
             linux_elements: true,
+            linux_atspi: false,
             wgpu_keep_gpu: true,
             d3d11_keep_gpu: true,
             pin_opacity: 1.0,
@@ -202,6 +207,7 @@ impl RuntimeSettings {
             "IRISPICK_ZERO_COPY" => self.zero_copy = truthy(value),
             "IRISPICK_WIN_UIA" => self.win_uia = truthy(value),
             "IRISPICK_LINUX_ELEMENTS" => self.linux_elements = truthy(value),
+            "IRISPICK_LINUX_ATSPI" => self.linux_atspi = truthy(value),
             "IRISPICK_PIN_OPACITY" => {
                 if let Ok(value) = value.trim().parse::<f32>()
                     && (0.1..=1.0).contains(&value)
@@ -385,10 +391,15 @@ mod tests {
     fn linux_element_detection_defaults_on_and_parses_env() {
         let mut s = RuntimeSettings::default();
         assert!(s.linux_elements);
+        assert!(!s.linux_atspi);
         s.apply("IRISPICK_LINUX_ELEMENTS", "0");
         assert!(!s.linux_elements);
         s.apply("IRISPICK_LINUX_ELEMENTS", "1");
         assert!(s.linux_elements);
+        s.apply("IRISPICK_LINUX_ATSPI", "1");
+        assert!(s.linux_atspi);
+        s.apply("IRISPICK_LINUX_ATSPI", "0");
+        assert!(!s.linux_atspi);
     }
 
     #[test]

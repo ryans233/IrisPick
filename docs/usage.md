@@ -204,13 +204,14 @@ selection.
 - **macOS:** `CGWindowListCopyWindowInfo` plus `AXUIElement` traversal.
   Accessibility permission is required; see [Platform permissions](#platform-permissions).
 - **Linux:** compositor window geometry (Niri / Hyprland / Sway / KWin IPC, or
-  the IrisPick GNOME Shell helper extension on GNOME) refined with the
-  AT-SPI2 accessibility tree for individual controls. Enabled by default and
-  controllable in **Settings → Advanced → Element Detection** (Linux-only).
-  On GNOME the first launch with element detection enabled asks whether to
-  install and enable the helper extension, then requests administrator
-  authentication; declining or canceling turns element detection off until
-  re-enabled in Settings. See the
+  the IrisPick GNOME Shell helper extension on GNOME), optionally refined with
+  the AT-SPI2 accessibility tree for individual controls. Window detection is
+  enabled by default and AT-SPI refinement is opt-in via **Settings → Advanced
+  → Element Detection** (Linux-only); `Shift+Tab` toggles window-only per
+  capture. On GNOME the first launch with element detection enabled asks
+  whether to install and enable the helper extension, then requests
+  administrator authentication; declining or canceling turns element detection
+  off until re-enabled in Settings. See the
   [Linux guide](linux.md#window-manager-support-matrix).
 - By default detection starts as soon as the overlay opens. `Tab` toggles
   detection when there is no selection; `Shift+Tab` toggles window-only mode

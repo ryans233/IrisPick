@@ -736,9 +736,10 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Linux 下的窗口与无障碍元素探测。",
     ),
     ("Enable element detection", "启用元素探测"),
+    ("Use AT-SPI controls", "使用 AT-SPI 控件探测"),
     (
-        "Enabled by default. On GNOME this requires the IrisPick Shell extension; enabling it asks for administrator authentication to install the extension. Other Wayland compositors use their native window IPC plus AT-SPI.",
-        "默认启用。GNOME 下需要 IrisPick Shell 扩展；开启时会请求管理员授权以安装扩展。其他 Wayland 合成器使用原生窗口 IPC 与 AT-SPI。",
+        "Window detection is enabled by default. On GNOME this requires the IrisPick Shell extension; enabling it asks for administrator authentication to install the extension. Other Wayland compositors use their native window IPC. AT-SPI control refinement is off by default; enable it here or toggle it per capture with Shift+Tab.",
+        "默认仅启用窗口检测。GNOME 下需要 IrisPick Shell 扩展；开启时会请求管理员授权以安装扩展。其他 Wayland 合成器使用原生窗口 IPC。AT-SPI 控件细化默认关闭；可在此手动启用，或在截图时按 Shift+Tab 临时切换。",
     ),
     (
         "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",

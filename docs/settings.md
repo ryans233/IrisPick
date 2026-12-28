@@ -97,6 +97,7 @@ Boolean variables use the same `truthy` rule: `""`, `0`, `false`, `no` and
 | `zero_copy` | `IRISPICK_ZERO_COPY` | on | Capture through a shared texture instead of CPU readback when available |
 | `win_uia` | `IRISPICK_WIN_UIA` | off | Windows only: refine elements with UIA in addition to MSAA |
 | `linux_elements` | `IRISPICK_LINUX_ELEMENTS` | on | Linux only: window and AT-SPI element detection; on GNOME requires the IrisPick Shell helper extension (installed through an administrator prompt when missing) |
+| `linux_atspi` | `IRISPICK_LINUX_ATSPI` | off | Linux only: refine window rectangles with AT-SPI controls; off means window-only detection by default (`Shift+Tab` toggles per capture) |
 
 `wgpu_keep_gpu` and `d3d11_keep_gpu` are backend-specific; the other backend
 ignores them. Idle device cost depends on the driver; disabling them trades a

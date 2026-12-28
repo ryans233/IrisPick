@@ -37,9 +37,10 @@ element detection is disabled and saved off; re-enable it in **Settings →
 Advanced → Element Detection** to trigger the installation prompt again. On
 other Wayland
 compositors the existing window IPC plus AT-SPI accessibility traversal is
-used without a root prompt. AT-SPI refines the top-level window into its
-visible controls; windows that do not expose accessibility trees still return
-the window rectangle.
+used without a root prompt. Element detection is window-only by default;
+enable **Use AT-SPI controls** in the same settings card (or press `Shift+Tab`
+per capture) to refine the top-level window into its visible controls. Windows
+that do not expose accessibility trees still return the window rectangle.
 
 Common across supported Wayland compositors:
 

@@ -1384,7 +1384,7 @@ impl OverlaySession {
         self.window.request_redraw();
     }
 
-    fn element_detection_available(&self) -> bool {
+    pub(super) fn element_detection_available(&self) -> bool {
         self.elements_enabled && self.platform.element_detector.is_some()
     }
 

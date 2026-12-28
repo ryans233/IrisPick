@@ -649,6 +649,8 @@ pub struct OverlaySession {
     monitor: isize,
     /// Physical screen bounds of the monitor this overlay covers.
     monitor_bounds: RectI,
+    /// Linux setting: whether AT-SPI control refinement is enabled by default.
+    atspi_enabled: bool,
     /// Window/UI element detection (`Tab` toggles, `Shift+Tab` window-only).
     element_mode: bool,
     /// Snapshot has been rebuilt for this session.
