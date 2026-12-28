@@ -6,9 +6,12 @@
   selects stable).
 - Windows 10/11 for the Windows backend; macOS 26+ for the macOS backend.
 - Linux builds need `libpipewire-0.3` development headers and `libclang` for the
-  `pipewire` crate's bindgen step (`libpipewire-0.3-dev` + `libclang-dev` on
-  Debian/Ubuntu, `pipewire-devel` + `clang` on Fedora, `pipewire` + `clang` on
-  Arch and Nix).
+   `pipewire` crate's bindgen step (`libpipewire-0.3-dev` + `libclang-dev` on
+   Debian/Ubuntu, `pipewire-devel` + `clang` on Fedora, `pipewire` + `clang` on
+   Arch and Nix).
+- Linux element detection uses AT-SPI (`at-spi2-core`, usually installed with
+  GNOME/GTK) and, on GNOME, `pkexec`/polkit to install the embedded Shell
+  helper extension. Other Wayland compositors work without the extension.
 - The OCR runtime is statically linked through `ort-sys`. Model weights are
   downloaded separately and are not committed to Git.
 

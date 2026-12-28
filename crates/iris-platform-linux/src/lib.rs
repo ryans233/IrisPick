@@ -12,9 +12,11 @@
 
 #![cfg(target_os = "linux")]
 
+mod atspi_tree;
 pub mod capture;
 pub mod clipboard;
 pub mod display;
+pub mod gnome_extension;
 #[cfg(feature = "wgpu-backend")]
 pub mod gpu;
 mod pipewire_capture;
@@ -81,7 +83,16 @@ pub fn desktop_diagnostics() -> iris_config::DesktopDiagnostics {
     wm::collect_diagnostics()
 }
 
+pub use gnome_extension::{
+    GNOME_EXTENSION_UUID, GnomeExtensionStatus, GnomeSetupOutcome, extension_status,
+    is_gnome_session,
+};
 pub use service::{APP_ID, acquire_single_instance, signal_existing_instance};
+
+/// Ensure the GNOME helper extension is ready when element detection is on.
+pub fn ensure_element_detection() -> GnomeSetupOutcome {
+    gnome_extension::ensure_gnome_extension()
+}
 
 /// Async compositor window detector backed by Niri / Hyprland / Sway IPC.
 pub fn ui_detector() -> Arc<dyn UiElementDetector> {

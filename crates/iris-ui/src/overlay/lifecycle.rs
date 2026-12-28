@@ -16,6 +16,12 @@ impl OverlaySession {
         self.picker.settings = settings.clone();
         self.show_shortcut_hints = settings.show_shortcut_hints;
         self.win_uia = settings.win_uia;
+        self.elements_enabled = settings.linux_elements;
+        if !self.elements_enabled {
+            self.element_mode = false;
+            self.element_preview = None;
+            self.element_result = None;
+        }
     }
 
     /// Mark when the user requested this shot. The overlay logs the elapsed
@@ -127,7 +133,7 @@ impl OverlaySession {
         self.auto_saved = false;
         // Element detection is part of the screenshot mode from the start;
         // `W` only turns it off/on again (e.g. to draw a manual selection).
-        self.element_mode = true;
+        self.element_mode = self.elements_enabled && self.platform.element_detector.is_some();
         self.element_only_window = false;
         self.element_configured = false;
         self.element_preview = None;
@@ -298,6 +304,7 @@ impl OverlaySession {
             raster: MaskRasterizer::new(),
             raster_cache: Vec::new(),
             win_uia: false,
+            elements_enabled: true,
             annotations: Vec::new(),
             history: Vec::new(),
             redo: Vec::new(),

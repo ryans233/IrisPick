@@ -583,7 +583,7 @@ impl OverlaySession {
             self.ocr_menu_rect = None;
             self.element_preview = None;
             self.element_result = None;
-            if self.platform.element_detector.is_some() {
+            if self.element_detection_available() {
                 self.element_mode = true;
                 self.element_configured = false;
                 self.configure_detector();
@@ -1192,7 +1192,7 @@ impl OverlaySession {
             self.ocr_menu_rect = None;
             self.element_preview = None;
             self.element_result = None;
-            if self.platform.element_detector.is_some() {
+            if self.element_detection_available() {
                 self.element_mode = true;
                 self.element_configured = false;
                 self.configure_detector();
@@ -1384,9 +1384,13 @@ impl OverlaySession {
         self.window.request_redraw();
     }
 
+    fn element_detection_available(&self) -> bool {
+        self.elements_enabled && self.platform.element_detector.is_some()
+    }
+
     /// Element detection toggle; `only_window` switches to window-only.
     fn toggle_element_mode(&mut self, only_window: bool) {
-        if self.platform.element_detector.is_none() {
+        if !self.element_detection_available() {
             return;
         }
         if only_window {
@@ -1418,7 +1422,7 @@ impl OverlaySession {
     }
 
     pub(super) fn configure_detector(&mut self) {
-        if self.element_configured || self.platform.element_detector.is_none() {
+        if self.element_configured || !self.element_detection_available() {
             return;
         }
         let Some(detector) = self.platform.element_detector.clone() else {
@@ -1433,6 +1437,7 @@ impl OverlaySession {
         detector.configure(DetectorConfig {
             only_window: self.element_only_window,
             win_uia: self.win_uia,
+            linux_elements: self.elements_enabled,
             excluded,
         });
         self.element_configured = true;
@@ -1728,7 +1733,7 @@ impl OverlaySession {
             self.clear_qr();
             self.element_preview = None;
             self.element_result = None;
-            if self.platform.element_detector.is_some() {
+            if self.element_detection_available() {
                 self.element_mode = true;
                 self.element_configured = false;
                 self.configure_detector();

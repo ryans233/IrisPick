@@ -12,6 +12,7 @@ systemd daemon backed by Unix socket IPC.
 | **Hyprland** | `wlr-screencopy-unstable-v1` | Vulkan DMA-BUF (v3) | `j/cursorpos` + `j/monitors` | `j/clients` + `j/layers` (Top/Overlay/Bottom) | `windowrulev2` + `movewindowpixel` |
 | **Sway** | `ext-image-copy-capture-v1` / `wlr-screencopy` | Vulkan DMA-BUF | `GET_OUTPUTS` IPC (focused monitor; no global cursor) | `GET_TREE` windows + split containers | `for_window` + logical `move position` |
 | **KDE Plasma (KWin)** | `org.kde.KWin.ScreenShot2` → `xdg-desktop-portal` | Portal fallback | KWin Scripting `workspace.cursorPos` | KWin Scripting stacking order (current desktop/activity) | KWin Scripting `keepAbove` / `skipTaskbar` / `frameGeometry` |
+| **GNOME** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`; native PipeWire HDR) | CPU fallback | Primary `wl_output` | IrisPick GNOME Shell helper extension + AT-SPI controls | Manual compositor window rules |
 | **Other Wayland** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`) | CPU fallback | Primary `wl_output` | Manual selection | Manual compositor window rules |
 
 On GNOME, the first capture prompts through the `ScreenCast` portal (keep
@@ -21,6 +22,22 @@ inhibiting shortcuts. Approve each once and keep the packaged
 app id and reuses them for later screenshots. Every capture path, including
 one-shot CLI probes, registers the same app id with the portal so an occasional
 probe does not replace the saved ScreenCast grant with an anonymous one.
+
+GNOME does not expose a window list to ordinary Wayland clients. For window
+and accessibility element detection, IrisPick ships an embedded GNOME Shell
+extension. **Settings → Advanced → Element Detection** is enabled by default
+and is only shown on Linux. On GNOME startup, if the extension is missing or
+disabled, IrisPick asks for administrator authentication (`pkexec`) to install
+it system-wide under `/usr/share/gnome-shell/extensions/` and enables it in
+`org.gnome.shell enabled-extensions`. GNOME Shell only scans extension
+directories at startup, so log out and log back in once after the first
+install. If the authentication prompt is cancelled, element detection is
+disabled and saved off; re-enable it in **Settings → Advanced → Element
+Detection** to trigger the installation prompt again. On other Wayland
+compositors the existing window IPC plus AT-SPI accessibility traversal is
+used without a root prompt. AT-SPI refines the top-level window into its
+visible controls; windows that do not expose accessibility trees still return
+the window rectangle.
 
 Common across supported Wayland compositors:
 

@@ -22,7 +22,8 @@ pub struct PointI {
 pub enum ElementKind {
     /// Top-level window only (no finer element, or window-only mode).
     Window,
-    /// MSAA / `IAccessible` descendant.
+    /// Accessibility-tree descendant (MSAA/`IAccessible` on Windows, AT-SPI on
+    /// Linux).
     Accessible,
     /// Win32 child window.
     ChildWindow,
@@ -201,7 +202,7 @@ pub struct ElementDetection {
 
 /// Per-session detector settings. Call [`UiElementDetector::configure`] when a
 /// new screenshot session starts (the snapshot is session-level).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct DetectorConfig {
     /// Skip all refinement: report the top-level window rectangle only.
     pub only_window: bool,
@@ -211,6 +212,19 @@ pub struct DetectorConfig {
     /// coarse UIA nodes can override a finer MSAA hit and then stick via the
     /// point cache.
     pub win_uia: bool,
+    /// Linux-only: enable compositor window and AT-SPI element detection.
+    pub linux_elements: bool,
+}
+
+impl Default for DetectorConfig {
+    fn default() -> Self {
+        Self {
+            only_window: false,
+            excluded: Vec::new(),
+            win_uia: false,
+            linux_elements: true,
+        }
+    }
 }
 
 /// Async element detector. Requests are coalesced by kind inside the backend:

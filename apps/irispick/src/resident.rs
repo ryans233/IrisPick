@@ -166,7 +166,7 @@ fn resolve_pin_position(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_resident(
-    settings: RuntimeSettings,
+    mut settings: RuntimeSettings,
     hotkeys: iris_config::HotkeySettings,
     kind: RendererKind,
     bench: Option<(u32, u64)>,
@@ -191,6 +191,9 @@ pub(super) fn run_resident(
     // first overlay show.
     iris_core::mask::prewarm_fonts();
     let backend = make_platform()?;
+    if settings.linux_elements && !standalone_probe {
+        apply_linux_element_setup(&backend, &mut settings, &hotkeys, true);
+    }
     ensure_app_curve(&backend);
     // Launch-at-login is applied only when the settings panel's apply button is
     // pressed, never on startup: development and release builds share the OS
@@ -250,6 +253,59 @@ pub(super) fn run_resident(
     event_loop.run_app(&mut app)?;
     log::info!("event loop exited");
     Ok(())
+}
+
+fn show_info_dialog(title: &str, description: &str) {
+    let _ = rfd::MessageDialog::new()
+        .set_title(title)
+        .set_description(description)
+        .set_level(rfd::MessageLevel::Info)
+        .show();
+}
+
+/// Ensure the GNOME element-detection helper is installed and enabled when
+/// the Linux preference is on. Returns false when the user declined the
+/// administrator prompt and the preference was disabled and persisted.
+fn apply_linux_element_setup(
+    backend: &Platform,
+    settings: &mut RuntimeSettings,
+    hotkeys: &iris_config::HotkeySettings,
+    show_dialogs: bool,
+) -> bool {
+    match iris_native::ensure_linux_element_detection() {
+        iris_native::LinuxElementSetup::NotApplicable | iris_native::LinuxElementSetup::Ready => {
+            true
+        }
+        iris_native::LinuxElementSetup::InstalledNeedsRelogin => {
+            if show_dialogs {
+                show_info_dialog(
+                    iris_i18n::t("IrisPick"),
+                    iris_i18n::t(
+                        "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",
+                    ),
+                );
+            }
+            true
+        }
+        iris_native::LinuxElementSetup::Declined(reason) => {
+            log::warn!("GNOME extension setup declined or failed: {reason}");
+            settings.linux_elements = false;
+            let color_state = super::current_color_state(backend);
+            let tone = iris_core::color::load_app_tonemap(&color_state);
+            if let Err(err) = iris_config::save_settings_file(settings, hotkeys, &tone) {
+                log::warn!("persist disabled Linux element detection: {err}");
+            }
+            if show_dialogs {
+                show_info_dialog(
+                    iris_i18n::t("Element detection disabled"),
+                    iris_i18n::t(
+                        "Element detection was disabled because the GNOME Shell extension was not installed. Re-enable it in Settings → Advanced → Element Detection; enabling it will ask for administrator authorization again.",
+                    ),
+                );
+            }
+            false
+        }
+    }
 }
 /// One floating pin window plus the content needed to restore it with Ctrl+3.
 struct PinWindow {
@@ -393,8 +449,18 @@ impl ApplicationHandler<UserEvent> for Resident {
             UserEvent::ApplySettings { runtime, hotkeys } => {
                 // The settings window persists the document synchronously
                 // before emitting this event so save errors reach its footer.
+                let was_elements_enabled = self.settings.linux_elements;
                 self.settings = *runtime;
                 self.hotkeys = hotkeys;
+                if self.settings.linux_elements
+                    && !was_elements_enabled
+                    && let Some(backend) = self.backend_or_make()
+                {
+                    let hotkeys = self.hotkeys.clone();
+                    if !apply_linux_element_setup(&backend, &mut self.settings, &hotkeys, true) {
+                        self.settings_window = None;
+                    }
+                }
                 let system_locale = iris_native::system_locale();
                 iris_i18n::set_language(self.settings.resolve_language(system_locale.as_deref()));
                 if let Some(service) = self.platform.as_ref() {

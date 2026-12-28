@@ -5,6 +5,39 @@
 
 pub use iris_platform::{AppEvent, AppService};
 
+/// Outcome of ensuring the Linux/GNOME element-detection helper is active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinuxElementSetup {
+    /// Not a Linux GNOME session; no helper extension is needed.
+    NotApplicable,
+    /// Window/element detection is ready now.
+    Ready,
+    /// The gnome-shell extension was installed; logout/login is needed before
+    /// GNOME Shell loads it.
+    InstalledNeedsRelogin,
+    /// The user declined administrator authentication or installation failed.
+    Declined(String),
+}
+
+#[cfg(target_os = "linux")]
+pub fn ensure_linux_element_detection() -> LinuxElementSetup {
+    match iris_platform_linux::ensure_element_detection() {
+        iris_platform_linux::GnomeSetupOutcome::NotGnome => LinuxElementSetup::NotApplicable,
+        iris_platform_linux::GnomeSetupOutcome::Ready => LinuxElementSetup::Ready,
+        iris_platform_linux::GnomeSetupOutcome::InstalledNeedsRelogin => {
+            LinuxElementSetup::InstalledNeedsRelogin
+        }
+        iris_platform_linux::GnomeSetupOutcome::Declined(reason) => {
+            LinuxElementSetup::Declined(reason)
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn ensure_linux_element_detection() -> LinuxElementSetup {
+    LinuxElementSetup::NotApplicable
+}
+
 use iris_platform::{CaptureError, Platform};
 
 use std::sync::Arc;

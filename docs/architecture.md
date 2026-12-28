@@ -194,6 +194,13 @@ contains the menu rectangle table and top-level window filter pipeline.
 - **macOS**: `CGWindowListCopyWindowInfo` snapshot, then `AXUIElement` tree
   descent for hit tests and wheel parent/child navigation. Requires
   Accessibility permission.
+- **Linux**: compositor window snapshots (Niri/Hyprland/Sway/KWin IPC or the
+  GNOME Shell helper extension over D-Bus) refined with an AT-SPI2 control tree
+  translated from window-local logical coordinates to physical pixels. The
+  Linux-only `linux_elements` setting gates this path; on GNOME startup the
+  platform layer installs/enables the embedded helper extension through
+  `pkexec` when needed and falls back to disabling the preference when the
+  administrator prompt is declined.
 - Coordinates are physical screen pixels with exclusive right/bottom edges.
   Detection only previews an element until the user clicks to confirm it.
 

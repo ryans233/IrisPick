@@ -55,6 +55,9 @@ pub struct RuntimeSettings {
     /// Windows-only element detection: also refine with UIA on top of MSAA.
     /// Off by default; coarse UIA nodes can shadow finer MSAA hits.
     pub win_uia: bool,
+    /// Linux-only window and accessibility element detection. Enabled by
+    /// default; on GNOME it requires the IrisPick shell extension.
+    pub linux_elements: bool,
     /// Default opacity of a new pin window (0.1–1.0).
     pub pin_opacity: f32,
     /// Opacity applied while mouse passthrough is enabled.
@@ -112,6 +115,7 @@ impl Default for RuntimeSettings {
             language: LanguageSetting::System,
             zero_copy: true,
             win_uia: false,
+            linux_elements: true,
             wgpu_keep_gpu: true,
             d3d11_keep_gpu: true,
             pin_opacity: 1.0,
@@ -197,6 +201,7 @@ impl RuntimeSettings {
             "IRISPICK_D3D11_KEEP_GPU" => self.d3d11_keep_gpu = truthy(value),
             "IRISPICK_ZERO_COPY" => self.zero_copy = truthy(value),
             "IRISPICK_WIN_UIA" => self.win_uia = truthy(value),
+            "IRISPICK_LINUX_ELEMENTS" => self.linux_elements = truthy(value),
             "IRISPICK_PIN_OPACITY" => {
                 if let Ok(value) = value.trim().parse::<f32>()
                     && (0.1..=1.0).contains(&value)
@@ -282,6 +287,7 @@ mod tests {
         assert!(s.d3d11_keep_gpu);
         assert!(s.zero_copy);
         assert!(!s.win_uia);
+        assert!(s.linux_elements);
         assert!(!s.launch_at_login);
         assert_eq!(s.language, LanguageSetting::System);
     }
@@ -373,6 +379,16 @@ mod tests {
         assert!(s.win_uia);
         s.apply("IRISPICK_WIN_UIA", "0");
         assert!(!s.win_uia);
+    }
+
+    #[test]
+    fn linux_element_detection_defaults_on_and_parses_env() {
+        let mut s = RuntimeSettings::default();
+        assert!(s.linux_elements);
+        s.apply("IRISPICK_LINUX_ELEMENTS", "0");
+        assert!(!s.linux_elements);
+        s.apply("IRISPICK_LINUX_ELEMENTS", "1");
+        assert!(s.linux_elements);
     }
 
     #[test]

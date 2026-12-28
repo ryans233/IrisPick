@@ -33,6 +33,7 @@ pub enum CompositorKind {
     Hyprland,
     Sway,
     KWin,
+    Gnome,
     OtherWayland(String),
     X11(String),
     Unknown,
@@ -45,6 +46,7 @@ impl CompositorKind {
             Self::Hyprland => "Hyprland".into(),
             Self::Sway => "Sway".into(),
             Self::KWin => "KWin (KDE Plasma)".into(),
+            Self::Gnome => "GNOME".into(),
             Self::OtherWayland(name) => name.clone(),
             Self::X11(name) => name.clone(),
             Self::Unknown => "Unknown".into(),
@@ -154,6 +156,9 @@ pub fn detect_compositor_from(
         if contains_kde(cur) {
             return (CompositorKind::KWin, "$XDG_CURRENT_DESKTOP".into());
         }
+        if lower.contains("gnome") || lower.contains("ubuntu") {
+            return (CompositorKind::Gnome, "$XDG_CURRENT_DESKTOP".into());
+        }
     }
     if let Some(sess) = xdg_session_desktop.filter(|v| !v.is_empty()) {
         let lower = sess.to_ascii_lowercase();
@@ -168,6 +173,9 @@ pub fn detect_compositor_from(
         }
         if contains_kde(sess) {
             return (CompositorKind::KWin, "$XDG_SESSION_DESKTOP".into());
+        }
+        if lower.contains("gnome") || lower.contains("ubuntu") {
+            return (CompositorKind::Gnome, "$XDG_SESSION_DESKTOP".into());
         }
     }
     if has_kwin_dbus {
@@ -426,7 +434,13 @@ fn scale_kwin_cursor(monitors: &[MonitorInfo], cx: f64, cy: f64) -> (i32, i32) {
     (cx.round() as i32, cy.round() as i32)
 }
 
-fn scale_kwin_rect(monitors: &[MonitorInfo], lx: f64, ly: f64, lw: f64, lh: f64) -> Option<RectI> {
+fn scale_kwin_rect_with_scale(
+    monitors: &[MonitorInfo],
+    lx: f64,
+    ly: f64,
+    lw: f64,
+    lh: f64,
+) -> Option<(RectI, f64)> {
     let center_x = lx + lw * 0.5;
     let center_y = ly + lh * 0.5;
     let (scale, bounds) = monitors
@@ -456,7 +470,12 @@ fn scale_kwin_rect(monitors: &[MonitorInfo], lx: f64, ly: f64, lw: f64, lh: f64)
         (lh * scale).round() as i32,
     )
     .intersect(&bounds);
-    (!rect.is_empty()).then_some(rect)
+    (!rect.is_empty()).then_some((rect, scale))
+}
+
+#[cfg(test)]
+fn scale_kwin_rect(monitors: &[MonitorInfo], lx: f64, ly: f64, lw: f64, lh: f64) -> Option<RectI> {
+    scale_kwin_rect_with_scale(monitors, lx, ly, lw, lh).map(|(rect, _)| rect)
 }
 
 // ---------------------------------------------------------------------------
@@ -958,10 +977,13 @@ pub(crate) fn kwin_window_entries(excluded: &[isize]) -> Vec<crate::ui_detect::W
             {
                 return None;
             }
-            let rect = scale_kwin_rect(&monitors, w.lx, w.ly, w.lw, w.lh)?;
+            let (rect, scale) = scale_kwin_rect_with_scale(&monitors, w.lx, w.ly, w.lw, w.lh)?;
             Some(crate::ui_detect::WindowEntry {
                 id: w.id,
                 rect,
+                client_rect: rect,
+                scale,
+                pid: w.pid as u32,
                 process: if w.pid > 0 {
                     format!("pid:{}", w.pid)
                 } else {
@@ -1231,6 +1253,28 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
             state: CapabilityState::Active,
             detail: "KWin Scripting stacking order".into(),
         },
+        CompositorKind::Gnome => match crate::extension_status() {
+            crate::GnomeExtensionStatus::Active => CapabilityItem {
+                name: iris_i18n::t("Element auto-detection").into(),
+                state: CapabilityState::Active,
+                detail: "GNOME Shell extension + AT-SPI".into(),
+            },
+            crate::GnomeExtensionStatus::Disabled => CapabilityItem {
+                name: iris_i18n::t("Element auto-detection").into(),
+                state: CapabilityState::Fallback,
+                detail: "GNOME Shell extension installed but disabled".into(),
+            },
+            crate::GnomeExtensionStatus::Error(err) => CapabilityItem {
+                name: iris_i18n::t("Element auto-detection").into(),
+                state: CapabilityState::Unavailable,
+                detail: format!("GNOME Shell extension error: {err}"),
+            },
+            crate::GnomeExtensionStatus::Missing => CapabilityItem {
+                name: iris_i18n::t("Element auto-detection").into(),
+                state: CapabilityState::Unavailable,
+                detail: "GNOME Shell extension not installed; enable it in Settings → Advanced → Element Detection".into(),
+            },
+        },
         _ => CapabilityItem {
             name: iris_i18n::t("Element auto-detection").into(),
             state: CapabilityState::Unavailable,
@@ -1424,10 +1468,7 @@ mod tests {
                 Some("wayland-0"),
                 None
             ),
-            (
-                CompositorKind::OtherWayland("GNOME".into()),
-                "$XDG_CURRENT_DESKTOP".into()
-            )
+            (CompositorKind::Gnome, "$XDG_CURRENT_DESKTOP".into())
         );
     }
 

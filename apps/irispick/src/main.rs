@@ -197,13 +197,14 @@ fn log_effective_config(
     bench: Option<(u32, u64)>,
 ) {
     log::info!(
-        "config: renderer={:?} park_secs={} wgpu_keep_gpu={} d3d11_keep_gpu={} zero_copy={} win_uia={} launch_at_login={} bench={:?} pin_opacity={} pin_passthrough_opacity={} pin_text_max_width={} pin_long_text_confirm={} hotkeys={}/{}/{}",
+        "config: renderer={:?} park_secs={} wgpu_keep_gpu={} d3d11_keep_gpu={} zero_copy={} win_uia={} linux_elements={} launch_at_login={} bench={:?} pin_opacity={} pin_passthrough_opacity={} pin_text_max_width={} pin_long_text_confirm={} hotkeys={}/{}/{}",
         kind,
         settings.park_secs,
         settings.wgpu_keep_gpu,
         settings.d3d11_keep_gpu,
         settings.zero_copy,
         settings.win_uia,
+        settings.linux_elements,
         settings.launch_at_login,
         bench,
         settings.pin_opacity,
@@ -442,8 +443,10 @@ fn ui_element_probe(
         }
     };
 
+    let probe_settings = RuntimeSettings::from_env();
     detector.configure(DetectorConfig {
-        win_uia: RuntimeSettings::from_env().win_uia,
+        win_uia: probe_settings.win_uia,
+        linux_elements: probe_settings.linux_elements,
         ..Default::default()
     });
     detector.request(ElementQuery::Hit(point));

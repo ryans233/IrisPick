@@ -731,6 +731,24 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Windows 专用的 UI 自动化细化；默认关闭。",
     ),
     ("Windows UIA refinement", "Windows UIA 细化"),
+    (
+        "Window and accessibility element detection on Linux.",
+        "Linux 下的窗口与无障碍元素探测。",
+    ),
+    ("Enable element detection", "启用元素探测"),
+    (
+        "Enabled by default. On GNOME this requires the IrisPick Shell extension; enabling it asks for administrator authentication to install the extension. Other Wayland compositors use their native window IPC plus AT-SPI.",
+        "默认启用。GNOME 下需要 IrisPick Shell 扩展；开启时会请求管理员授权以安装扩展。其他 Wayland 合成器使用原生窗口 IPC 与 AT-SPI。",
+    ),
+    (
+        "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",
+        "IrisPick 的 GNOME Shell 扩展已安装并启用。请注销并重新登录一次，元素探测会在下次登录后生效。",
+    ),
+    ("Element detection disabled", "元素探测已禁用"),
+    (
+        "Element detection was disabled because the GNOME Shell extension was not installed. Re-enable it in Settings → Advanced → Element Detection; enabling it will ask for administrator authorization again.",
+        "未安装 GNOME Shell 扩展，元素探测已禁用。可在 设置 → 高级 → 元素探测 中重新开启；再次开启时会重新请求管理员授权。",
+    ),
     ("Language", "语言"),
     (
         "Interface language. System follows the OS language and falls back to English when unsupported.",

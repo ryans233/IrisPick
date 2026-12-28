@@ -11,36 +11,114 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use iris_core::frame::MonitorInfo;
 use iris_core::geometry::RectI;
 use iris_element::{
     DetectionPolicy, DetectorConfig, DetectorEngine, ElementKind, ElementQuery, PointCache,
-    RectTable, UiElement,
+    UiElement,
 };
 use serde_json::Value;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+use crate::atspi_tree::{AppRef, AtspiClient};
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WindowEntry {
     pub id: u64,
     pub rect: RectI,
+    /// Client content origin/size in physical pixels; used to map AT-SPI
+    /// window-local logical rectangles.
+    pub client_rect: RectI,
+    pub scale: f64,
+    pub pid: u32,
     pub process: String,
     pub class: String,
     pub title: String,
 }
 
-#[derive(Default)]
 pub struct LinuxDetectorEngine {
     snapshot: Vec<WindowEntry>,
+    atspi: Option<AtspiClient>,
+    atspi_apps: std::collections::HashMap<u32, Vec<AppRef>>,
+    monitors: Vec<MonitorInfo>,
+    enabled: bool,
+}
+
+impl Default for LinuxDetectorEngine {
+    fn default() -> Self {
+        Self {
+            snapshot: Vec::new(),
+            atspi: None,
+            atspi_apps: std::collections::HashMap::new(),
+            monitors: Vec::new(),
+            enabled: true,
+        }
+    }
 }
 
 impl LinuxDetectorEngine {
     pub fn new() -> Self {
         Self::default()
     }
+
+    fn atspi_candidates(
+        &mut self,
+        top: &WindowEntry,
+        point: iris_element::PointI,
+        policy: &DetectionPolicy,
+    ) -> Vec<RectI> {
+        if self.atspi.is_none() {
+            self.atspi = AtspiClient::connect();
+        }
+        let Some(client) = self.atspi.as_ref() else {
+            return Vec::new();
+        };
+        if let Some(apps) = self.atspi_apps.get(&top.pid) {
+            for app in apps {
+                let candidates = client
+                    .collect_candidates(app, top, point, &self.monitors, policy)
+                    .unwrap_or_default();
+                if !candidates.is_empty() {
+                    return candidates;
+                }
+            }
+            return Vec::new();
+        }
+        // The application may have started after the snapshot rebuild.
+        let apps = client.list_apps();
+        let Some(matching) = apps.get(&top.pid).cloned() else {
+            return Vec::new();
+        };
+        self.atspi_apps.extend(apps);
+        for app in &matching {
+            let candidates = client
+                .collect_candidates(app, top, point, &self.monitors, policy)
+                .unwrap_or_default();
+            if !candidates.is_empty() {
+                return candidates;
+            }
+        }
+        Vec::new()
+    }
 }
 
 impl DetectorEngine for LinuxDetectorEngine {
     fn rebuild(&mut self, config: &DetectorConfig, _policy: &DetectionPolicy) {
+        self.enabled = config.linux_elements;
+        if !self.enabled {
+            self.snapshot.clear();
+            self.atspi_apps.clear();
+            return;
+        }
+        self.monitors = crate::display::monitors();
         self.snapshot = query_compositor_windows(&config.excluded);
+        if self.atspi.is_none() {
+            self.atspi = AtspiClient::connect();
+        }
+        self.atspi_apps = self
+            .atspi
+            .as_ref()
+            .map(AtspiClient::list_apps)
+            .unwrap_or_default();
     }
 
     fn detect(
@@ -48,80 +126,84 @@ impl DetectorEngine for LinuxDetectorEngine {
         query: ElementQuery,
         cache: &mut PointCache,
         config: &DetectorConfig,
-        _policy: &DetectionPolicy,
+        policy: &DetectionPolicy,
     ) -> Option<UiElement> {
+        if !self.enabled || !config.linux_elements {
+            return None;
+        }
         let point = query.point();
         let matching: Vec<&WindowEntry> = self
             .snapshot
             .iter()
             .filter(|win| win.rect.contains(point.x, point.y))
             .collect();
-        let top = *matching.first()?;
+        let top = (*matching.first()?).clone();
 
+        let mut candidates = if config.only_window || top.pid == 0 {
+            Vec::new()
+        } else {
+            self.atspi_candidates(&top, point, policy)
+        };
+        candidates.retain(|rect| !rect.is_empty() && rect.intersect(&top.rect) == *rect);
+        candidates.push(top.rect);
+
+        let smallest_at_point = |candidates: &[RectI], max_area: i64| -> Option<RectI> {
+            candidates
+                .iter()
+                .copied()
+                .filter(|rect| rect.contains(point.x, point.y))
+                .filter(|rect| max_area < 0 || rect.area() < max_area)
+                .min_by_key(|rect| (rect.area(), -i64::from(rect.w) - i64::from(rect.h)))
+        };
+
+        let cached = cache.filter(|(id, _)| *id == top.id as isize);
         let rect = match query {
-            ElementQuery::Hit(_) => {
-                *cache = Some((top.id as isize, top.rect));
-                top.rect
-            }
+            ElementQuery::Hit(_) => smallest_at_point(&candidates, -1).unwrap_or(top.rect),
             ElementQuery::Parent(_) => {
-                if let Some((cached_id, cached_rect)) = *cache
-                    && cached_id == top.id as isize
+                if let Some((_, current)) = cached
                     && !config.only_window
-                    && let Some(parent) = enclosing_rect(&matching, cached_rect)
                 {
-                    *cache = Some((top.id as isize, parent));
-                    parent
+                    candidates
+                        .iter()
+                        .copied()
+                        .filter(|rect| rect.contains_rect(current) && rect.area() > current.area())
+                        .min_by_key(|rect| rect.area())
+                        .unwrap_or(top.rect)
                 } else {
-                    *cache = Some((top.id as isize, top.rect));
                     top.rect
                 }
             }
             ElementQuery::Child(_) => {
                 if config.only_window {
-                    *cache = Some((top.id as isize, top.rect));
                     top.rect
                 } else {
-                    let current = cache
-                        .filter(|(id, _)| *id == top.id as isize)
-                        .map(|(_, rect)| rect)
-                        .unwrap_or(top.rect);
-                    let table = build_rect_table(&matching, current);
-                    let next = table.hit(point, current).unwrap_or(top.rect);
-                    *cache = Some((top.id as isize, next));
-                    next
+                    let current = cached.map(|(_, rect)| rect).unwrap_or(top.rect);
+                    let current_area = current.area();
+                    candidates
+                        .iter()
+                        .copied()
+                        .filter(|rect| rect.contains(point.x, point.y))
+                        .filter(|rect| rect.area() < current_area)
+                        .min_by_key(|rect| rect.area())
+                        .unwrap_or(current)
                 }
             }
+        };
+        *cache = Some((top.id as isize, rect));
+        let kind = if rect == top.rect {
+            ElementKind::Window
+        } else {
+            ElementKind::Accessible
         };
 
         Some(UiElement {
             rect,
-            kind: ElementKind::Window,
-            process: top.process.clone(),
-            class: top.class.clone(),
-            title: top.title.clone(),
+            kind,
+            process: top.process,
+            class: top.class,
+            title: top.title,
         })
     }
-}
-
-fn build_rect_table(matching: &[&WindowEntry], owner: RectI) -> RectTable {
-    let mut table = RectTable::new(owner);
-    for win in matching {
-        table.add(win.rect);
-    }
-    table
-}
-
-fn enclosing_rect(matching: &[&WindowEntry], current: RectI) -> Option<RectI> {
-    let mut best: Option<RectI> = None;
-    for win in matching {
-        if win.rect.contains_rect(current)
-            && win.rect.area() > current.area()
-            && best.is_none_or(|b| win.rect.area() < b.area())
-        {
-            best = Some(win.rect);
-        }
-    }
-    best
 }
 
 pub(crate) fn is_self_window(app_id: &str, title: &str) -> bool {
@@ -177,7 +259,121 @@ fn query_compositor_windows(excluded: &[isize]) -> Vec<WindowEntry> {
     if crate::wm::is_kwin() {
         return crate::wm::kwin_window_entries(excluded);
     }
+    if crate::gnome_extension::is_gnome_session()
+        && let Some(windows) = query_gnome_windows(excluded)
+    {
+        return windows;
+    }
     Vec::new()
+}
+
+fn query_gnome_windows(excluded: &[isize]) -> Option<Vec<WindowEntry>> {
+    let items = crate::gnome_extension::windows_from_extension()?;
+    let monitors = crate::display::monitors();
+    Some(parse_gnome_windows(&items, excluded, &monitors))
+}
+
+fn parse_gnome_windows(
+    items: &[Value],
+    excluded: &[isize],
+    monitors: &[MonitorInfo],
+) -> Vec<WindowEntry> {
+    let mut out = Vec::new();
+    for item in items {
+        let Some(id) = item.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        if excluded.contains(&(id as isize)) {
+            continue;
+        }
+        let Some(x) = item.get("x").and_then(Value::as_f64) else {
+            continue;
+        };
+        let Some(y) = item.get("y").and_then(Value::as_f64) else {
+            continue;
+        };
+        let Some(w) = item.get("w").and_then(Value::as_f64) else {
+            continue;
+        };
+        let Some(h) = item.get("h").and_then(Value::as_f64) else {
+            continue;
+        };
+        let scale = item
+            .get("scale")
+            .and_then(Value::as_f64)
+            .filter(|scale| *scale > 0.0)
+            .unwrap_or(1.0);
+        let class = item
+            .get("class")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if is_self_window(&class, &title) {
+            continue;
+        }
+        let pid = item.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let frame = RectI::new(
+            (x * scale).round() as i32,
+            (y * scale).round() as i32,
+            (w * scale).round() as i32,
+            (h * scale).round() as i32,
+        );
+        if frame.is_empty() {
+            continue;
+        }
+        let cx = item.get("cx").and_then(Value::as_f64).unwrap_or(x);
+        let cy = item.get("cy").and_then(Value::as_f64).unwrap_or(y);
+        let cw = item.get("cw").and_then(Value::as_f64).unwrap_or(w);
+        let ch = item.get("ch").and_then(Value::as_f64).unwrap_or(h);
+        let mut client = RectI::new(
+            (cx * scale).round() as i32,
+            (cy * scale).round() as i32,
+            (cw * scale).round() as i32,
+            (ch * scale).round() as i32,
+        )
+        .intersect(&frame);
+        if client.is_empty() {
+            client = frame;
+        }
+        let rect = if let Some(monitor) = monitors.iter().find(|monitor| {
+            let cx = frame.x + frame.w / 2;
+            let cy = frame.y + frame.h / 2;
+            monitor.bounds_phys.contains(cx, cy)
+        }) {
+            frame.intersect(&monitor.bounds_phys)
+        } else {
+            frame
+        };
+        if rect.is_empty() {
+            continue;
+        }
+        let client_rect = client.intersect(&rect);
+        let process = if pid > 0 {
+            format!("pid:{pid}")
+        } else {
+            class.clone()
+        };
+        out.push(WindowEntry {
+            id,
+            rect,
+            client_rect: if client_rect.is_empty() {
+                rect
+            } else {
+                client_rect
+            },
+            scale,
+            pid,
+            process,
+            class,
+            title,
+        });
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -394,11 +590,12 @@ fn parse_niri_windows(
                 )
             })
             .unwrap_or((0, 0));
-        let process = win
-            .get("pid")
-            .and_then(Value::as_u64)
-            .map(|pid| format!("pid:{pid}"))
-            .unwrap_or_else(|| class.clone());
+        let pid = win.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let process = if pid > 0 {
+            format!("pid:{pid}")
+        } else {
+            class.clone()
+        };
 
         ranked.push(Ranked {
             floating,
@@ -407,6 +604,9 @@ fn parse_niri_windows(
             entry: WindowEntry {
                 id,
                 rect,
+                client_rect: rect,
+                scale: out.scale,
+                pid,
                 process,
                 class,
                 title,
@@ -583,11 +783,12 @@ fn parse_hyprland_scene(
             .get("focusHistoryID")
             .and_then(Value::as_i64)
             .unwrap_or(i64::MAX);
-        let process = client
-            .get("pid")
-            .and_then(Value::as_u64)
-            .map(|pid| format!("pid:{pid}"))
-            .unwrap_or_else(|| class.clone());
+        let pid = client.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let process = if pid > 0 {
+            format!("pid:{pid}")
+        } else {
+            class.clone()
+        };
         ranked.push(Ranked {
             special,
             pinned,
@@ -596,6 +797,9 @@ fn parse_hyprland_scene(
             entry: WindowEntry {
                 id,
                 rect,
+                client_rect: rect,
+                scale,
+                pid,
                 process,
                 class,
                 title,
@@ -653,6 +857,9 @@ fn parse_hyprland_scene(
                     let item = WindowEntry {
                         id: next_layer_id,
                         rect,
+                        client_rect: rect,
+                        scale,
+                        pid: 0,
                         process: "layer-shell".into(),
                         class: ns.to_string(),
                         title: ns.to_string(),
@@ -755,6 +962,9 @@ fn collect_sway_leaves(
                 containers_out.push(WindowEntry {
                     id: node.get("id").and_then(Value::as_u64).unwrap_or(0),
                     rect,
+                    client_rect: rect,
+                    scale,
+                    pid: 0,
                     process: "sway-container".into(),
                     class: "container".into(),
                     title: node
@@ -827,14 +1037,18 @@ fn collect_sway_leaves(
     if rect.is_empty() {
         return;
     }
-    let process = node
-        .get("pid")
-        .and_then(Value::as_u64)
-        .map(|pid| format!("pid:{pid}"))
-        .unwrap_or_else(|| class.clone());
+    let pid = node.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let process = if pid > 0 {
+        format!("pid:{pid}")
+    } else {
+        class.clone()
+    };
     let entry = WindowEntry {
         id,
         rect,
+        client_rect: rect,
+        scale,
+        pid,
         process,
         class,
         title,
@@ -916,6 +1130,39 @@ fn parse_sway_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_gnome_extension_windows_and_client_rect() {
+        let monitors = vec![MonitorInfo {
+            id: 0,
+            device_name: "DP-2".into(),
+            bounds_phys: RectI::new(0, 0, 3840, 2160),
+            work_phys: RectI::new(0, 0, 3840, 2160),
+            scale: 2.0,
+            hdr: None,
+            native_handle: 1,
+            adapter_luid: 0,
+        }];
+        let items = vec![
+            serde_json::json!({
+                "id": 7, "pid": 1234, "class": "org.gnome.Nautilus", "title": "Files",
+                "x": 100.0, "y": 50.0, "w": 800.0, "h": 600.0,
+                "cx": 110.0, "cy": 70.0, "cw": 780.0, "ch": 560.0, "scale": 2.0
+            }),
+            serde_json::json!({
+                "id": 8, "pid": 999, "class": "io.github.irispick.IrisPick", "title": "IrisPick Overlay",
+                "x": 0.0, "y": 0.0, "w": 1920.0, "h": 1080.0, "scale": 2.0
+            }),
+        ];
+        let list = parse_gnome_windows(&items, &[], &monitors);
+        assert_eq!(list.len(), 1);
+        let win = &list[0];
+        assert_eq!(win.pid, 1234);
+        assert_eq!(win.rect, RectI::new(200, 100, 1600, 1200));
+        assert_eq!(win.client_rect, RectI::new(220, 140, 1560, 1120));
+        assert_eq!(win.scale, 2.0);
+        assert_eq!(win.class, "org.gnome.Nautilus");
+    }
 
     #[test]
     fn parses_niri_windows_with_z_order_clipping_and_self_exclusion() {

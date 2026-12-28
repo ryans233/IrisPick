@@ -483,6 +483,7 @@ impl SettingsUi {
                 r.d3d11_keep_gpu = defaults.d3d11_keep_gpu;
                 r.zero_copy = defaults.zero_copy;
                 r.win_uia = defaults.win_uia;
+                r.linux_elements = defaults.linux_elements;
                 r.launch_at_login = defaults.launch_at_login;
             }
             Tab::Pin => {
@@ -1536,6 +1537,29 @@ impl SettingsUi {
             },
         );
 
+        if cfg!(target_os = "linux") {
+            card(
+                ui,
+                iris_i18n::t("Element Detection"),
+                Some(iris_i18n::t(
+                    "Window and accessibility element detection on Linux.",
+                )),
+                |ui| {
+                    toggle(
+                        ui,
+                        iris_i18n::t("Enable element detection"),
+                        &mut self.runtime.linux_elements,
+                    );
+                    hint(
+                        ui,
+                        iris_i18n::t(
+                            "Enabled by default. On GNOME this requires the IrisPick Shell extension; enabling it asks for administrator authentication to install the extension. Other Wayland compositors use their native window IPC plus AT-SPI.",
+                        ),
+                    );
+                },
+            );
+        }
+        #[cfg(windows)]
         card(
             ui,
             iris_i18n::t("Element Detection"),

@@ -656,6 +656,9 @@ pub struct OverlaySession {
     element_only_window: bool,
     /// Windows-only UIA refinement (env `IRISPICK_WIN_UIA`, default off).
     win_uia: bool,
+    /// Linux-only element detection preference (`IRISPICK_LINUX_ELEMENTS`,
+    /// default on; on GNOME a disabled preference hides element mode).
+    elements_enabled: bool,
     /// Highlight-only rectangle from the detector; a click confirms it.
     element_preview: Option<RectF>,
     element_result: Option<ElementDetection>,

@@ -203,6 +203,14 @@ selection.
   refinement**.
 - **macOS:** `CGWindowListCopyWindowInfo` plus `AXUIElement` traversal.
   Accessibility permission is required; see [Platform permissions](#platform-permissions).
+- **Linux:** compositor window geometry (Niri / Hyprland / Sway / KWin IPC, or
+  the IrisPick GNOME Shell helper extension on GNOME) refined with the
+  AT-SPI2 accessibility tree for individual controls. Enabled by default and
+  controllable in **Settings → Advanced → Element Detection** (Linux-only).
+  On GNOME the first launch with element detection enabled asks for
+  administrator authentication to install the helper extension; cancel it and
+  element detection is turned off until re-enabled in Settings. See the
+  [Linux guide](linux.md#window-manager-support-matrix).
 - By default detection starts as soon as the overlay opens. `Tab` toggles
   detection when there is no selection; `Shift+Tab` toggles window-only mode
   (no MSAA/child/menu refinement). With a selection active and the Rectangle or
