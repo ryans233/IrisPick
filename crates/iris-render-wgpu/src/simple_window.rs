@@ -392,6 +392,19 @@ impl WgpuSimpleWindow {
     }
 
     fn render(&mut self) -> Duration {
+        // Winit's Wayland `request_inner_size` updates the client-side size
+        // without emitting `WindowEvent::Resized`; keep the swapchain and
+        // egui viewport in sync so zoom/resize frames do not render at the old
+        // surface size with a stale screen rectangle.
+        let inner = self.window.inner_size();
+        if inner.width > 0
+            && inner.height > 0
+            && (self.config.width != inner.width || self.config.height != inner.height)
+        {
+            self.config.width = inner.width;
+            self.config.height = inner.height;
+            self.surface.configure(&self.gpu.device, &self.config);
+        }
         let raw = self.state.take_egui_input(&self.window);
         let (mut output, close) = self.content.show(&self.ctx, raw);
         if close {
