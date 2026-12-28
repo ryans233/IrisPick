@@ -45,6 +45,15 @@ impl OverlaySession {
             }
             WindowEvent::Focused(false) => {
                 self.modifier_sides.clear();
+                // A release delivered while the window is unfocused can be
+                // lost; drop any in-flight selection gesture so a stale resize
+                // or drag cannot keep following the cursor afterwards.
+                self.left_down = false;
+                self.drag_start = None;
+                self.resize_drag = None;
+                self.move_drag = None;
+                self.extend_drag = None;
+                self.hover_edge = None;
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = PointF {
@@ -89,6 +98,15 @@ impl OverlaySession {
                 ..
             } => {
                 if matches!(state, ElementState::Pressed) {
+                    // macOS can deliver a second MouseInput Pressed without an
+                    // intervening release (for example while a window is being
+                    // re-shown). A second button-down while the left button is
+                    // already held must not arm a new handle drag; the pending
+                    // release finishes the original press.
+                    if self.left_down {
+                        log::debug!("left press ignored: left button already down");
+                        return OverlayAction::Continue;
+                    }
                     self.left_down = true;
                     self.on_left_press();
                 } else {
@@ -934,6 +952,13 @@ impl OverlaySession {
     }
 
     fn on_left_release(&mut self) {
+        // Every left release ends all selection gestures. Taking all of them
+        // up front guarantees no mode can survive if two were armed (for
+        // example by a repeated press before the release).
+        let drag_start = self.drag_start.take();
+        let resize_drag = self.resize_drag.take();
+        let move_drag = self.move_drag.take();
+        let extend_drag = self.extend_drag.take();
         if self.ocr_text.finish_drag() {
             self.update_cursor_icon();
             self.window.request_redraw();
@@ -994,7 +1019,7 @@ impl OverlaySession {
                 None
             };
         }
-        if let Some(start) = self.drag_start.take() {
+        if let Some(start) = drag_start {
             let rect = rect_between(start, self.cursor);
             let dragged = rect.w >= MIN_SELECTION && rect.h >= MIN_SELECTION;
             self.selection = if dragged {
@@ -1015,10 +1040,7 @@ impl OverlaySession {
                 }
             }
         } else {
-            let extended = self.extend_drag.take().is_some();
-            let moved = self.move_drag.take().is_some();
-            let resized = self.resize_drag.take().is_some();
-            let _ = (extended, moved, resized);
+            let _ = (extend_drag, move_drag, resize_drag);
         }
         self.start_qr_detection();
     }
