@@ -18,12 +18,19 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusBarButton, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSAccessibility, NSApplication, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusBarButton,
+    NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSData, NSObject, NSObjectProtocol, NSString};
 
 const TRAY_TEMPLATE_PNG: &[u8] = include_bytes!("../assets/tray-template@2x.png");
+
+/// Stable accessibility identity for the status item. Menu bar utilities key
+/// their layout on the button's AX identifier; without it they fall back to
+/// the icon description or a generic title, which changes with the image
+/// source.
+const TRAY_AX_IDENTIFIER: &str = "com.ryans233.irispick.statusItem";
+const TRAY_AX_LABEL: &str = "IrisPick";
 
 /// Tray callback shared with the hotkey and instance-listener threads.
 type Callback = Arc<dyn Fn(AppEvent) + Send + Sync + 'static>;
@@ -214,6 +221,7 @@ impl PlatformService {
         let status = NSStatusBar::systemStatusBar();
         let status_item = status.statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = status_item.button(mtm) {
+            set_button_identity(&button);
             set_button_image(&button);
             log::info!("status item button ready");
         } else {
@@ -307,6 +315,13 @@ fn add_item(menu: &NSMenu, target: &Retained<MenuTarget>, title: &str, selector:
     };
     let target_obj = unsafe { &*(Retained::as_ptr(target) as *const AnyObject) };
     unsafe { item.setTarget(Some(target_obj)) };
+}
+
+fn set_button_identity(button: &NSStatusBarButton) {
+    let identifier = NSString::from_str(TRAY_AX_IDENTIFIER);
+    let label = NSString::from_str(TRAY_AX_LABEL);
+    button.setAccessibilityIdentifier(Some(&identifier));
+    button.setAccessibilityLabel(Some(&label));
 }
 
 fn set_button_image(button: &NSStatusBarButton) {
