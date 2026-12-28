@@ -144,7 +144,9 @@ the first screenshot. On close the overlay parks and stays reusable:
 - On macOS the resident prefetches `SCShareableContent` on the capture worker,
   describes only the monitor under the cursor on the hotkey path, and builds a
   throwaway renderer against a hidden anchor window so the first screenshot
-  hits the host's cached adapter/device. Bench/probe modes skip these warm-up
+  hits the host's cached adapter/device. Platforms without
+  `WindowOps::supports_hidden_windows()` (Wayland) skip the helper window so
+  no taskbar/dock entry remains resident. Bench/probe modes skip these warm-up
   paths.
 
 The D3D11 overlay swapchain uses the BitBlt model

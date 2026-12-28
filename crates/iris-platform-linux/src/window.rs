@@ -92,6 +92,14 @@ fn install_shortcut_inhibitor(window: &Window) -> Option<OverlayShortcutInhibito
     })
 }
 
+fn wayland_session_present() -> bool {
+    // Matches winit's Linux backend selection: Wayland wins whenever a
+    // Wayland display or socket is present, and Wayland cannot keep an
+    // xdg_toplevel hidden at creation time.
+    let non_empty = |key: &str| std::env::var_os(key).is_some_and(|value| !value.is_empty());
+    non_empty("WAYLAND_DISPLAY") || non_empty("WAYLAND_SOCKET")
+}
+
 fn parse_xdg_user_dir(contents: &str, key: &str, home: &Path) -> Option<PathBuf> {
     for line in contents.lines() {
         let trimmed = line.trim();
@@ -224,6 +232,10 @@ impl WindowOps for LinuxWindowOps {
 
     fn supports_window_parking(&self) -> bool {
         false
+    }
+
+    fn supports_hidden_windows(&self) -> bool {
+        !wayland_session_present()
     }
 
     fn set_mouse_passthrough(&self, window: &Window, enabled: bool) {

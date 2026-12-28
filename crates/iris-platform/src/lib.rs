@@ -261,6 +261,14 @@ pub trait WindowOps: Send + Sync {
         true
     }
 
+    /// Whether a window created with `visible(false)` stays unmapped.
+    /// Wayland has no creation-time visibility flag, so a persistent helper
+    /// window would still register with the compositor and appear as a
+    /// taskbar/dock entry. Callers skip such helper windows when this is false.
+    fn supports_hidden_windows(&self) -> bool {
+        true
+    }
+
     /// Let pointer events fall through a pinned window to the apps behind it.
     fn set_mouse_passthrough(&self, _window: &winit::window::Window, _enabled: bool) {}
 

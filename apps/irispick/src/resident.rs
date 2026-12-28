@@ -321,8 +321,9 @@ struct Resident {
     about: Option<Box<dyn SimpleWindow>>,
     /// Settings window; kept open until the user closes it.
     settings_window: Option<Box<dyn SimpleWindow>>,
-    /// Hidden 1x1 window that keeps winit's event loop pumping with no
-    /// overlay; doubles as the surface for the first-shot renderer prewarm.
+    /// Hidden 1x1 window for platforms where `visible(false)` really unmaps
+    /// it; doubles as the surface for the first-shot renderer prewarm. Not
+    /// created on Wayland, where it would leave a taskbar/dock entry.
     anchor: Option<Arc<Window>>,
     backend: Option<Platform>,
     /// Process-wide lazy OCR worker (model loaded on first request, dropped
@@ -363,7 +364,11 @@ struct Resident {
 impl ApplicationHandler<UserEvent> for Resident {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.ensure_platform(event_loop);
-        if self.anchor.is_none() {
+        let can_hide_windows = self
+            .backend
+            .as_ref()
+            .is_some_and(|backend| backend.window.supports_hidden_windows());
+        if can_hide_windows && self.anchor.is_none() {
             let attrs = Window::default_attributes()
                 .with_title("IrisPick Anchor")
                 .with_decorations(false)
