@@ -27,13 +27,15 @@ GNOME does not expose a window list to ordinary Wayland clients. For window
 and accessibility element detection, IrisPick ships an embedded GNOME Shell
 extension. **Settings → Advanced → Element Detection** is enabled by default
 and is only shown on Linux. On GNOME startup, if the extension is missing or
-disabled, IrisPick asks for administrator authentication (`pkexec`) to install
-it system-wide under `/usr/share/gnome-shell/extensions/` and enables it in
-`org.gnome.shell enabled-extensions`. GNOME Shell only scans extension
+disabled, IrisPick first asks whether to install and enable it; only after the
+user confirms does it request administrator authentication (`pkexec`) to
+install it system-wide under `/usr/share/gnome-shell/extensions/` and enable
+it in `org.gnome.shell enabled-extensions`. GNOME Shell only scans extension
 directories at startup, so log out and log back in once after the first
-install. If the authentication prompt is cancelled, element detection is
-disabled and saved off; re-enable it in **Settings → Advanced → Element
-Detection** to trigger the installation prompt again. On other Wayland
+install. If the user declines the confirmation or cancels authentication,
+element detection is disabled and saved off; re-enable it in **Settings →
+Advanced → Element Detection** to trigger the installation prompt again. On
+other Wayland
 compositors the existing window IPC plus AT-SPI accessibility traversal is
 used without a root prompt. AT-SPI refines the top-level window into its
 visible controls; windows that do not expose accessibility trees still return

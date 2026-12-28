@@ -263,15 +263,52 @@ fn show_info_dialog(title: &str, description: &str) {
         .show();
 }
 
+fn disable_linux_element_setup(
+    backend: &Platform,
+    settings: &mut RuntimeSettings,
+    hotkeys: &iris_config::HotkeySettings,
+    show_dialogs: bool,
+) -> bool {
+    settings.linux_elements = false;
+    let color_state = super::current_color_state(backend);
+    let tone = iris_core::color::load_app_tonemap(&color_state);
+    if let Err(err) = iris_config::save_settings_file(settings, hotkeys, &tone) {
+        log::warn!("persist disabled Linux element detection: {err}");
+    }
+    if show_dialogs {
+        show_info_dialog(
+            iris_i18n::t("Element detection disabled"),
+            iris_i18n::t(
+                "Element detection was disabled because the GNOME Shell extension was not installed or not enabled. Re-enable it in Settings → Advanced → Element Detection; enabling it will ask for confirmation again.",
+            ),
+        );
+    }
+    false
+}
+
 /// Ensure the GNOME element-detection helper is installed and enabled when
 /// the Linux preference is on. Returns false when the user declined the
-/// administrator prompt and the preference was disabled and persisted.
+/// confirmation or administrator prompt and the preference was disabled and
+/// persisted.
 fn apply_linux_element_setup(
     backend: &Platform,
     settings: &mut RuntimeSettings,
     hotkeys: &iris_config::HotkeySettings,
     show_dialogs: bool,
 ) -> bool {
+    if show_dialogs && iris_native::linux_element_setup_required() {
+        let answer = rfd::MessageDialog::new()
+            .set_title(iris_i18n::t("Install GNOME Shell extension?"))
+            .set_description(iris_i18n::t(
+                "Element detection on GNOME requires the IrisPick Shell extension, which is not installed or not enabled. Install and enable it now? Administrator authentication will be requested. Choose No to disable element detection; you can re-enable it later in Settings → Advanced → Element Detection.",
+            ))
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if answer != rfd::MessageDialogResult::Yes {
+            log::info!("user declined GNOME element detection extension setup");
+            return disable_linux_element_setup(backend, settings, hotkeys, show_dialogs);
+        }
+    }
     match iris_native::ensure_linux_element_detection() {
         iris_native::LinuxElementSetup::NotApplicable | iris_native::LinuxElementSetup::Ready => {
             true
@@ -289,21 +326,7 @@ fn apply_linux_element_setup(
         }
         iris_native::LinuxElementSetup::Declined(reason) => {
             log::warn!("GNOME extension setup declined or failed: {reason}");
-            settings.linux_elements = false;
-            let color_state = super::current_color_state(backend);
-            let tone = iris_core::color::load_app_tonemap(&color_state);
-            if let Err(err) = iris_config::save_settings_file(settings, hotkeys, &tone) {
-                log::warn!("persist disabled Linux element detection: {err}");
-            }
-            if show_dialogs {
-                show_info_dialog(
-                    iris_i18n::t("Element detection disabled"),
-                    iris_i18n::t(
-                        "Element detection was disabled because the GNOME Shell extension was not installed. Re-enable it in Settings → Advanced → Element Detection; enabling it will ask for administrator authorization again.",
-                    ),
-                );
-            }
-            false
+            disable_linux_element_setup(backend, settings, hotkeys, show_dialogs)
         }
     }
 }

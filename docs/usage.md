@@ -207,9 +207,10 @@ selection.
   the IrisPick GNOME Shell helper extension on GNOME) refined with the
   AT-SPI2 accessibility tree for individual controls. Enabled by default and
   controllable in **Settings → Advanced → Element Detection** (Linux-only).
-  On GNOME the first launch with element detection enabled asks for
-  administrator authentication to install the helper extension; cancel it and
-  element detection is turned off until re-enabled in Settings. See the
+  On GNOME the first launch with element detection enabled asks whether to
+  install and enable the helper extension, then requests administrator
+  authentication; declining or canceling turns element detection off until
+  re-enabled in Settings. See the
   [Linux guide](linux.md#window-manager-support-matrix).
 - By default detection starts as soon as the overlay opens. `Tab` toggles
   detection when there is no selection; `Shift+Tab` toggles window-only mode

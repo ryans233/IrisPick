@@ -744,10 +744,15 @@ pub const CATALOG: &[(&str, &str)] = &[
         "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",
         "IrisPick 的 GNOME Shell 扩展已安装并启用。请注销并重新登录一次，元素探测会在下次登录后生效。",
     ),
+    ("Install GNOME Shell extension?", "安装 GNOME Shell 扩展？"),
+    (
+        "Element detection on GNOME requires the IrisPick Shell extension, which is not installed or not enabled. Install and enable it now? Administrator authentication will be requested. Choose No to disable element detection; you can re-enable it later in Settings → Advanced → Element Detection.",
+        "GNOME 下的元素探测需要 IrisPick Shell 扩展，当前尚未安装或未启用。是否现在安装并启用？继续后将请求管理员认证。选择“否”会禁用元素探测；之后可在 设置 → 高级 → 元素探测 中重新开启。",
+    ),
     ("Element detection disabled", "元素探测已禁用"),
     (
-        "Element detection was disabled because the GNOME Shell extension was not installed. Re-enable it in Settings → Advanced → Element Detection; enabling it will ask for administrator authorization again.",
-        "未安装 GNOME Shell 扩展，元素探测已禁用。可在 设置 → 高级 → 元素探测 中重新开启；再次开启时会重新请求管理员授权。",
+        "Element detection was disabled because the GNOME Shell extension was not installed or not enabled. Re-enable it in Settings → Advanced → Element Detection; enabling it will ask for confirmation again.",
+        "GNOME Shell 扩展未安装或未启用，元素探测已禁用。可在 设置 → 高级 → 元素探测 中重新开启；再次开启时会重新请求确认。",
     ),
     ("Language", "语言"),
     (

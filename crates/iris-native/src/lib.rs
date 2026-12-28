@@ -38,6 +38,18 @@ pub fn ensure_linux_element_detection() -> LinuxElementSetup {
     LinuxElementSetup::NotApplicable
 }
 
+/// True when Linux element detection requires the user to approve installing
+/// or enabling the GNOME Shell helper extension.
+#[cfg(target_os = "linux")]
+pub fn linux_element_setup_required() -> bool {
+    iris_platform_linux::element_setup_required()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn linux_element_setup_required() -> bool {
+    false
+}
+
 use iris_platform::{CaptureError, Platform};
 
 use std::sync::Arc;

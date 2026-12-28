@@ -94,6 +94,11 @@ pub fn ensure_element_detection() -> GnomeSetupOutcome {
     gnome_extension::ensure_gnome_extension()
 }
 
+/// True when GNOME element detection needs interactive install/enable consent.
+pub fn element_setup_required() -> bool {
+    gnome_extension::setup_required()
+}
+
 /// Async compositor window detector backed by Niri / Hyprland / Sway IPC.
 pub fn ui_detector() -> Arc<dyn UiElementDetector> {
     Arc::new(DetectorHost::new(ui_detect::LinuxDetectorEngine::new()))

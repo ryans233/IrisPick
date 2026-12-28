@@ -23,7 +23,7 @@ const EXTENSION_METADATA: &str = include_str!("../assets/gnome-extension/metadat
 const EXTENSION_JS: &str = include_str!("../assets/gnome-extension/extension.js");
 
 const EXTENSION_BASE_DIR: &str = "gnome-shell/extensions";
-const GNOME_EXTENSIONS_SETTINGS: &str = "org.gnome.Shell";
+const GNOME_EXTENSIONS_SETTINGS: &str = "org.gnome.shell";
 const ENABLED_EXTENSIONS_KEY: &str = "enabled-extensions";
 const DISABLED_EXTENSIONS_KEY: &str = "disabled-extensions";
 const DISABLE_USER_EXTENSIONS_KEY: &str = "disable-user-extensions";
@@ -184,6 +184,37 @@ fn status_from_info(info: Option<HashMap<String, OwnedValue>>) -> GnomeExtension
 pub fn extension_status() -> GnomeExtensionStatus {
     let info = block_on_timeout(DETECT_TIMEOUT, query_extension_info()).flatten();
     status_from_info(info)
+}
+
+fn extension_enabled_in_gsettings() -> bool {
+    let Ok(enabled) = gsettings_get_list(GNOME_EXTENSIONS_SETTINGS, ENABLED_EXTENSIONS_KEY) else {
+        return false;
+    };
+    if !enabled.iter().any(|uuid| uuid == GNOME_EXTENSION_UUID) {
+        return false;
+    }
+    let disabled =
+        gsettings_get_list(GNOME_EXTENSIONS_SETTINGS, DISABLED_EXTENSIONS_KEY).unwrap_or_default();
+    if disabled.iter().any(|uuid| uuid == GNOME_EXTENSION_UUID) {
+        return false;
+    }
+    !gsettings_get_bool(GNOME_EXTENSIONS_SETTINGS, DISABLE_USER_EXTENSIONS_KEY).unwrap_or(false)
+}
+
+/// True when GNOME element detection needs an interactive install/enable step
+/// (as opposed to merely waiting for a logout/login to activate an already
+/// installed and enabled extension).
+pub fn setup_required() -> bool {
+    if !is_gnome_session() {
+        return false;
+    }
+    match extension_status() {
+        GnomeExtensionStatus::Active => false,
+        GnomeExtensionStatus::Disabled => {
+            !(extension_files_present() && extension_enabled_in_gsettings())
+        }
+        GnomeExtensionStatus::Missing | GnomeExtensionStatus::Error(_) => true,
+    }
 }
 
 fn shell_bus_has_extension() -> bool {
