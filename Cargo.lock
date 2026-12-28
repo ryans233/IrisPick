@@ -1834,6 +1834,7 @@ dependencies = [
  "iris-i18n",
  "iris-ocr",
  "iris-platform",
+ "iris-platform-linux",
  "iris-platform-mac",
  "iris-platform-win",
 ]
@@ -1859,6 +1860,40 @@ dependencies = [
  "iris-i18n",
  "thiserror 2.0.21",
  "winit",
+]
+
+[[package]]
+name = "iris-platform-linux"
+version = "1.0.0"
+dependencies = [
+ "arboard",
+ "ash",
+ "ashpd",
+ "async-channel",
+ "chrono",
+ "futures-lite",
+ "futures-util",
+ "iris-config",
+ "iris-core",
+ "iris-element",
+ "iris-gpu-api",
+ "iris-i18n",
+ "iris-platform",
+ "libc",
+ "log",
+ "percent-encoding",
+ "rfd",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "wgpu",
+ "winit",
+ "wl-clipboard-rs",
+ "zbus",
 ]
 
 [[package]]

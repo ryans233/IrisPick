@@ -72,6 +72,9 @@ pub struct RendererInit {
     pub adapter_luid: u64,
     /// Native window handle (D3D11 swapchain); `None` when unavailable.
     pub window_handle: Option<isize>,
+    /// Display connection handle owned by the event loop; required by wgpu
+    /// on Wayland when initializing the global instance.
+    pub display_handle: Option<winit::event_loop::OwnedDisplayHandle>,
 }
 
 /// Backend selector and warm-state cache. The application owns one host for

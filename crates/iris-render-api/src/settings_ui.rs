@@ -6,8 +6,9 @@
 
 use egui::{Color32, ComboBox, DragValue, RichText, Sense, TextureHandle, TextureOptions, Ui};
 use iris_config::{
-    Hotkey, HotkeySettings, LanguageSetting, Modifier, ModifierSide, RuntimeSettings,
-    ShotShortcutId, ToolDefaults, export_json, import_json, load_settings_file, save_settings_file,
+    CapabilityItem, CapabilityState, DesktopDiagnostics, Hotkey, HotkeySettings, LanguageSetting,
+    Modifier, ModifierSide, RuntimeSettings, ShotShortcutId, ToolDefaults, export_json,
+    import_json, load_settings_file, save_settings_file,
 };
 use iris_core::ColorFormat;
 use iris_core::color::{self, ANNOTATION_PALETTE, ToneMapSettings};
@@ -220,6 +221,9 @@ pub struct SettingsUi {
     apply: Option<ApplyFn>,
     /// False in Windows D3D11-only builds; hides the wgpu backend option.
     wgpu_available: bool,
+    /// Optional platform WM / enhancement diagnostics (Linux debug card).
+    desktop_diagnostics: Option<DesktopDiagnostics>,
+    diagnostics_provider: Option<Box<dyn Fn() -> Option<DesktopDiagnostics>>>,
     /// Last applied document, used for dirty/restart indicators.
     baseline_runtime: RuntimeSettings,
     baseline_hotkeys: HotkeySettings,
@@ -265,6 +269,8 @@ impl SettingsUi {
             tone_defaults: ToneMapSettings::default(),
             apply: None,
             wgpu_available: true,
+            desktop_diagnostics: None,
+            diagnostics_provider: None,
             baseline_runtime,
             baseline_hotkeys,
             baseline_tone,
@@ -313,6 +319,18 @@ impl SettingsUi {
     /// that do not include the wgpu backend (Windows D3D11-only releases).
     pub fn with_wgpu_available(mut self, available: bool) -> Self {
         self.wgpu_available = available;
+        self
+    }
+
+    /// Supply live WM / enhancement diagnostics for the Advanced debug card.
+    pub fn with_diagnostics_provider(
+        mut self,
+        provider: impl Fn() -> Option<DesktopDiagnostics> + 'static,
+    ) -> Self {
+        if let Some(diag) = provider() {
+            self.desktop_diagnostics = Some(diag);
+            self.diagnostics_provider = Some(Box::new(provider));
+        }
         self
     }
 
@@ -1336,6 +1354,73 @@ impl SettingsUi {
     }
 
     fn ui_advanced(&mut self, ui: &mut Ui) {
+        if self.desktop_diagnostics.is_some() || self.diagnostics_provider.is_some() {
+            let mut refresh = false;
+            let mut copy_report: Option<String> = None;
+            card(
+                ui,
+                iris_i18n::t("Window Manager & Enhancements (Debug)"),
+                Some(iris_i18n::t(
+                    "Auto-detected compositor and active runtime enhancements on this session.",
+                )),
+                |ui| {
+                    if let Some(diag) = self.desktop_diagnostics.as_ref() {
+                        field_row(ui, iris_i18n::t("Session protocol"), |ui| {
+                            ui.label(
+                                RichText::new(&diag.session_protocol)
+                                    .size(13.0)
+                                    .monospace()
+                                    .color(TEXT),
+                            );
+                        });
+                        field_row(ui, iris_i18n::t("Detected WM"), |ui| {
+                            ui.label(
+                                RichText::new(&diag.compositor)
+                                    .size(13.0)
+                                    .strong()
+                                    .color(TEXT),
+                            );
+                        });
+                        field_row(ui, iris_i18n::t("Detection source"), |ui| {
+                            ui.label(
+                                RichText::new(&diag.detection_source)
+                                    .size(12.0)
+                                    .monospace()
+                                    .color(MUTED),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        for item in &diag.capabilities {
+                            capability_row(ui, item);
+                        }
+                        ui.add_space(6.0);
+                    }
+                    ui.horizontal(|ui| {
+                        if self.diagnostics_provider.is_some()
+                            && ui.button(iris_i18n::t("Refresh detection")).clicked()
+                        {
+                            refresh = true;
+                        }
+                        if let Some(diag) = self.desktop_diagnostics.as_ref()
+                            && ui.button(iris_i18n::t("Copy debug info")).clicked()
+                        {
+                            copy_report = Some(diag.format_report());
+                        }
+                    });
+                },
+            );
+            if refresh && let Some(provider) = self.diagnostics_provider.as_ref() {
+                self.desktop_diagnostics = provider();
+                self.set_status(iris_i18n::t("Refreshed WM detection."), false);
+            }
+            if let Some(report) = copy_report {
+                ui.ctx().copy_text(report);
+                self.set_status(iris_i18n::t("Copied WM debug info to clipboard."), false);
+            }
+        }
+
         card(
             ui,
             iris_i18n::t("Language"),
@@ -2055,6 +2140,45 @@ fn field_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
+fn capability_row(ui: &mut Ui, item: &CapabilityItem) {
+    let badge_color = match item.state {
+        CapabilityState::Active => OK,
+        CapabilityState::Fallback => WARN,
+        CapabilityState::Unavailable => MUTED,
+    };
+    ui.horizontal(|ui| {
+        let label_w = (LABEL_W + 30.0).min((ui.available_width() * 0.42).max(120.0));
+        ui.add_sized(
+            [label_w, 20.0],
+            egui::Label::new(RichText::new(&item.name).size(12.5).color(TEXT)).truncate(),
+        );
+        egui::Frame::new()
+            .fill(badge_color.gamma_multiply(0.18))
+            .stroke(egui::Stroke::new(1.0, badge_color.gamma_multiply(0.55)))
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(6, 1))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(item.state.label())
+                        .size(11.0)
+                        .strong()
+                        .color(badge_color),
+                );
+            });
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(&item.detail)
+                    .size(11.5)
+                    .monospace()
+                    .color(MUTED),
+            )
+            .truncate(),
+        )
+        .on_hover_text(&item.detail);
+    });
+}
+
 fn hint(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(11.0).color(MUTED));
 }
@@ -2647,5 +2771,17 @@ mod tests {
         ui.recording = Some(RecordTarget::Shot(ShotShortcutId::Pin));
         ui.handle_native_key_code(KeyCode::NumpadEnter, true, false);
         assert_eq!(ui.runtime.shot_shortcuts.pin.key, "NumpadEnter");
+    }
+
+    #[test]
+    fn hides_diagnostics_card_when_provider_returns_none() {
+        let ui = SettingsUi::new(
+            RuntimeSettings::default(),
+            HotkeySettings::default(),
+            ToneMapSettings::default(),
+        )
+        .with_diagnostics_provider(|| None);
+        assert!(ui.desktop_diagnostics.is_none());
+        assert!(ui.diagnostics_provider.is_none());
     }
 }

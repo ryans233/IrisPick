@@ -29,7 +29,7 @@ impl WgpuRenderer {
         adapter: Option<wgpu::Adapter>,
         importer: Arc<dyn SharedTextureImporter>,
     ) -> Result<Self, String> {
-        let instance = crate::gpu::instance();
+        let instance = crate::gpu::instance_with_display(init.display_handle);
         let surface = instance
             .create_surface(init.window.clone())
             .map_err(|e| format!("create_surface: {e}"))?;

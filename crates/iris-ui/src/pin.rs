@@ -296,6 +296,7 @@ impl PinUi {
         if !enabled {
             self.menu_open = false;
         }
+        window.request_redraw();
     }
 
     fn flash(&mut self, message: impl Into<String>) {
@@ -1205,6 +1206,18 @@ impl SimpleUi for PinUi {
         });
         let close = self.close_requested;
         (output, close)
+    }
+
+    fn surface_opacity(&self) -> f32 {
+        if self.platform.window.supports_window_opacity() {
+            return 1.0;
+        }
+        if self.passthrough {
+            self.passthrough_opacity
+        } else {
+            self.opacity
+        }
+        .clamp(0.1, 1.0)
     }
 
     fn on_window_event(&mut self, window: &Window, event: &WindowEvent) {

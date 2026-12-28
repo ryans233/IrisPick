@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=IrisPick
+Comment=HDR screenshot, annotation, OCR and floating pin tool
+Exec=irispick
+Icon=io.github.irispick.IrisPick
+Terminal=false
+Categories=Utility;Graphics;
+StartupWMClass=io.github.irispick.IrisPick
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2

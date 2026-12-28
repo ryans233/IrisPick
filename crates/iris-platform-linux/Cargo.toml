@@ -1,0 +1,42 @@
+[package]
+name = "iris-platform-linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["wgpu-backend"]
+wgpu-backend = ["dep:wgpu", "dep:ash", "iris-gpu-api/wgpu"]
+
+[dependencies]
+iris-config = { path = "../iris-config" }
+iris-core = { path = "../iris-core" }
+iris-element = { path = "../iris-element" }
+iris-gpu-api = { path = "../iris-gpu-api", default-features = false }
+iris-i18n = { path = "../iris-i18n" }
+iris-platform = { path = "../iris-platform" }
+wgpu = { workspace = true, optional = true }
+winit = { workspace = true }
+chrono = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control", "image-data"] }
+ash = { version = "0.38", optional = true }
+ashpd = { version = "0.11", default-features = false, features = ["async-std", "wayland"] }
+async-channel = "2.5"
+futures-lite = "2"
+futures-util = { version = "0.3", default-features = false }
+libc = "0.2"
+percent-encoding = "2"
+rfd = { workspace = true }
+serde_json = { workspace = true }
+url = "2"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wl-clipboard-rs = "0.9"
+zbus = { version = "5", default-features = false, features = ["async-io"] }

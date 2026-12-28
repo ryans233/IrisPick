@@ -32,6 +32,12 @@ pub trait SimpleUi {
     fn allow_close(&mut self) -> bool {
         true
     }
+
+    /// Surface-level opacity multiplier applied by hosts on platforms without
+    /// native window-wide opacity (e.g. Wayland premultiplied transparency).
+    fn surface_opacity(&self) -> f32 {
+        1.0
+    }
 }
 
 pub trait SimpleWindow {
@@ -71,6 +77,10 @@ pub struct SimpleWindowOptions {
     /// Show the window at creation. `false` lets the caller apply native
     /// taskbar/transition attributes before the first paint.
     pub visible: bool,
+    /// Request a transparent window backing and premultiplied surface alpha.
+    pub transparent: bool,
+    /// Optional platform application ID (e.g. Wayland `xdg_toplevel.app_id`).
+    pub app_id: Option<String>,
 }
 
 impl SimpleWindowOptions {
@@ -84,6 +94,8 @@ impl SimpleWindowOptions {
             decorations: true,
             position: None,
             visible: true,
+            transparent: false,
+            app_id: None,
         }
     }
 
@@ -120,6 +132,18 @@ impl SimpleWindowOptions {
     /// Control visibility at creation time (see [`Self::visible`]).
     pub fn visible(mut self, visible: bool) -> Self {
         self.visible = visible;
+        self
+    }
+
+    /// Request a transparent window backing (see [`Self::transparent`]).
+    pub fn transparent(mut self, transparent: bool) -> Self {
+        self.transparent = transparent;
+        self
+    }
+
+    /// Set the platform application ID (see [`Self::app_id`]).
+    pub fn app_id(mut self, app_id: impl Into<String>) -> Self {
+        self.app_id = Some(app_id.into());
         self
     }
 }

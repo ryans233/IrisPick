@@ -188,7 +188,9 @@ impl OverlaySession {
         self.renderer.upload_frame(frame)?;
         // Present a clean, annotation-free frame while the window is still
         // hidden so DWM cannot flash the previous shot's surface on reveal.
-        if let Err(err) = self.renderer.render(None) {
+        if self.platform.window.can_present_before_show()
+            && let Err(err) = self.renderer.render(None)
+        {
             log::debug!("pre-show render failed: {err}");
         }
         self.tone = *self.renderer.tone();
@@ -254,7 +256,12 @@ impl OverlaySession {
         let t_window = t_init.elapsed();
 
         let size = (frame_size.0.max(1), frame_size.1.max(1));
-        let scale = window.scale_factor() as f32;
+        let win_scale = window.scale_factor() as f32;
+        let scale = if (win_scale - 1.0).abs() < f32::EPSILON && monitor.scale > 1.0 {
+            monitor.scale
+        } else {
+            win_scale
+        };
         let renderer = host.create(RendererInit {
             window: window.clone(),
             size,
@@ -263,6 +270,7 @@ impl OverlaySession {
             monitor_handle: native_handle,
             adapter_luid: monitor.adapter_luid,
             window_handle: platform.window.native_handle(&window),
+            display_handle: Some(event_loop.owned_display_handle()),
         })?;
         let tone_default = iris_core::color::load_app_tonemap(&color_state);
         let tone = *renderer.tone();
@@ -390,7 +398,9 @@ impl OverlaySession {
         self.renderer.upload_frame(frame)?;
         // Clear any stale swapchain content (including the previous shot's
         // annotations) before the window becomes visible.
-        if let Err(err) = self.renderer.render(None) {
+        if self.platform.window.can_present_before_show()
+            && let Err(err) = self.renderer.render(None)
+        {
             log::debug!("pre-show render failed: {err}");
         }
         let t_upload = started.elapsed();

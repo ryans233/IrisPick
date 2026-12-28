@@ -240,6 +240,27 @@ pub trait WindowOps: Send + Sync {
     /// Set a pinned window's overall opacity (1.0 = opaque).
     fn set_window_opacity(&self, _window: &winit::window::Window, _opacity: f32) {}
 
+    /// Whether the platform supports window-wide opacity directly. When
+    /// `false` (Wayland), pin windows request a transparent premultiplied
+    /// surface and scale output alpha during rendering instead.
+    fn supports_window_opacity(&self) -> bool {
+        true
+    }
+
+    /// Whether presenting a GPU frame before `set_visible(true)` is valid.
+    /// Wayland forbids committing a buffer to an `xdg_surface` before the
+    /// first `xdg_surface.configure` event.
+    fn can_present_before_show(&self) -> bool {
+        true
+    }
+
+    /// Whether hiding an overlay window (`set_visible(false)`) actually
+    /// unmaps it for warm parking. On Wayland `set_visible(false)` is a no-op,
+    /// so the overlay window/surface must be dropped on close instead.
+    fn supports_window_parking(&self) -> bool {
+        true
+    }
+
     /// Let pointer events fall through a pinned window to the apps behind it.
     fn set_mouse_passthrough(&self, _window: &winit::window::Window, _enabled: bool) {}
 

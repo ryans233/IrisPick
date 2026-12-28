@@ -47,7 +47,41 @@ const CJK_CANDIDATES: &[CjkCandidate] = &[
     },
 ];
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+const CJK_CANDIDATES: &[CjkCandidate] = &[
+    CjkCandidate {
+        name: "noto-cjk-opentype",
+        path: "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        y_offset_factor: 0.0,
+    },
+    CjkCandidate {
+        name: "noto-cjk",
+        path: "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        y_offset_factor: 0.0,
+    },
+    CjkCandidate {
+        name: "google-noto-cjk",
+        path: "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        y_offset_factor: 0.0,
+    },
+    CjkCandidate {
+        name: "noto-cjk-truetype",
+        path: "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        y_offset_factor: 0.0,
+    },
+    CjkCandidate {
+        name: "wqy-microhei",
+        path: "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        y_offset_factor: 0.0,
+    },
+    CjkCandidate {
+        name: "nixos-noto-cjk",
+        path: "/run/current-system/sw/share/X11/fonts/NotoSansCJK-Regular.ttc",
+        y_offset_factor: 0.0,
+    },
+];
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 const CJK_CANDIDATES: &[CjkCandidate] = &[];
 
 /// Icon glyphs embedded from a subset of Tabler Icons (outline, MIT).
@@ -176,31 +210,84 @@ fn build() -> FontDefinitions {
     let mut any = false;
     for candidate in CJK_CANDIDATES {
         if let Ok(bytes) = std::fs::read(candidate.path) {
-            fonts.font_data.insert(
-                candidate.name.into(),
-                Arc::new(FontData::from_owned(bytes).tweak(FontTweak {
-                    y_offset_factor: candidate.y_offset_factor,
-                    ..Default::default()
-                })),
+            register_cjk_font(
+                &mut fonts,
+                candidate.name,
+                bytes,
+                candidate.y_offset_factor,
+                any,
             );
-            if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
-                let position = if any { 1.min(family.len()) } else { 0 };
-                family.insert(position, candidate.name.into());
-            }
-            if let Some(family) = fonts.families.get_mut(&FontFamily::Monospace) {
-                let position = family
-                    .iter()
-                    .position(|font| font == "egui-icons")
-                    .unwrap_or(family.len());
-                family.insert(position, candidate.name.into());
-            }
             any = true;
         }
+    }
+    #[cfg(target_os = "linux")]
+    if !any
+        && let Some(path) = discover_linux_cjk_font()
+        && let Ok(bytes) = std::fs::read(&path)
+    {
+        log::info!("using fontconfig CJK font: {}", path.display());
+        register_cjk_font(&mut fonts, "fc-cjk", bytes, 0.0, false);
+        any = true;
     }
     if !any {
         log::warn!("no CJK system font found; falling back to egui default fonts");
     }
     fonts
+}
+
+fn register_cjk_font(
+    fonts: &mut FontDefinitions,
+    name: &str,
+    bytes: Vec<u8>,
+    y_offset_factor: f32,
+    already_registered: bool,
+) {
+    fonts.font_data.insert(
+        name.into(),
+        Arc::new(FontData::from_owned(bytes).tweak(FontTweak {
+            y_offset_factor,
+            ..Default::default()
+        })),
+    );
+    if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
+        let position = if already_registered {
+            1.min(family.len())
+        } else {
+            0
+        };
+        family.insert(position, name.into());
+    }
+    if let Some(family) = fonts.families.get_mut(&FontFamily::Monospace) {
+        let position = family
+            .iter()
+            .position(|font| font == "egui-icons")
+            .unwrap_or(family.len());
+        family.insert(position, name.into());
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn discover_linux_cjk_font() -> Option<std::path::PathBuf> {
+    let output = std::process::Command::new("fc-match")
+        .args(["-f", "%{file}\n%{lang}\n", "sans-serif:lang=zh-cn"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    let mut lines = stdout.lines();
+    let file = lines.next()?.trim();
+    let lang = lines.next()?.trim();
+    if file.is_empty()
+        || !lang
+            .split('|')
+            .any(|tag| tag == "zh" || tag.starts_with("zh-"))
+    {
+        return None;
+    }
+    let path = std::path::PathBuf::from(file);
+    path.is_file().then_some(path)
 }
 
 #[cfg(test)]

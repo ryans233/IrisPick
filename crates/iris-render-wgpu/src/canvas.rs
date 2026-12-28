@@ -382,7 +382,33 @@ impl CanvasHost {
     ) -> Result<Self, String> {
         let init = Instant::now();
         let tex_format = CANVAS_FORMAT;
-        let format = CANVAS_FORMAT;
+        let caps = surface.get_capabilities(&gpu.adapter);
+        let format = if caps.formats.contains(&CANVAS_FORMAT) {
+            CANVAS_FORMAT
+        } else {
+            caps.formats
+                .iter()
+                .copied()
+                .find(|f| f.is_srgb())
+                .or_else(|| caps.formats.first().copied())
+                .ok_or_else(|| "surface has no formats".to_string())?
+        };
+        let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+            wgpu::CompositeAlphaMode::Opaque
+        } else {
+            caps.alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto)
+        };
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else {
+            caps.present_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::PresentMode::Fifo)
+        };
         let color_space = wgpu::SurfaceColorSpace::Srgb;
 
         let width = frame_size.0.max(1);
@@ -393,9 +419,9 @@ impl CanvasHost {
             color_space,
             width,
             height,
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             desired_maximum_frame_latency: 1,
-            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            alpha_mode,
             view_formats: vec![],
         };
         surface.configure(&gpu.device, &config);

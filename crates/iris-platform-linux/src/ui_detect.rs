@@ -1,0 +1,1056 @@
+//! Compositor window-level UI element detector for Linux / Wayland.
+//!
+//! Queries window geometry in Z-order from the active compositor's IPC socket:
+//! - Niri (`$NIRI_SOCKET`)
+//! - Hyprland (`$HYPRLAND_INSTANCE_SIGNATURE`)
+//! - Sway / i3 (`$SWAYSOCK`)
+
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use iris_core::geometry::RectI;
+use iris_element::{
+    DetectionPolicy, DetectorConfig, DetectorEngine, ElementKind, ElementQuery, PointCache,
+    RectTable, UiElement,
+};
+use serde_json::Value;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WindowEntry {
+    pub id: u64,
+    pub rect: RectI,
+    pub process: String,
+    pub class: String,
+    pub title: String,
+}
+
+#[derive(Default)]
+pub struct LinuxDetectorEngine {
+    snapshot: Vec<WindowEntry>,
+}
+
+impl LinuxDetectorEngine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl DetectorEngine for LinuxDetectorEngine {
+    fn rebuild(&mut self, config: &DetectorConfig, _policy: &DetectionPolicy) {
+        self.snapshot = query_compositor_windows(&config.excluded);
+    }
+
+    fn detect(
+        &mut self,
+        query: ElementQuery,
+        cache: &mut PointCache,
+        config: &DetectorConfig,
+        _policy: &DetectionPolicy,
+    ) -> Option<UiElement> {
+        let point = query.point();
+        let matching: Vec<&WindowEntry> = self
+            .snapshot
+            .iter()
+            .filter(|win| win.rect.contains(point.x, point.y))
+            .collect();
+        let top = *matching.first()?;
+
+        let rect = match query {
+            ElementQuery::Hit(_) => {
+                *cache = Some((top.id as isize, top.rect));
+                top.rect
+            }
+            ElementQuery::Parent(_) => {
+                if let Some((cached_id, cached_rect)) = *cache
+                    && cached_id == top.id as isize
+                    && !config.only_window
+                    && let Some(parent) = enclosing_rect(&matching, cached_rect)
+                {
+                    *cache = Some((top.id as isize, parent));
+                    parent
+                } else {
+                    *cache = Some((top.id as isize, top.rect));
+                    top.rect
+                }
+            }
+            ElementQuery::Child(_) => {
+                if config.only_window {
+                    *cache = Some((top.id as isize, top.rect));
+                    top.rect
+                } else {
+                    let current = cache
+                        .filter(|(id, _)| *id == top.id as isize)
+                        .map(|(_, rect)| rect)
+                        .unwrap_or(top.rect);
+                    let table = build_rect_table(&matching, current);
+                    let next = table.hit(point, current).unwrap_or(top.rect);
+                    *cache = Some((top.id as isize, next));
+                    next
+                }
+            }
+        };
+
+        Some(UiElement {
+            rect,
+            kind: ElementKind::Window,
+            process: top.process.clone(),
+            class: top.class.clone(),
+            title: top.title.clone(),
+        })
+    }
+}
+
+fn build_rect_table(matching: &[&WindowEntry], owner: RectI) -> RectTable {
+    let mut table = RectTable::new(owner);
+    for win in matching {
+        table.add(win.rect);
+    }
+    table
+}
+
+fn enclosing_rect(matching: &[&WindowEntry], current: RectI) -> Option<RectI> {
+    let mut best: Option<RectI> = None;
+    for win in matching {
+        if win.rect.contains_rect(current)
+            && win.rect.area() > current.area()
+            && best.is_none_or(|b| win.rect.area() < b.area())
+        {
+            best = Some(win.rect);
+        }
+    }
+    best
+}
+
+pub(crate) fn is_self_window(app_id: &str, title: &str) -> bool {
+    let lower = app_id.to_ascii_lowercase();
+    lower == "irispick"
+        || lower == "irispick-overlay"
+        || lower == "io.github.irispick.irispick"
+        || lower.starts_with("io.github.irispick.irispick.")
+        || title == "IrisPick Overlay"
+}
+
+fn connect_ipc(path: &Path) -> Option<UnixStream> {
+    let stream = UnixStream::connect(path).ok()?;
+    let timeout = Some(Duration::from_millis(150));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+    Some(stream)
+}
+
+fn query_compositor_windows(excluded: &[isize]) -> Vec<WindowEntry> {
+    if let Some(socket) = std::env::var_os("NIRI_SOCKET").filter(|v| !v.is_empty())
+        && let Some(windows) = query_niri_windows(Path::new(&socket), excluded)
+    {
+        return windows;
+    }
+    if let Some(sig) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").filter(|v| !v.is_empty()) {
+        let sig = sig.to_string_lossy();
+        let mut candidates = Vec::new();
+        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+            candidates.push(
+                PathBuf::from(runtime)
+                    .join("hypr")
+                    .join(sig.as_ref())
+                    .join(".socket.sock"),
+            );
+        }
+        candidates.push(
+            PathBuf::from("/tmp/hypr")
+                .join(sig.as_ref())
+                .join(".socket.sock"),
+        );
+        for socket in candidates {
+            if let Some(windows) = query_hyprland_windows(&socket, excluded) {
+                return windows;
+            }
+        }
+    }
+    if let Some(socket) = std::env::var_os("SWAYSOCK").filter(|v| !v.is_empty())
+        && let Some(windows) = query_sway_windows(Path::new(&socket), excluded)
+    {
+        return windows;
+    }
+    if crate::wm::is_kwin() {
+        return crate::wm::kwin_window_entries(excluded);
+    }
+    Vec::new()
+}
+
+// ---------------------------------------------------------------------------
+// Niri IPC
+// ---------------------------------------------------------------------------
+
+fn niri_request(socket: &Path, request: &str) -> Option<String> {
+    let mut stream = connect_ipc(socket)?;
+    stream.write_all(request.as_bytes()).ok()?;
+    stream.flush().ok()?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).ok()?;
+    Some(line)
+}
+
+fn query_niri_windows(socket: &Path, excluded: &[isize]) -> Option<Vec<WindowEntry>> {
+    let outputs = niri_request(socket, "\"Outputs\"\n")?;
+    let workspaces = niri_request(socket, "\"Workspaces\"\n")?;
+    let windows = niri_request(socket, "\"Windows\"\n")?;
+    parse_niri_windows(&outputs, &workspaces, &windows, excluded)
+}
+
+#[derive(Clone, Copy)]
+struct OutputRect {
+    logical_x: f64,
+    logical_y: f64,
+    scale: f64,
+    bounds_phys: RectI,
+}
+
+/// Returns `Some(true)` if non-floating Niri windows expose
+/// `layout.tile_pos_in_workspace_view`, `Some(false)` if tiled windows exist
+/// and all have `null` positions (older Niri releases), or `None` if there are
+/// currently no tiled windows.
+pub(crate) fn niri_tiled_positions_supported(windows_json: &str) -> Option<bool> {
+    let val: Value = serde_json::from_str(windows_json).ok()?;
+    let windows = val.get("Ok")?.get("Windows")?.as_array()?;
+    let mut saw_tiled = false;
+    for win in windows {
+        let is_floating = win
+            .get("is_floating")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if is_floating {
+            continue;
+        }
+        saw_tiled = true;
+        let has_pos = win
+            .get("layout")
+            .and_then(|l| l.get("tile_pos_in_workspace_view"))
+            .and_then(Value::as_array)
+            .is_some_and(|arr| arr.len() >= 2 && arr[0].is_number() && arr[1].is_number());
+        if has_pos {
+            return Some(true);
+        }
+    }
+    saw_tiled.then_some(false)
+}
+
+fn parse_niri_windows(
+    outputs_json: &str,
+    workspaces_json: &str,
+    windows_json: &str,
+    excluded: &[isize],
+) -> Option<Vec<WindowEntry>> {
+    let outputs_val: Value = serde_json::from_str(outputs_json).ok()?;
+    let workspaces_val: Value = serde_json::from_str(workspaces_json).ok()?;
+    let windows_val: Value = serde_json::from_str(windows_json).ok()?;
+
+    let mut outputs: HashMap<String, OutputRect> = HashMap::new();
+    let outputs_obj = outputs_val.get("Ok")?.get("Outputs")?.as_object()?;
+    for (name, output) in outputs_obj {
+        let Some(logical) = output.get("logical") else {
+            continue;
+        };
+        let lx = logical.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+        let ly = logical.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+        let lw = logical.get("width").and_then(Value::as_f64).unwrap_or(0.0);
+        let lh = logical.get("height").and_then(Value::as_f64).unwrap_or(0.0);
+        let scale = logical
+            .get("scale")
+            .and_then(Value::as_f64)
+            .filter(|s| *s > 0.0)
+            .unwrap_or(1.0);
+        let bounds_phys = RectI::new(
+            (lx * scale).round() as i32,
+            (ly * scale).round() as i32,
+            (lw * scale).round() as i32,
+            (lh * scale).round() as i32,
+        );
+        outputs.insert(
+            name.clone(),
+            OutputRect {
+                logical_x: lx,
+                logical_y: ly,
+                scale,
+                bounds_phys,
+            },
+        );
+    }
+
+    let mut active_ws: HashMap<u64, String> = HashMap::new();
+    for ws in workspaces_val.get("Ok")?.get("Workspaces")?.as_array()? {
+        if ws.get("is_active").and_then(Value::as_bool) == Some(true)
+            && let (Some(id), Some(output)) = (
+                ws.get("id").and_then(Value::as_u64),
+                ws.get("output").and_then(Value::as_str),
+            )
+        {
+            active_ws.insert(id, output.to_string());
+        }
+    }
+
+    struct Ranked {
+        floating: bool,
+        focused: bool,
+        focus_ts: (u64, u64),
+        entry: WindowEntry,
+    }
+
+    let mut ranked = Vec::new();
+    for win in windows_val.get("Ok")?.get("Windows")?.as_array()? {
+        let Some(id) = win.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        if excluded.contains(&(id as isize)) {
+            continue;
+        }
+        let Some(ws_id) = win.get("workspace_id").and_then(Value::as_u64) else {
+            continue;
+        };
+        let Some(output_name) = active_ws.get(&ws_id) else {
+            continue;
+        };
+        let Some(out) = outputs.get(output_name) else {
+            continue;
+        };
+        let Some(layout) = win.get("layout") else {
+            continue;
+        };
+        let Some(tile_pos) = layout
+            .get("tile_pos_in_workspace_view")
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        let Some(win_size) = layout.get("window_size").and_then(Value::as_array) else {
+            continue;
+        };
+        if tile_pos.len() < 2 || win_size.len() < 2 {
+            continue;
+        }
+        let (Some(tx), Some(ty)) = (tile_pos[0].as_f64(), tile_pos[1].as_f64()) else {
+            continue;
+        };
+        let (Some(w), Some(h)) = (win_size[0].as_f64(), win_size[1].as_f64()) else {
+            continue;
+        };
+        let (ox, oy) = layout
+            .get("window_offset_in_tile")
+            .and_then(Value::as_array)
+            .filter(|arr| arr.len() >= 2)
+            .map(|arr| {
+                (
+                    arr[0].as_f64().unwrap_or(0.0),
+                    arr[1].as_f64().unwrap_or(0.0),
+                )
+            })
+            .unwrap_or((0.0, 0.0));
+
+        let class = win
+            .get("app_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let title = win
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if is_self_window(&class, &title) {
+            continue;
+        }
+
+        let gx = (out.logical_x + tx + ox) * out.scale;
+        let gy = (out.logical_y + ty + oy) * out.scale;
+        let gw = w * out.scale;
+        let gh = h * out.scale;
+        let rect = RectI::new(
+            gx.round() as i32,
+            gy.round() as i32,
+            gw.round() as i32,
+            gh.round() as i32,
+        )
+        .intersect(&out.bounds_phys);
+        if rect.is_empty() {
+            continue;
+        }
+
+        let floating = win
+            .get("is_floating")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let focused = win
+            .get("is_focused")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let focus_ts = win
+            .get("focus_timestamp")
+            .map(|ts| {
+                (
+                    ts.get("secs").and_then(Value::as_u64).unwrap_or(0),
+                    ts.get("nanos").and_then(Value::as_u64).unwrap_or(0),
+                )
+            })
+            .unwrap_or((0, 0));
+        let process = win
+            .get("pid")
+            .and_then(Value::as_u64)
+            .map(|pid| format!("pid:{pid}"))
+            .unwrap_or_else(|| class.clone());
+
+        ranked.push(Ranked {
+            floating,
+            focused,
+            focus_ts,
+            entry: WindowEntry {
+                id,
+                rect,
+                process,
+                class,
+                title,
+            },
+        });
+    }
+
+    ranked.sort_by(|a, b| {
+        b.floating
+            .cmp(&a.floating)
+            .then_with(|| b.focused.cmp(&a.focused))
+            .then_with(|| b.focus_ts.cmp(&a.focus_ts))
+    });
+    Some(ranked.into_iter().map(|r| r.entry).collect())
+}
+
+// ---------------------------------------------------------------------------
+// Hyprland IPC
+// ---------------------------------------------------------------------------
+
+fn hyprland_request(socket: &Path, request: &str) -> Option<String> {
+    let mut stream = connect_ipc(socket)?;
+    stream.write_all(request.as_bytes()).ok()?;
+    stream.flush().ok()?;
+    let mut body = String::new();
+    stream.read_to_string(&mut body).ok()?;
+    Some(body)
+}
+
+fn query_hyprland_windows(socket: &Path, excluded: &[isize]) -> Option<Vec<WindowEntry>> {
+    let monitors = hyprland_request(socket, "j/monitors")?;
+    let clients = hyprland_request(socket, "j/clients")?;
+    let layers = hyprland_request(socket, "j/layers");
+    parse_hyprland_scene(&monitors, &clients, layers.as_deref(), excluded)
+}
+
+#[cfg(test)]
+fn parse_hyprland_clients(
+    monitors_json: &str,
+    clients_json: &str,
+    excluded: &[isize],
+) -> Option<Vec<WindowEntry>> {
+    parse_hyprland_scene(monitors_json, clients_json, None, excluded)
+}
+
+fn parse_hyprland_scene(
+    monitors_json: &str,
+    clients_json: &str,
+    layers_json: Option<&str>,
+    excluded: &[isize],
+) -> Option<Vec<WindowEntry>> {
+    let monitors_val: Value = serde_json::from_str(monitors_json).ok()?;
+    let clients_val: Value = serde_json::from_str(clients_json).ok()?;
+
+    let mut active_ws: HashMap<i64, (f64, RectI, bool)> = HashMap::new();
+    let mut monitor_scales: HashMap<String, (f64, RectI)> = HashMap::new();
+    for mon in monitors_val.as_array()? {
+        let scale = mon
+            .get("scale")
+            .and_then(Value::as_f64)
+            .filter(|s| *s > 0.0)
+            .unwrap_or(1.0);
+        let x = mon.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+        let y = mon.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+        let mut w = mon.get("width").and_then(Value::as_i64).unwrap_or(0) as i32;
+        let mut h = mon.get("height").and_then(Value::as_i64).unwrap_or(0) as i32;
+        if matches!(
+            mon.get("transform").and_then(Value::as_i64),
+            Some(1 | 3 | 5 | 7)
+        ) {
+            std::mem::swap(&mut w, &mut h);
+        }
+        let bounds = RectI::new((x * scale).round() as i32, (y * scale).round() as i32, w, h);
+        if let Some(name) = mon.get("name").and_then(Value::as_str) {
+            monitor_scales.insert(name.to_string(), (scale, bounds));
+        }
+        if let Some(id) = mon
+            .get("activeWorkspace")
+            .and_then(|ws| ws.get("id"))
+            .and_then(Value::as_i64)
+        {
+            active_ws.insert(id, (scale, bounds, false));
+        }
+        if let Some(id) = mon
+            .get("specialWorkspace")
+            .and_then(|ws| ws.get("id"))
+            .and_then(Value::as_i64)
+            && id != 0
+        {
+            active_ws.insert(id, (scale, bounds, true));
+        }
+    }
+
+    struct Ranked {
+        special: bool,
+        pinned: bool,
+        floating: bool,
+        focus_history: i64,
+        entry: WindowEntry,
+    }
+
+    let mut ranked = Vec::new();
+    for (idx, client) in clients_val.as_array()?.iter().enumerate() {
+        if client.get("mapped").and_then(Value::as_bool) != Some(true)
+            || client.get("hidden").and_then(Value::as_bool) == Some(true)
+        {
+            continue;
+        }
+        let Some(ws_id) = client
+            .get("workspace")
+            .and_then(|ws| ws.get("id"))
+            .and_then(Value::as_i64)
+        else {
+            continue;
+        };
+        let Some(&(scale, bounds, special)) = active_ws.get(&ws_id) else {
+            continue;
+        };
+        let class = client
+            .get("class")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let title = client
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if is_self_window(&class, &title) {
+            continue;
+        }
+        let id = client
+            .get("address")
+            .and_then(Value::as_str)
+            .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+            .unwrap_or(idx as u64 + 1);
+        if excluded.contains(&(id as isize)) {
+            continue;
+        }
+        let Some(at) = client.get("at").and_then(Value::as_array) else {
+            continue;
+        };
+        let Some(size) = client.get("size").and_then(Value::as_array) else {
+            continue;
+        };
+        if at.len() < 2 || size.len() < 2 {
+            continue;
+        }
+        let (Some(lx), Some(ly)) = (at[0].as_f64(), at[1].as_f64()) else {
+            continue;
+        };
+        let (Some(lw), Some(lh)) = (size[0].as_f64(), size[1].as_f64()) else {
+            continue;
+        };
+        let rect = RectI::new(
+            (lx * scale).round() as i32,
+            (ly * scale).round() as i32,
+            (lw * scale).round() as i32,
+            (lh * scale).round() as i32,
+        )
+        .intersect(&bounds);
+        if rect.is_empty() {
+            continue;
+        }
+        let pinned = client
+            .get("pinned")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let floating = client
+            .get("floating")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let focus_history = client
+            .get("focusHistoryID")
+            .and_then(Value::as_i64)
+            .unwrap_or(i64::MAX);
+        let process = client
+            .get("pid")
+            .and_then(Value::as_u64)
+            .map(|pid| format!("pid:{pid}"))
+            .unwrap_or_else(|| class.clone());
+        ranked.push(Ranked {
+            special,
+            pinned,
+            floating,
+            focus_history,
+            entry: WindowEntry {
+                id,
+                rect,
+                process,
+                class,
+                title,
+            },
+        });
+    }
+
+    ranked.sort_by(|a, b| {
+        b.special
+            .cmp(&a.special)
+            .then_with(|| b.pinned.cmp(&a.pinned))
+            .then_with(|| b.floating.cmp(&a.floating))
+            .then_with(|| a.focus_history.cmp(&b.focus_history))
+    });
+    let mut top_layers = Vec::new();
+    let mut bottom_layers = Vec::new();
+    if let Some(raw_layers) = layers_json
+        && let Ok(layers_val) = serde_json::from_str::<Value>(raw_layers)
+        && let Some(obj) = layers_val.as_object()
+    {
+        let mut next_layer_id = 0xFFFF_0000_0000_0001u64;
+        for (mon_name, entry) in obj {
+            let Some(&(scale, bounds)) = monitor_scales.get(mon_name) else {
+                continue;
+            };
+            let Some(levels) = entry.get("levels").and_then(Value::as_object) else {
+                continue;
+            };
+            for level_key in ["3", "2", "1"] {
+                let Some(surfaces) = levels.get(level_key).and_then(Value::as_array) else {
+                    continue;
+                };
+                for surface in surfaces {
+                    let ns = surface
+                        .get("namespace")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if ns.is_empty() || ns.to_ascii_lowercase().contains("irispick") {
+                        continue;
+                    }
+                    let lx = surface.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+                    let ly = surface.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+                    let lw = surface.get("w").and_then(Value::as_f64).unwrap_or(0.0);
+                    let lh = surface.get("h").and_then(Value::as_f64).unwrap_or(0.0);
+                    let rect = RectI::new(
+                        (lx * scale).round() as i32,
+                        (ly * scale).round() as i32,
+                        (lw * scale).round() as i32,
+                        (lh * scale).round() as i32,
+                    )
+                    .intersect(&bounds);
+                    if rect.is_empty() {
+                        continue;
+                    }
+                    let item = WindowEntry {
+                        id: next_layer_id,
+                        rect,
+                        process: "layer-shell".into(),
+                        class: ns.to_string(),
+                        title: ns.to_string(),
+                    };
+                    next_layer_id += 1;
+                    if level_key == "1" {
+                        bottom_layers.push(item);
+                    } else {
+                        top_layers.push(item);
+                    }
+                }
+            }
+        }
+    }
+    let mut out = top_layers;
+    out.extend(ranked.into_iter().map(|r| r.entry));
+    out.extend(bottom_layers);
+    Some(out)
+}
+
+// ---------------------------------------------------------------------------
+// Sway / i3 IPC
+// ---------------------------------------------------------------------------
+
+fn sway_request(socket: &Path, msg_type: u32) -> Option<String> {
+    const MAGIC: &[u8; 6] = b"i3-ipc";
+    let mut stream = connect_ipc(socket)?;
+    let mut header = [0u8; 14];
+    header[..6].copy_from_slice(MAGIC);
+    header[6..10].copy_from_slice(&0u32.to_ne_bytes());
+    header[10..14].copy_from_slice(&msg_type.to_ne_bytes());
+    stream.write_all(&header).ok()?;
+    stream.flush().ok()?;
+    stream.read_exact(&mut header).ok()?;
+    if &header[..6] != MAGIC {
+        return None;
+    }
+    let len = u32::from_ne_bytes([header[6], header[7], header[8], header[9]]) as usize;
+    if len == 0 || len > 16 * 1024 * 1024 {
+        return None;
+    }
+    let mut payload = vec![0u8; len];
+    stream.read_exact(&mut payload).ok()?;
+    String::from_utf8(payload).ok()
+}
+
+fn query_sway_windows(socket: &Path, excluded: &[isize]) -> Option<Vec<WindowEntry>> {
+    const GET_OUTPUTS: u32 = 3;
+    const GET_TREE: u32 = 4;
+    let outputs = sway_request(socket, GET_OUTPUTS)?;
+    let tree = sway_request(socket, GET_TREE)?;
+    parse_sway_tree(&outputs, &tree, excluded)
+}
+
+fn collect_sway_leaves(
+    node: &Value,
+    scale: f64,
+    excluded: &[isize],
+    in_floating: bool,
+    floating_out: &mut Vec<WindowEntry>,
+    tiled_out: &mut Vec<WindowEntry>,
+    containers_out: &mut Vec<WindowEntry>,
+) {
+    if let Some(floating_nodes) = node.get("floating_nodes").and_then(Value::as_array) {
+        // Later floating nodes sit on top in Sway's stacking order.
+        for child in floating_nodes.iter().rev() {
+            collect_sway_leaves(
+                child,
+                scale,
+                excluded,
+                true,
+                floating_out,
+                tiled_out,
+                containers_out,
+            );
+        }
+    }
+    let children = node.get("nodes").and_then(Value::as_array);
+    let has_children = children.is_some_and(|c| !c.is_empty());
+    if has_children {
+        let node_type = node.get("type").and_then(Value::as_str).unwrap_or_default();
+        if node_type == "con"
+            && children.is_some_and(|c| c.len() > 1)
+            && let Some(rect_obj) = node.get("rect")
+        {
+            let rx = rect_obj.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+            let ry = rect_obj.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+            let rw = rect_obj.get("width").and_then(Value::as_f64).unwrap_or(0.0);
+            let rh = rect_obj
+                .get("height")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let rect = RectI::new(
+                (rx * scale).round() as i32,
+                (ry * scale).round() as i32,
+                (rw * scale).round() as i32,
+                (rh * scale).round() as i32,
+            );
+            if !rect.is_empty() {
+                containers_out.push(WindowEntry {
+                    id: node.get("id").and_then(Value::as_u64).unwrap_or(0),
+                    rect,
+                    process: "sway-container".into(),
+                    class: "container".into(),
+                    title: node
+                        .get("layout")
+                        .and_then(Value::as_str)
+                        .unwrap_or("container")
+                        .to_string(),
+                });
+            }
+        }
+        if let Some(children) = children {
+            for child in children {
+                collect_sway_leaves(
+                    child,
+                    scale,
+                    excluded,
+                    in_floating,
+                    floating_out,
+                    tiled_out,
+                    containers_out,
+                );
+            }
+        }
+        return;
+    }
+
+    let node_type = node.get("type").and_then(Value::as_str).unwrap_or_default();
+    if node_type != "con" && node_type != "floating_con" {
+        return;
+    }
+    let id = node.get("id").and_then(Value::as_u64).unwrap_or(0);
+    if excluded.contains(&(id as isize)) {
+        return;
+    }
+    let class = node
+        .get("app_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            node.get("window_properties")
+                .and_then(|wp| wp.get("class"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or_default()
+        .to_string();
+    let title = node
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if is_self_window(&class, &title) {
+        return;
+    }
+    let Some(rect_obj) = node.get("rect") else {
+        return;
+    };
+    let rx = rect_obj.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+    let ry = rect_obj.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+    let rw = rect_obj.get("width").and_then(Value::as_f64).unwrap_or(0.0);
+    let rh = rect_obj
+        .get("height")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let rect = RectI::new(
+        (rx * scale).round() as i32,
+        (ry * scale).round() as i32,
+        (rw * scale).round() as i32,
+        (rh * scale).round() as i32,
+    );
+    if rect.is_empty() {
+        return;
+    }
+    let process = node
+        .get("pid")
+        .and_then(Value::as_u64)
+        .map(|pid| format!("pid:{pid}"))
+        .unwrap_or_else(|| class.clone());
+    let entry = WindowEntry {
+        id,
+        rect,
+        process,
+        class,
+        title,
+    };
+    if in_floating || node_type == "floating_con" {
+        floating_out.push(entry);
+    } else {
+        tiled_out.push(entry);
+    }
+}
+
+fn parse_sway_tree(
+    outputs_json: &str,
+    tree_json: &str,
+    excluded: &[isize],
+) -> Option<Vec<WindowEntry>> {
+    let outputs_val: Value = serde_json::from_str(outputs_json).ok()?;
+    let tree_val: Value = serde_json::from_str(tree_json).ok()?;
+
+    let mut active_outputs: HashMap<String, (f64, String)> = HashMap::new();
+    let mut active_ws_names: HashSet<String> = HashSet::new();
+    for out in outputs_val.as_array()? {
+        if out.get("active").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        let Some(name) = out.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(ws) = out.get("current_workspace").and_then(Value::as_str) else {
+            continue;
+        };
+        let scale = out
+            .get("scale")
+            .and_then(Value::as_f64)
+            .filter(|s| *s > 0.0)
+            .unwrap_or(1.0);
+        active_outputs.insert(name.to_string(), (scale, ws.to_string()));
+        active_ws_names.insert(ws.to_string());
+    }
+
+    let mut floating = Vec::new();
+    let mut tiled = Vec::new();
+    let mut containers = Vec::new();
+    if let Some(output_nodes) = tree_val.get("nodes").and_then(Value::as_array) {
+        for output_node in output_nodes {
+            let out_name = output_node
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let Some(&(scale, ref active_ws)) = active_outputs.get(out_name) else {
+                continue;
+            };
+            if let Some(workspaces) = output_node.get("nodes").and_then(Value::as_array) {
+                for ws_node in workspaces {
+                    let ws_name = ws_node
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if ws_name == active_ws.as_str() && active_ws_names.contains(ws_name) {
+                        collect_sway_leaves(
+                            ws_node,
+                            scale,
+                            excluded,
+                            false,
+                            &mut floating,
+                            &mut tiled,
+                            &mut containers,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    floating.extend(tiled);
+    floating.extend(containers);
+    Some(floating)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_niri_windows_with_z_order_clipping_and_self_exclusion() {
+        let outputs = r#"{"Ok":{"Outputs":{
+            "HDMI-A-1":{"logical":{"x":0,"y":0,"width":2560,"height":1440,"scale":1.0}},
+            "DP-1":{"logical":{"x":2560,"y":0,"width":1920,"height":1080,"scale":2.0}}
+        }}}"#;
+        let workspaces = r#"{"Ok":{"Workspaces":[
+            {"id":1,"output":"HDMI-A-1","is_active":true},
+            {"id":2,"output":"DP-1","is_active":true},
+            {"id":3,"output":"DP-1","is_active":false}
+        ]}}"#;
+        let windows = r#"{"Ok":{"Windows":[
+            {"id":10,"title":"Browser","app_id":"firefox","pid":100,"workspace_id":2,"is_focused":false,"is_floating":false,"layout":{"tile_pos_in_workspace_view":[10.0,20.0],"window_offset_in_tile":[0.0,0.0],"window_size":[900,600]},"focus_timestamp":{"secs":10,"nanos":0}},
+            {"id":11,"title":"Float","app_id":"kitty","pid":101,"workspace_id":2,"is_focused":true,"is_floating":true,"layout":{"tile_pos_in_workspace_view":[100.0,100.0],"window_offset_in_tile":[0.0,0.0],"window_size":[400,300]},"focus_timestamp":{"secs":20,"nanos":0}},
+            {"id":12,"title":"HiddenWS","app_id":"emacs","pid":102,"workspace_id":3,"is_focused":false,"is_floating":false,"layout":{"tile_pos_in_workspace_view":[0.0,0.0],"window_offset_in_tile":[0.0,0.0],"window_size":[500,500]}},
+            {"id":13,"title":"Offscreen","app_id":"term","pid":103,"workspace_id":1,"is_focused":false,"is_floating":false,"layout":{"tile_pos_in_workspace_view":null,"window_offset_in_tile":[0.0,0.0],"window_size":[500,500]}},
+            {"id":14,"title":"IrisPick Overlay","app_id":"io.github.irispick.IrisPick.overlay","pid":104,"workspace_id":1,"is_focused":true,"is_floating":true,"layout":{"tile_pos_in_workspace_view":[0.0,0.0],"window_offset_in_tile":[0.0,0.0],"window_size":[2560,1440]}}
+        ]}}"#;
+
+        let list = parse_niri_windows(outputs, workspaces, windows, &[]).unwrap();
+        assert_eq!(list.len(), 2);
+        // Floating window comes first and is scaled by DP-1 scale=2.0.
+        assert_eq!(list[0].id, 11);
+        assert_eq!(list[0].rect, RectI::new(5320, 200, 800, 600));
+        assert_eq!(list[1].id, 10);
+        assert_eq!(list[1].rect, RectI::new(5140, 40, 1800, 1200));
+    }
+
+    #[test]
+    fn parses_hyprland_clients_filtering_hidden_and_sorting() {
+        let monitors = r#"[
+            {"name":"DP-1","x":0,"y":0,"width":2560,"height":1440,"scale":1.0,"activeWorkspace":{"id":1},"specialWorkspace":{"id":0}}
+        ]"#;
+        let clients = r#"[
+            {"address":"0x1","mapped":true,"hidden":false,"at":[0,0],"size":[1280,1440],"workspace":{"id":1},"floating":false,"pinned":false,"focusHistoryID":1,"class":"kitty","title":"term","pid":10},
+            {"address":"0x2","mapped":true,"hidden":false,"at":[200,200],"size":[600,400],"workspace":{"id":1},"floating":true,"pinned":false,"focusHistoryID":2,"class":"pavucontrol","title":"audio","pid":11},
+            {"address":"0x3","mapped":true,"hidden":true,"at":[0,0],"size":[500,500],"workspace":{"id":1},"floating":false,"pinned":false,"focusHistoryID":0,"class":"hidden","title":"h","pid":12},
+            {"address":"0x4","mapped":true,"hidden":false,"at":[0,0],"size":[500,500],"workspace":{"id":2},"floating":false,"pinned":false,"focusHistoryID":0,"class":"otherws","title":"o","pid":13}
+        ]"#;
+
+        let list = parse_hyprland_clients(monitors, clients, &[]).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].class, "pavucontrol");
+        assert_eq!(list[1].class, "kitty");
+    }
+
+    #[test]
+    fn parses_sway_tree_floating_before_tiled() {
+        let outputs = r#"[
+            {"name":"DP-1","active":true,"current_workspace":"1","scale":1.0}
+        ]"#;
+        let tree = r#"{"type":"root","nodes":[
+            {"type":"output","name":"DP-1","nodes":[
+                {"type":"workspace","name":"1","nodes":[
+                    {"type":"con","id":20,"app_id":"foot","name":"shell","pid":50,"rect":{"x":0,"y":0,"width":1920,"height":1080},"nodes":[],"floating_nodes":[]}
+                ],"floating_nodes":[
+                    {"type":"floating_con","id":21,"app_id":"imv","name":"bottom","pid":51,"rect":{"x":100,"y":100,"width":400,"height":300},"nodes":[],"floating_nodes":[]},
+                    {"type":"floating_con","id":22,"app_id":"mpv","name":"top","pid":52,"rect":{"x":150,"y":150,"width":400,"height":300},"nodes":[],"floating_nodes":[]}
+                ]}
+            ]}
+        ]}"#;
+
+        let list = parse_sway_tree(outputs, tree, &[]).unwrap();
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].id, 22);
+        assert_eq!(list[1].id, 21);
+        assert_eq!(list[2].id, 20);
+    }
+
+    #[test]
+    fn parses_hyprland_layers_around_windows() {
+        let monitors = r#"[
+            {"name":"DP-1","x":0,"y":0,"width":2560,"height":1440,"scale":1.0,"activeWorkspace":{"id":1},"specialWorkspace":{"id":0}}
+        ]"#;
+        let clients = r#"[
+            {"address":"0x1","mapped":true,"hidden":false,"at":[0,30],"size":[1280,1410],"workspace":{"id":1},"floating":false,"pinned":false,"focusHistoryID":0,"class":"kitty","title":"term","pid":10}
+        ]"#;
+        let layers = r#"{
+            "DP-1": {
+                "levels": {
+                    "0": [{"x":0,"y":0,"w":2560,"h":1440,"namespace":"swww-daemon"}],
+                    "1": [{"x":20,"y":20,"w":300,"h":200,"namespace":"desktop-widget"}],
+                    "2": [{"x":0,"y":0,"w":2560,"h":30,"namespace":"waybar"}],
+                    "3": [{"x":100,"y":100,"w":400,"h":200,"namespace":"wofi"}]
+                }
+            }
+        }"#;
+
+        let list = parse_hyprland_scene(monitors, clients, Some(layers), &[]).unwrap();
+        assert_eq!(list.len(), 4);
+        assert_eq!(list[0].class, "wofi");
+        assert_eq!(list[1].class, "waybar");
+        assert_eq!(list[2].class, "kitty");
+        assert_eq!(list[3].class, "desktop-widget");
+    }
+
+    #[test]
+    fn detects_niri_tiled_position_support() {
+        let supported = r#"{"Ok":{"Windows":[
+            {"id":1,"is_floating":false,"layout":{"tile_pos_in_workspace_view":[8.0,8.0],"window_size":[2544,1390]}}
+        ]}}"#;
+        assert_eq!(niri_tiled_positions_supported(supported), Some(true));
+
+        let older_niri = r#"{"Ok":{"Windows":[
+            {"id":1,"is_floating":false,"layout":{"tile_pos_in_workspace_view":null,"window_size":[1280,720]}},
+            {"id":2,"is_floating":true,"layout":{"tile_pos_in_workspace_view":[120.0,80.0],"window_size":[400,300]}}
+        ]}}"#;
+        assert_eq!(niri_tiled_positions_supported(older_niri), Some(false));
+
+        let floating_only = r#"{"Ok":{"Windows":[
+            {"id":2,"is_floating":true,"layout":{"tile_pos_in_workspace_view":[120.0,80.0],"window_size":[400,300]}}
+        ]}}"#;
+        assert_eq!(niri_tiled_positions_supported(floating_only), None);
+    }
+
+    #[test]
+    fn handles_hyprland_mixed_scale_bounds_and_negative_special_workspace() {
+        let monitors = r#"[
+            {"name":"HDMI-A-1","x":0,"y":0,"width":2560,"height":1440,"scale":1.0,"transform":0,"activeWorkspace":{"id":1},"specialWorkspace":{"id":0}},
+            {"name":"DP-1","x":2560,"y":0,"width":3840,"height":2160,"scale":2.0,"transform":0,"activeWorkspace":{"id":2},"specialWorkspace":{"id":-98}}
+        ]"#;
+        let clients = r#"[
+            {"address":"0x1","mapped":true,"hidden":false,"at":[3600,100],"size":[800,600],"workspace":{"id":2},"floating":false,"pinned":false,"focusHistoryID":1,"class":"firefox","title":"web","pid":10},
+            {"address":"0x2","mapped":true,"hidden":false,"at":[2700,200],"size":[500,400],"workspace":{"id":-98},"floating":true,"pinned":false,"focusHistoryID":0,"class":"scratchpad","title":"term","pid":11}
+        ]"#;
+
+        let list = parse_hyprland_scene(monitors, clients, None, &[]).unwrap();
+        assert_eq!(list.len(), 2);
+        // Negative special workspace window ranks above tiled windows.
+        assert_eq!(list[0].class, "scratchpad");
+        assert_eq!(list[0].rect, RectI::new(5400, 400, 1000, 800));
+        // Secondary 2x monitor bounds start at 2560*2 = 5120, spanning to 8960,
+        // so at=[3600,100] size=[800,600] (phys 7200..8800) must not be clipped.
+        assert_eq!(list[1].class, "firefox");
+        assert_eq!(list[1].rect, RectI::new(7200, 200, 1600, 1200));
+    }
+}

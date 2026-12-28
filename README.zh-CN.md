@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-IrisPick 是一款适用于 Windows 和 macOS 26+ 的截图、标注与 OCR 工具。它常驻系统托盘或菜单栏，在你要截取的显示器上打开覆盖层，让你无需打开其他应用即可裁剪、标记、从图片中提取文字，或将截图变成悬浮贴图。
+IrisPick 是一款适用于 Windows、macOS 26+ 和 Linux (Wayland) 的截图、标注与 OCR 工具。它常驻系统托盘或菜单栏，在你要截取的显示器上打开覆盖层，让你无需打开其他应用即可裁剪、标记、从图片中提取文字，或将截图变成悬浮贴图。
 
 ## 核心优势
 
@@ -37,9 +37,27 @@ OCR 完全在你的设备上运行，使用本地 PP-OCRv6 模型。无需账号
 - **Windows：** 下载 `IrisPick-<version>-windows-x64.zip`，解压后运行 `irispick.exe`。IrisPick 常驻系统托盘。按 `F1` 截取光标所在显示器。
 - **macOS 26+：** 下载 `IrisPick-<version>-macos-*.dmg`，打开后把 `IrisPick.app` 拖入应用程序文件夹。首次截图时 macOS 会请求屏幕录制权限；窗口检测还会请求辅助功能权限。菜单栏项会显示 IrisPick；按 `⌥⇧1` 截取光标所在显示器。发布版本使用临时签名，macOS 可能会要求确认打开应用。
 
+- **Linux (Wayland)：** 可通过 Nix Flake（`homeManagerModules.default`）或 Arch Linux `packaging/aur/PKGBUILD` 安装，详见下方 [Linux (Wayland) 使用指南](#linux-wayland-使用指南) 和 [docs/linux.md](docs/linux.md)。
+
 `Esc` 关闭覆盖层并使 IrisPick 返回托盘。OCR 模型随发布包提供，无需单独下载或配置。
 
 从源码构建请参阅 [docs/building.md](docs/building.md)；使用发布版本无需 Rust 工具链。
+
+## Linux (Wayland) 使用指南
+
+IrisPick 会自动检测当前运行的合成器/WM，并启用对应的原生增强功能。可在 **设置 → 高级**（或运行 `irispick --wm-probe`）中查看检测到的 WM、检测依据以及各项增强功能的启用/降级状态。
+
+| WM | 抓屏协议 | 零拷贝 | 活动屏幕 / 光标 | 元素框选 | 贴图自动浮动与定位 |
+| --- | --- | --- | --- | --- | --- |
+| **Niri** | `ext-image-copy-capture-v1` | Vulkan DMA-BUF | `FocusedOutput`（仅屏幕） | 滚动布局窗口（新版 Niri） | 自动浮动 + 精准移动 |
+| **Hyprland** | `wlr-screencopy` | Vulkan DMA-BUF | `j/cursorpos` | 窗口 + Layer | `windowrulev2` + 移动 |
+| **Sway** | `ext` / `wlr-screencopy` | Vulkan DMA-BUF | `GET_OUTPUTS`（仅屏幕） | 窗口 + 分屏容器 | `for_window` + 逻辑坐标移动 |
+| **KWin (KDE)** | `ScreenShot2` → Portal | Portal 回退 | KWin 脚本光标 | 当前桌面/活动窗口 | `keepAbove` / 移动 |
+| **其他 Wayland** | `xdg-desktop-portal` | CPU 回退 | 主屏幕 | 手动框选 | 依赖用户窗口规则 |
+
+- **NixOS（Home Manager）：** 引入 `inputs.irispick.homeManagerModules.default` 并设置 `services.irispick.enable = true;`，即可安装自包含包（内置 PP-OCRv6 模型、`.desktop` 和图标）并在 `graphical-session.target` 下常驻用户态 `systemd` 服务。
+- **Arch Linux（AUR / `makepkg`）：** 执行 `cd packaging/aur && makepkg -si`，然后启用用户服务 `systemctl --user enable --now irispick.service`。
+- **快捷键触发：** 在 WM 配置中绑定 `irispick`（通过 `$XDG_RUNTIME_DIR/irispick.sock` 热唤醒守护进程），或向 socket 发送 `pin-clipboard` / `restore-pin` / `toggle-pins` / `settings`。各 WM 配置片段见 [docs/linux.md](docs/linux.md)。
 
 ## 文档
 
@@ -49,6 +67,7 @@ OCR 完全在你的设备上运行，使用本地 PP-OCRv6 模型。无需账号
 - [构建](docs/building.md)：源码构建、发布打包、macOS 签名与权限
 - [架构](docs/architecture.md)：模块边界、渲染器、HDR 管线、热缓存与 OCR 内部实现
 - [诊断](docs/diagnostics.md)：命令行探测、日志与后端对比
+- [Linux 与 Wayland](docs/linux.md)：WM 适配矩阵、NixOS/Arch 安装、systemd 服务与快捷键配置
 - [致谢](CREDIT.md)：第三方组件
 
 ## 许可证

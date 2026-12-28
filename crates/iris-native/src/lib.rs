@@ -32,6 +32,11 @@ pub fn importer() -> Arc<dyn SharedTextureImporter> {
     iris_platform_mac::importer()
 }
 
+#[cfg(target_os = "linux")]
+pub fn importer() -> Arc<dyn SharedTextureImporter> {
+    iris_platform_linux::importer()
+}
+
 #[cfg(windows)]
 pub fn cursor_position() -> Option<(i32, i32)> {
     iris_platform_win::cursor_position().map(|point| (point.x, point.y))
@@ -42,6 +47,11 @@ pub fn cursor_position() -> Option<(i32, i32)> {
     iris_platform_mac::cursor_physical()
 }
 
+#[cfg(target_os = "linux")]
+pub fn cursor_position() -> Option<(i32, i32)> {
+    iris_platform_linux::cursor_position()
+}
+
 #[cfg(windows)]
 pub fn ui_detector() -> Arc<dyn UiElementDetector> {
     Arc::new(iris_platform_win::ui_detect::WindowsUiDetector::new())
@@ -50,6 +60,11 @@ pub fn ui_detector() -> Arc<dyn UiElementDetector> {
 #[cfg(target_os = "macos")]
 pub fn ui_detector() -> Arc<dyn UiElementDetector> {
     Arc::new(iris_platform_mac::ui_detect::MacUiDetector::new())
+}
+
+#[cfg(target_os = "linux")]
+pub fn ui_detector() -> Arc<dyn UiElementDetector> {
+    iris_platform_linux::ui_detector()
 }
 
 /// Construct the one platform-independent OCR service for the process.
@@ -94,6 +109,11 @@ pub fn platform() -> Result<Platform, CaptureError> {
     iris_platform_mac::platform()
 }
 
+#[cfg(target_os = "linux")]
+pub fn platform() -> Result<Platform, CaptureError> {
+    iris_platform_linux::platform()
+}
+
 #[cfg(windows)]
 pub fn start_service(
     on_event: impl Fn(AppEvent) + Send + Sync + 'static,
@@ -114,6 +134,16 @@ pub fn start_service(
     ))
 }
 
+#[cfg(target_os = "linux")]
+pub fn start_service(
+    on_event: impl Fn(AppEvent) + Send + Sync + 'static,
+    hotkeys: iris_config::HotkeySettings,
+) -> Result<Box<dyn AppService>, String> {
+    Ok(Box::new(
+        iris_platform_linux::service::PlatformService::start(on_event, hotkeys)?,
+    ))
+}
+
 #[cfg(windows)]
 pub fn init_process() {
     iris_platform_win::init_dpi_awareness();
@@ -122,6 +152,11 @@ pub fn init_process() {
 #[cfg(target_os = "macos")]
 pub fn init_process() {
     iris_platform_mac::init_process();
+}
+
+#[cfg(target_os = "linux")]
+pub fn init_process() {
+    iris_platform_linux::init_process();
 }
 
 #[cfg(windows)]
@@ -134,6 +169,11 @@ pub fn trim_working_set() {
     iris_platform_mac::trim_working_set();
 }
 
+#[cfg(target_os = "linux")]
+pub fn trim_working_set() {
+    iris_platform_linux::trim_working_set();
+}
+
 #[cfg(windows)]
 pub fn acquire_single_instance() -> bool {
     iris_platform_win::tray::acquire_single_instance()
@@ -144,6 +184,11 @@ pub fn acquire_single_instance() -> bool {
     iris_platform_mac::acquire_single_instance()
 }
 
+#[cfg(target_os = "linux")]
+pub fn acquire_single_instance() -> bool {
+    iris_platform_linux::acquire_single_instance()
+}
+
 #[cfg(windows)]
 pub fn signal_existing_instance() {
     iris_platform_win::tray::signal_existing_instance();
@@ -152,6 +197,11 @@ pub fn signal_existing_instance() {
 #[cfg(target_os = "macos")]
 pub fn signal_existing_instance() {
     iris_platform_mac::signal_existing_instance();
+}
+
+#[cfg(target_os = "linux")]
+pub fn signal_existing_instance() {
+    iris_platform_linux::signal_existing_instance();
 }
 
 /// Whether launching the resident app at user login is currently enabled.
@@ -166,8 +216,14 @@ pub fn launch_at_login_enabled() -> Result<bool, String> {
     iris_platform_mac::startup::launch_at_login_enabled()
 }
 
+/// Whether launching the resident app at user login is currently enabled.
+#[cfg(target_os = "linux")]
+pub fn launch_at_login_enabled() -> Result<bool, String> {
+    iris_platform_linux::startup::launch_at_login_enabled()
+}
+
 /// Other targets have no startup integration yet.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn launch_at_login_enabled() -> Result<bool, String> {
     Ok(false)
 }
@@ -184,8 +240,26 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
     iris_platform_mac::startup::set_launch_at_login(enabled)
 }
 
+/// Enable or disable launching the resident app at user login.
+#[cfg(target_os = "linux")]
+pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
+    iris_platform_linux::startup::set_launch_at_login(enabled)
+}
+
+/// Auto-detected compositor/WM and active Linux enhancement paths.
+#[cfg(target_os = "linux")]
+pub fn desktop_diagnostics() -> Option<iris_config::DesktopDiagnostics> {
+    Some(iris_platform_linux::desktop_diagnostics())
+}
+
+/// Other platforms do not currently expose a WM diagnostics card.
+#[cfg(not(target_os = "linux"))]
+pub fn desktop_diagnostics() -> Option<iris_config::DesktopDiagnostics> {
+    None
+}
+
 /// Other targets have no startup integration yet.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn set_launch_at_login(_enabled: bool) -> Result<(), String> {
     Err(iris_i18n::t("Launch at login is not supported on this platform.").to_string())
 }

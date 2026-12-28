@@ -1,0 +1,123 @@
+# Linux / Wayland guide
+
+IrisPick runs natively on Linux Wayland compositors using Vulkan (`wgpu`),
+automatic compositor detection, DMA-BUF zero-copy capture, and a user-level
+systemd daemon backed by Unix socket IPC.
+
+## Window manager support matrix
+
+| Compositor / WM | Screen capture | GPU zero-copy | Active monitor / cursor | Element detection | Pin auto-float & placement |
+| --- | --- | --- | --- | --- | --- |
+| **Niri** | `ext-image-copy-capture-v1` (fallback `wlr-screencopy`) | Vulkan DMA-BUF | `FocusedOutput` IPC (focused monitor; no global cursor) | Scrolling-layout windows (recent Niri) / floating-only fallback (older Niri) | `MoveWindowToFloating` + `MoveFloatingWindow` |
+| **Hyprland** | `wlr-screencopy-unstable-v1` | Vulkan DMA-BUF (v3) | `j/cursorpos` + `j/monitors` | `j/clients` + `j/layers` (Top/Overlay/Bottom) | `windowrulev2` + `movewindowpixel` |
+| **Sway** | `ext-image-copy-capture-v1` / `wlr-screencopy` | Vulkan DMA-BUF | `GET_OUTPUTS` IPC (focused monitor; no global cursor) | `GET_TREE` windows + split containers | `for_window` + logical `move position` |
+| **KDE Plasma (KWin)** | `org.kde.KWin.ScreenShot2` → `xdg-desktop-portal` | Portal fallback | KWin Scripting `workspace.cursorPos` | KWin Scripting stacking order (current desktop/activity) | KWin Scripting `keepAbove` / `skipTaskbar` / `frameGeometry` |
+| **Other Wayland** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`) | CPU fallback | Primary `wl_output` | Manual selection | Manual compositor window rules |
+
+Common across supported Wayland compositors:
+
+- **HDR display metadata**: queried via `wp-color-management-v1`. FP16 linear scRGB capture is only enabled when the compositor reports `ExtLinear` + sRGB/BT.709 primaries; PQ (`St2084Pq`), HLG, and wide-gamut outputs degrade to compositor-tonemapped 8-bit sRGB to avoid brightness/color errors.
+- **Keyboard shortcut inhibition**: `zwp_keyboard_shortcuts_inhibit_manager_v1` keeps `Esc`, `Tab`, and modifier chords routed to the overlay while active.
+- **Persistent clipboard**: `ext-data-control-v1` / `wlr-data-control-unstable-v1` via `wl-clipboard-rs` (with a one-shot helper subprocess when not running as a daemon), falling back to `arboard`.
+- **System tray**: `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`.
+- **Debug panel**: open **Settings → Advanced** (or run `irispick --wm-probe`) to inspect the detected session protocol, WM, detection source, and every active enhancement or fallback.
+
+> **Standalone WM environment note:** `irispick.service` starts after `graphical-session.target` when `WAYLAND_DISPLAY` is set. On compositors that do not import session variables automatically, run `dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP NIRI_SOCKET HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK` (and start `graphical-session.target` if needed) during compositor startup. The unit passes `--daemon`, which exits quietly if another instance already holds the lock.
+
+## Installation
+
+### NixOS / Home Manager
+
+Add IrisPick as a flake input and import `homeManagerModules.default`:
+
+```nix
+# flake.nix
+{
+  inputs.irispick.url = "github:ryans233/IrisPick";
+}
+```
+
+```nix
+# home.nix (or inside home-manager.users.<name>)
+{
+  imports = [ inputs.irispick.homeManagerModules.default ];
+
+  services.irispick = {
+    enable = true;
+    # Optional overrides:
+    # systemdTarget = "graphical-session.target";
+    # extraArgs = [ ];
+    # environment.IRISPICK_LINUX_CAPTURE = "ext";
+  };
+}
+```
+
+The package bundles the pinned PP-OCRv6 models under
+`$out/share/irispick/ocr/ppocrv6-small/`, installs
+`io.github.irispick.IrisPick.desktop` and icons, patches ELF `DT_RUNPATH` so no
+`LD_LIBRARY_PATH` wrapper is needed, and installs the user systemd unit to
+`$out/lib/systemd/user/irispick.service`.
+
+Non-Home-Manager NixOS users can add `inputs.irispick.packages.${system}.default`
+to `environment.systemPackages` / `systemd.packages`.
+
+### Arch Linux (AUR / `makepkg`)
+
+A VCS `PKGBUILD` is provided at [`packaging/aur/PKGBUILD`](../packaging/aur/PKGBUILD):
+
+```sh
+cd packaging/aur
+makepkg -si
+systemctl --user enable --now irispick.service
+```
+
+`makepkg` fetches sources and Cargo dependencies during `source=()` / `prepare()` (`cargo fetch --locked`), then runs `build()` and `check()` offline (`cargo --frozen`) against the pinned PP-OCRv6 models and `ort-sys` prebuilt ONNX Runtime archive before installing the binary, systemd user unit (`--daemon`), `.desktop` file, icons, and licenses under `/usr`.
+
+## Compositor keybinding examples
+
+While the user daemon is running, invoking `irispick` wakes the existing
+instance through `$XDG_RUNTIME_DIR/irispick.sock`. You can also send commands
+directly: `screenshot`, `pin-clipboard`, `restore-pin`, `toggle-pins`,
+`settings`, `about`, `quit`.
+
+### Niri (`~/.config/niri/config.kdl`)
+
+```kdl
+binds {
+    Alt+Shift+1 { spawn "irispick"; }
+    Alt+Shift+2 { spawn "sh" "-c" "printf 'pin-clipboard\n' | nc -U \"$XDG_RUNTIME_DIR/irispick.sock\""; }
+    Alt+Shift+3 { spawn "sh" "-c" "printf 'restore-pin\n' | nc -U \"$XDG_RUNTIME_DIR/irispick.sock\""; }
+}
+```
+
+### Hyprland (`~/.config/hypr/hyprland.conf`)
+
+```ini
+bind = ALT SHIFT, 1, exec, irispick
+bind = ALT SHIFT, 2, exec, sh -c 'printf "pin-clipboard\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
+bind = ALT SHIFT, 3, exec, sh -c 'printf "restore-pin\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
+```
+
+### Sway (`~/.config/sway/config`)
+
+```text
+bindsym Mod1+Shift+1 exec irispick
+bindsym Mod1+Shift+2 exec sh -c 'printf "pin-clipboard\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
+bindsym Mod1+Shift+3 exec sh -c 'printf "restore-pin\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
+```
+
+### KDE Plasma (KWin)
+
+With the `.desktop` file installed, IrisPick registers with
+`org.freedesktop.portal.GlobalShortcuts` automatically and also works with KDE
+Custom Shortcuts pointing to `irispick`. For direct `ScreenShot2` capture
+without the portal prompt, KWin requires the packaged
+`io.github.irispick.IrisPick.desktop` containing
+`X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2`.
+
+## Environment variables
+
+| Variable | Values | Effect |
+| --- | --- | --- |
+| `IRISPICK_LINUX_CAPTURE` | `auto` (default), `ext`, `wlr`, `portal` | Pin a Linux capture backend instead of automatic fallback |
+| `IRISPICK_DISABLE_GLOBAL_SHORTCUTS` | any value | Skip binding `org.freedesktop.portal.GlobalShortcuts` |

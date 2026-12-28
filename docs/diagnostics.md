@@ -7,6 +7,9 @@ resident app unless noted.
 # Adapters, surface formats, colour spaces, HDR display metadata
 cargo run -p irispick -- --hdr-probe
 
+# Detected compositor/WM and active Linux runtime enhancements
+cargo run -p irispick -- --wm-probe
+
 # Capture the cursor monitor and print format/stride/centre pixel + curve
 cargo run -p irispick -- --capture-probe
 cargo run -p irispick -- --capture-probe --at-x 600 --at-y 401

@@ -2,7 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
-IrisPick is a screenshot, annotation and OCR tool for Windows and macOS 26+.
+IrisPick is a screenshot, annotation and OCR tool for Windows, macOS 26+ and
+Linux (Wayland).
 It sits in the system tray or menu bar and opens an overlay over the monitor
 you're capturing, so you can crop, mark things up, copy text out of the image
 or turn the shot into a floating pin without opening another app.
@@ -78,11 +79,42 @@ The easiest way to install IrisPick is to download a build from
   monitor under the cursor. Release builds are ad-hoc signed, so macOS may ask
   you to confirm opening the app.
 
+- **Linux (Wayland):** install via the Nix flake (`homeManagerModules.default`)
+  or Arch Linux `packaging/aur/PKGBUILD`; see [Linux (Wayland) usage](#linux-wayland-usage)
+  below and [docs/linux.md](docs/linux.md).
+
 `Esc` closes the overlay and returns IrisPick to the tray. OCR models ship with
 the release packages, so there is no separate download or setup step.
 
 Building from source is documented in [docs/building.md](docs/building.md);
 you do not need a Rust toolchain to use the release builds.
+
+## Linux (Wayland) usage
+
+IrisPick automatically detects the running compositor/WM and enables matching
+enhancements without requiring manual window rules. Open **Settings → Advanced**
+(or run `irispick --wm-probe`) to see the detected WM and which enhancements are
+active or running in fallback mode.
+
+| WM | Capture | Zero-copy | Monitor / cursor | Element detection | Pin float & placement |
+| --- | --- | --- | --- | --- | --- |
+| **Niri** | `ext-image-copy-capture-v1` | Vulkan DMA-BUF | `FocusedOutput` (monitor only) | Windows (recent Niri) | Auto-float + move IPC |
+| **Hyprland** | `wlr-screencopy` | Vulkan DMA-BUF | `j/cursorpos` | Windows + layers | `windowrulev2` + move |
+| **Sway** | `ext` / `wlr-screencopy` | Vulkan DMA-BUF | `GET_OUTPUTS` (monitor only) | Windows + containers | `for_window` + logical move |
+| **KWin (KDE)** | `ScreenShot2` → Portal | Portal fallback | KWin Scripting | Current desktop/activity | KWin `keepAbove` / move |
+| **Other Wayland** | `xdg-desktop-portal` | CPU fallback | Primary output | Manual selection | Compositor rules |
+
+- **NixOS (Home Manager):** import `inputs.irispick.homeManagerModules.default`
+  and set `services.irispick.enable = true;` to install the self-contained
+  package (bundled PP-OCRv6 models + `.desktop` + icons) and run the resident
+  user `systemd` daemon under `graphical-session.target`.
+- **Arch Linux (AUR / `makepkg`):** build and install with
+  `cd packaging/aur && makepkg -si`, then run
+  `systemctl --user enable --now irispick.service`.
+- **Keybindings:** invoke `irispick` to wake the warm daemon over
+  `$XDG_RUNTIME_DIR/irispick.sock`, or send `pin-clipboard` / `restore-pin` /
+  `toggle-pins` / `settings` to the socket. See [docs/linux.md](docs/linux.md)
+  for ready-to-paste Niri, Hyprland, Sway and KDE snippets.
 
 ## Documentation
 
@@ -97,6 +129,8 @@ you do not need a Rust toolchain to use the release builds.
   pipeline, warm caching and OCR internals
 - [Diagnostics](docs/diagnostics.md): command-line probes, logs and backend
   comparisons
+- [Linux & Wayland](docs/linux.md): WM matrix, NixOS/Arch setup, systemd daemon
+  and keybinding snippets
 - [Credits](CREDIT.md): third-party components
 
 ## License

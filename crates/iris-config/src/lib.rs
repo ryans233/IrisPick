@@ -4,6 +4,7 @@
 //! Thin crate over `iris-core`; `iris-core` must never depend on this crate.
 //! Pure CPU only — no OS or GPU dependencies.
 
+pub mod diagnostics;
 pub mod hotkeys;
 pub mod language;
 pub mod paths;
@@ -13,6 +14,7 @@ pub mod settings_file;
 pub mod shot_shortcuts;
 pub mod tool_defaults;
 
+pub use diagnostics::{CapabilityItem, CapabilityState, DesktopDiagnostics};
 pub use hotkeys::{
     Hotkey, HotkeyAction, HotkeySettings, Modifier, ModifierSide, key_display, parse_binding,
 };

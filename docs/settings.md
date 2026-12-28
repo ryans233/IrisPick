@@ -268,5 +268,12 @@ These are outside `RuntimeSettings` and `settings.json`:
 | `IRISPICK_SAVE_PATH` | unset | Overlay manual save writes directly to this path and skips the dialog (diagnostics/automation) |
 | `IRISPICK_TONEMAP_PAPER_WHITE`, `_PEAK`, `_EXPOSURE`, `_KNEE`, `_SHOULDER`, `_TOE`, `_CONTRAST` | unset | Override curve values at capture time |
 | `IRISPICK_DIFF_DUMP` | unset | Make `--annotation-probe` write `target/annotation-diff-<backend>.png` |
+| `IRISPICK_LINUX_CAPTURE` | `auto` | Linux only: force capture backend (`auto`, `ext`, `wlr`, `portal`) |
+| `IRISPICK_DISABLE_GLOBAL_SHORTCUTS` | unset | Linux only: skip binding `org.freedesktop.portal.GlobalShortcuts` |
+
+On Linux, **Settings → Advanced** also displays a read-only **Window Manager &
+Enhancements (Debug)** card listing the auto-detected compositor, detection
+source, and whether each WM enhancement is active, running in fallback mode, or
+unavailable, with buttons to refresh detection or copy the report.
 
 The complete CLI probe list is in [Diagnostics](diagnostics.md).

@@ -72,9 +72,16 @@ pub(crate) fn about_window_options(event_loop: &ActiveEventLoop) -> SimpleWindow
 #[derive(Parser, Debug)]
 #[command(name = "irispick", version, about = "HDR screenshot / pin tool")]
 struct Args {
+    /// Run in daemon mode: if another instance is already running, exit 0 quietly
+    /// instead of asking it to open a screenshot.
+    #[arg(long)]
+    daemon: bool,
     /// Report adapters, surface formats and HDR display metadata, then exit.
     #[arg(long)]
     hdr_probe: bool,
+    /// Report detected window manager / compositor and active enhancements, then exit.
+    #[arg(long)]
+    wm_probe: bool,
     /// Capture the monitor under the cursor and report the frame, then exit.
     #[arg(long)]
     capture_probe: bool,
@@ -232,6 +239,14 @@ fn log_effective_config(
         .collect();
     env.sort();
     log::info!("config env ({}): {}", env.len(), env.join(" "));
+    if let Some(diag) = iris_native::desktop_diagnostics() {
+        log::info!(
+            "desktop: session={} wm={} source={}",
+            diag.session_protocol,
+            diag.compositor,
+            diag.detection_source
+        );
+    }
 }
 
 fn renderer_kind(flag: Option<&str>, configured: &str) -> RendererKind {
@@ -289,6 +304,13 @@ fn main() -> anyhow::Result<()> {
             &args.element_query,
             args.element_steps,
         );
+    }
+    if args.wm_probe {
+        match iris_native::desktop_diagnostics() {
+            Some(diag) => println!("{}", diag.format_report()),
+            None => println!("desktop diagnostics unavailable on this platform"),
+        }
+        return Ok(());
     }
     if args.capture_probe {
         return capture_probe(args.at_x, args.at_y, args.repeat);
@@ -367,6 +389,7 @@ fn main() -> anyhow::Result<()> {
         args.synthetic_frame,
         startup_pins,
         args.pin_auto_exit,
+        args.daemon,
     )
 }
 
@@ -496,7 +519,7 @@ fn zero_copy_probe_run(event_loop: &ActiveEventLoop) -> anyhow::Result<Vec<Strin
     // A hidden window only exists to obtain a wgpu device for the same adapter.
     let window =
         Arc::new(event_loop.create_window(Window::default_attributes().with_visible(false))?);
-    let instance = iris_render::instance();
+    let instance = iris_render::instance_with_display(Some(event_loop.owned_display_handle()));
     let surface = instance.create_surface(window)?;
     let gpu = iris_render::GpuContext::for_surface(&instance, &surface)
         .map_err(|e| anyhow!("gpu: {e}"))?;

@@ -1,0 +1,182 @@
+# Maintainer: IrisPick contributors
+pkgname=irispick-git
+pkgver=1.0.0.r0.g0000000
+pkgrel=1
+pkgdesc='HDR screenshot, annotation, OCR and floating pin tool for Wayland'
+arch=('x86_64' 'aarch64')
+url='https://github.com/ryans233/IrisPick'
+license=('MIT')
+depends=(
+  'gcc-libs'
+  'glibc'
+  'wayland'
+  'libxkbcommon'
+  'vulkan-icd-loader'
+  'libglvnd'
+  'fontconfig'
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxrandr'
+  'hicolor-icon-theme'
+)
+makedepends=(
+  'git'
+  'cargo'
+  'python'
+)
+optdepends=(
+  'xdg-desktop-portal: Portal capture fallback and global shortcuts'
+  'gst-plugin-pipewire: PipeWire ScreenCast portal capture fallback'
+  'gst-plugins-base: PipeWire ScreenCast portal capture fallback'
+  'gst-plugins-good: PipeWire ScreenCast portal capture fallback'
+  'noto-fonts-cjk: CJK font rendering'
+)
+provides=('irispick')
+conflicts=('irispick')
+options=('!lto')
+
+# Pinned model and prebuilt ONNX Runtime archives matching crates/iris-ocr:
+#   - crates/iris-ocr/models.lock.json (ppocrv6-small)
+#   - ort =2.0.0-rc.15 (ms@1.31.0 CPU static archives)
+_ort_hash_x86_64='02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678'
+_ort_hash_aarch64='380c1b63eedf5671e7b39e4aa0f6c377ecc351c3a7b01ae708a707e73fb54709'
+
+source=(
+  "git+${url}.git"
+  "ppocrv6-small-det.onnx::https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx"
+  "ppocrv6-small-rec.onnx::https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx"
+)
+source_x86_64=(
+  "ort-x86_64.tar.lzma2::https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/x86_64-unknown-linux-gnu.tar.lzma2"
+)
+source_aarch64=(
+  "ort-aarch64.tar.lzma2::https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/aarch64-unknown-linux-gnu.tar.lzma2"
+)
+noextract=(
+  'ppocrv6-small-det.onnx'
+  'ppocrv6-small-rec.onnx'
+  'ort-x86_64.tar.lzma2'
+  'ort-aarch64.tar.lzma2'
+)
+sha256sums=(
+  'SKIP'
+  'd73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e'
+  '5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634'
+)
+sha256sums_x86_64=(
+  "${_ort_hash_x86_64}"
+)
+sha256sums_aarch64=(
+  "${_ort_hash_aarch64}"
+)
+
+pkgver() {
+  set -o pipefail
+  cd "${srcdir}/IrisPick"
+  git describe --long --tags --abbrev=7 2>/dev/null \
+    | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
+    || printf '1.0.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+_ort_meta() {
+  case "${CARCH}" in
+    x86_64)
+      _target='x86_64-unknown-linux-gnu'
+      _ort_hash="${_ort_hash_x86_64}"
+      ;;
+    aarch64)
+      _target='aarch64-unknown-linux-gnu'
+      _ort_hash="${_ort_hash_aarch64}"
+      ;;
+    *)
+      printf 'Unsupported CARCH: %s\n' "${CARCH}" >&2
+      return 1
+      ;;
+  esac
+}
+
+prepare() {
+  cd "${srcdir}/IrisPick"
+  export RUSTUP_TOOLCHAIN=stable
+  _ort_meta
+  cargo fetch --locked --target "${_target}"
+
+  local ort_dir="${srcdir}/ort-cache/dfbin/${_target}/${_ort_hash}"
+  mkdir -p "${ort_dir}"
+  python - "${srcdir}/ort-${CARCH}.tar.lzma2" "${ort_dir}" <<'PY'
+import io
+import lzma
+import os
+import sys
+import tarfile
+
+archive_path, out_dir = sys.argv[1], sys.argv[2]
+with open(archive_path, "rb") as fh:
+    raw = fh.read()
+dec = lzma.LZMADecompressor(
+    format=lzma.FORMAT_RAW,
+    filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 1 << 26}],
+)
+tar_bytes = dec.decompress(raw)
+with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tf:
+    for member in tf.getmembers():
+        if not member.isfile():
+            continue
+        name = os.path.normpath(member.name)
+        if os.path.isabs(name) or name.startswith(".."):
+            raise RuntimeError(f"unsafe archive entry: {member.name}")
+        dest = os.path.join(out_dir, name)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with tf.extractfile(member) as src, open(dest, "wb") as dst:
+            dst.write(src.read())
+PY
+  test -f "${ort_dir}/libonnxruntime.a"
+}
+
+build() {
+  cd "${srcdir}/IrisPick"
+  unset CARGO_NET_OFFLINE ORT_SKIP_DOWNLOAD ORT_OFFLINE
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export ORT_CACHE_DIR="${srcdir}/ort-cache"
+  export XDG_CACHE_HOME="${srcdir}/ort-cache"
+  cargo build --frozen --release -p irispick
+}
+
+check() {
+  cd "${srcdir}/IrisPick"
+  unset CARGO_NET_OFFLINE ORT_SKIP_DOWNLOAD ORT_OFFLINE
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export ORT_CACHE_DIR="${srcdir}/ort-cache"
+  export XDG_CACHE_HOME="${srcdir}/ort-cache"
+  cargo test --frozen -p iris-core -p iris-config -p iris-ocr -p iris-platform-linux
+}
+
+package() {
+  cd "${srcdir}/IrisPick"
+  install -Dm755 target/release/irispick "${pkgdir}/usr/bin/irispick"
+  install -Dm644 crates/iris-platform-linux/assets/irispick.service \
+    "${pkgdir}/usr/lib/systemd/user/irispick.service"
+  install -Dm644 crates/iris-platform-linux/assets/io.github.irispick.IrisPick.desktop \
+    "${pkgdir}/usr/share/applications/io.github.irispick.IrisPick.desktop"
+  install -Dm644 crates/iris-platform-linux/assets/tray-template@2x.png \
+    "${pkgdir}/usr/share/icons/hicolor/36x36/apps/io.github.irispick.IrisPick.png"
+  install -Dm644 crates/iris-platform-linux/assets/tray-template@2x.png \
+    "${pkgdir}/usr/share/pixmaps/io.github.irispick.IrisPick.png"
+
+  local ocr_dir="${pkgdir}/usr/share/irispick/ocr/ppocrv6-small"
+  install -Dm644 "${srcdir}/ppocrv6-small-det.onnx" "${ocr_dir}/det.onnx"
+  install -Dm644 "${srcdir}/ppocrv6-small-rec.onnx" "${ocr_dir}/rec.onnx"
+  install -Dm644 crates/iris-ocr/assets/ppocrv6_small_dict.txt "${ocr_dir}/dict.txt"
+  if [ -f crates/iris-ocr/assets/PaddleOCR-LICENSE.txt ]; then
+    install -Dm644 crates/iris-ocr/assets/PaddleOCR-LICENSE.txt \
+      "${ocr_dir}/PaddleOCR-LICENSE.txt"
+  fi
+
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 CREDIT.md "${pkgdir}/usr/share/licenses/${pkgname}/CREDIT.md"
+  install -Dm644 crates/iris-fonts/assets/LICENSE-tabler-icons.txt \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-tabler-icons.txt"
+}

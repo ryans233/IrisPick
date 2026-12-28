@@ -10,7 +10,9 @@ pub use iris_render_api::{
     SimpleWindow, SimpleWindowHost, SimpleWindowOptions,
 };
 #[cfg(feature = "wgpu-backend")]
-pub use iris_render_wgpu::{GpuContext, NATIVE_BACKENDS, hdr_report, instance, read_texture_bytes};
+pub use iris_render_wgpu::{
+    GpuContext, NATIVE_BACKENDS, hdr_report, instance, instance_with_display, read_texture_bytes,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum RendererKind {
@@ -36,7 +38,7 @@ pub fn host(
     importer: Arc<dyn SharedTextureImporter>,
 ) -> Box<dyn RendererHost> {
     #[cfg(not(feature = "wgpu-backend"))]
-    let _ = (cache_enabled, keep_gpu);
+    let _ = (cache_enabled, keep_gpu, &importer);
     // The D3D11 arm only exists on Windows; keep the flag consumed elsewhere.
     #[cfg(not(windows))]
     let _ = d3d11_keep_gpu;
@@ -47,6 +49,8 @@ pub fn host(
             keep_gpu,
             importer,
         )),
+        #[cfg(all(not(windows), not(feature = "wgpu-backend")))]
+        RendererKind::Wgpu => panic!("wgpu-backend feature is required on non-Windows targets"),
         #[cfg(windows)]
         RendererKind::D3d11 => {
             let _ = importer;
@@ -62,6 +66,8 @@ pub fn window_host(kind: RendererKind) -> Box<dyn SimpleWindowHost> {
     match kind {
         #[cfg(feature = "wgpu-backend")]
         RendererKind::Wgpu => Box::new(iris_render_wgpu::WgpuWindowHost::new()),
+        #[cfg(all(not(windows), not(feature = "wgpu-backend")))]
+        RendererKind::Wgpu => panic!("wgpu-backend feature is required on non-Windows targets"),
         #[cfg(windows)]
         RendererKind::D3d11 => Box::new(iris_d3d11::D3d11WindowHost::new()),
     }

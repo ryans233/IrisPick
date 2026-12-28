@@ -214,7 +214,8 @@ impl ApplicationHandler for SettingsProbe {
             Box::new(
                 SettingsUi::new(runtime, hotkeys, tone)
                     .with_tone_defaults(tone_defaults)
-                    .with_wgpu_available(super::WGPU_BACKEND_AVAILABLE),
+                    .with_wgpu_available(super::WGPU_BACKEND_AVAILABLE)
+                    .with_diagnostics_provider(iris_native::desktop_diagnostics),
             ),
         ) {
             Ok(window) => {
@@ -263,6 +264,8 @@ pub(super) fn pin_crop_probe(kind: RendererKind) -> anyhow::Result<()> {
     let event_loop = EventLoop::new()?;
     let mut app = PinCropProbe {
         kind,
+        host: None,
+        session: None,
         line: None,
         error: None,
         done: false,
@@ -279,6 +282,8 @@ pub(super) fn pin_crop_probe(kind: RendererKind) -> anyhow::Result<()> {
 
 struct PinCropProbe {
     kind: RendererKind,
+    host: Option<Box<dyn iris_render::RendererHost>>,
+    session: Option<OverlaySession>,
     line: Option<String>,
     error: Option<String>,
     done: bool,
@@ -286,25 +291,57 @@ struct PinCropProbe {
 
 impl ApplicationHandler for PinCropProbe {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.done {
+        if self.done || self.session.is_some() {
             return;
         }
-        self.done = true;
-        let result = (|| -> anyhow::Result<String> {
+        let result = (|| -> anyhow::Result<()> {
             let platform = make_platform()?;
             let monitor = platform
                 .capture
                 .monitor_at_pointer()
                 .or_else(|| platform.capture.monitors().into_iter().next())
                 .ok_or_else(|| anyhow!("no monitor under cursor"))?;
+            let can_present = platform.window.can_present_before_show();
             let mut host =
                 iris_render::host(self.kind, false, false, false, iris_native::importer());
             let frame = synthetic_frame(monitor);
             let ocr = iris_native::ocr_service();
-            let mut session =
+            let session =
                 OverlaySession::new(event_loop, frame, true, None, platform, ocr, host.as_mut())
                     .map_err(|e| anyhow!("overlay: {e}"))?;
-            session.window().set_visible(false);
+            if can_present {
+                session.window().set_visible(false);
+            }
+            session.window().request_redraw();
+            self.host = Some(host);
+            self.session = Some(session);
+            Ok(())
+        })();
+        if let Err(err) = result {
+            self.error = Some(format!("{err:#}"));
+            self.done = true;
+            event_loop.exit();
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        if self.done || !matches!(event, WindowEvent::RedrawRequested) {
+            return;
+        }
+        let Some(mut session) = self.session.take() else {
+            return;
+        };
+        if session.window().id() != window_id {
+            self.session = Some(session);
+            return;
+        }
+        self.done = true;
+        let result = (|| -> anyhow::Result<String> {
             let _ = session.handle_event(event_loop, &WindowEvent::RedrawRequested);
             let (crop, screen) = session.take_pin_crop().map_err(|e| anyhow!("crop: {e}"))?;
             let expected = crop.width as usize * crop.height as usize * 4;
@@ -323,19 +360,13 @@ impl ApplicationHandler for PinCropProbe {
                 screen.h
             ))
         })();
+        drop(session);
+        self.host = None;
         match result {
             Ok(line) => self.line = Some(line),
             Err(err) => self.error = Some(format!("{err:#}")),
         }
         event_loop.exit();
-    }
-
-    fn window_event(
-        &mut self,
-        _event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
-        _event: WindowEvent,
-    ) {
     }
 }
 
@@ -388,6 +419,12 @@ fn run_renderer_compare(annotations: bool) -> anyhow::Result<()> {
         done: false,
         error: false,
         annotations,
+        pending_kinds: Vec::new(),
+        active: None,
+        first: None,
+        monitor: None,
+        platform: None,
+        ocr: None,
     };
     event_loop.run_app(&mut app)?;
     for line in &app.report {
@@ -399,75 +436,78 @@ fn run_renderer_compare(annotations: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+struct ActiveDiffSession {
+    kind: RendererKind,
+    _host: Box<dyn iris_render::RendererHost>,
+    session: OverlaySession,
+}
+
 struct RendererDiffProbe {
     report: Vec<String>,
     done: bool,
     error: bool,
     annotations: bool,
+    pending_kinds: Vec<RendererKind>,
+    active: Option<ActiveDiffSession>,
+    first: Option<Vec<u8>>,
+    monitor: Option<MonitorInfo>,
+    platform: Option<iris_platform::Platform>,
+    ocr: Option<Arc<iris_ocr::OcrService>>,
 }
 
-impl ApplicationHandler for RendererDiffProbe {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.done {
-            return;
-        }
-        self.done = true;
-        match renderer_diff_run(event_loop, self.annotations) {
-            Ok(lines) => self.report = lines,
-            Err(err) => {
-                self.report.push(format!("renderer diff failed: {err:#}"));
-                self.error = true;
-            }
-        }
-        event_loop.exit();
-    }
-
-    fn window_event(&mut self, _el: &ActiveEventLoop, _id: WindowId, _event: WindowEvent) {}
-}
-
-fn renderer_diff_run(
-    event_loop: &ActiveEventLoop,
-    annotations: bool,
-) -> anyhow::Result<Vec<String>> {
-    let platform = make_platform()?;
-    let monitor = platform
-        .capture
-        .monitor_at_pointer()
-        .or_else(|| platform.capture.monitors().into_iter().next())
-        .ok_or_else(|| anyhow!("no monitor under cursor"))?;
-
-    #[cfg(all(windows, feature = "wgpu-backend"))]
-    let kinds = vec![RendererKind::Wgpu, RendererKind::D3d11];
-    #[cfg(all(windows, not(feature = "wgpu-backend")))]
-    let kinds = vec![RendererKind::D3d11];
-    #[cfg(not(windows))]
-    let kinds = vec![RendererKind::Wgpu];
-
-    let mut report = Vec::new();
-    let mut first: Option<Vec<u8>> = None;
-    let ocr = iris_native::ocr_service();
-    for kind in kinds {
+impl RendererDiffProbe {
+    fn start_next(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<bool> {
+        let Some(kind) = self.pending_kinds.pop() else {
+            return Ok(false);
+        };
+        let platform = self
+            .platform
+            .clone()
+            .ok_or_else(|| anyhow!("platform missing"))?;
+        let monitor = self
+            .monitor
+            .clone()
+            .ok_or_else(|| anyhow!("monitor missing"))?;
+        let ocr = self.ocr.clone().ok_or_else(|| anyhow!("ocr missing"))?;
+        let can_present = platform.window.can_present_before_show();
         let mut host = iris_render::host(kind, false, false, false, iris_native::importer());
         let mut session = OverlaySession::prepare(
             event_loop,
             monitor.clone(),
             None,
-            platform.clone(),
-            ocr.clone(),
+            platform,
+            ocr,
             host.as_mut(),
         )
         .map_err(|e| anyhow!("{kind:?} prepare: {e}"))?;
-        let mut frame = synthetic_frame(monitor.clone());
+        let mut frame = synthetic_frame(monitor);
         session
             .attach(&mut frame)
             .map_err(|e| anyhow!("{kind:?} attach: {e}"))?;
-        session.window().set_visible(false);
+        if can_present {
+            session.window().set_visible(false);
+        }
+        session.window().request_redraw();
+        self.active = Some(ActiveDiffSession {
+            kind,
+            _host: host,
+            session,
+        });
+        Ok(true)
+    }
+
+    fn finish_active(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
+        let Some(mut active) = self.active.take() else {
+            return Ok(());
+        };
+        let kind = active.kind;
+        let session = &mut active.session;
         let _ = session.handle_event(event_loop, &WindowEvent::RedrawRequested);
         let (width, height) = session.renderer().frame_size();
         if width == 0 || height == 0 {
             anyhow::bail!("{kind:?}: empty frame");
         }
-        if annotations {
+        if self.annotations {
             use iris_core::geometry::RectI as ProbeRect;
             use iris_core::mask::Mask as ProbeMask;
             use iris_core::render::CompositeOp;
@@ -517,7 +557,7 @@ fn renderer_diff_run(
                 let _ = renderer.render(None).map_err(anyhow::Error::msg)?;
                 let commit = renderer.read_crop(full).map_err(anyhow::Error::msg)?;
                 let (diff, max_delta, _) = compare_rgba(&preview, &commit);
-                report.push(format!(
+                self.report.push(format!(
                     "{kind:?} preview-vs-commit effect#{index}: differing_pixels={diff} max_delta={max_delta}"
                 ));
                 if diff != 0 {
@@ -528,7 +568,7 @@ fn renderer_diff_run(
             }
             renderer.rebuild(&[]).map_err(anyhow::Error::msg)?;
         }
-        let rgba = if annotations {
+        let rgba = if self.annotations {
             session.set_test_annotations(probe_annotations(width, height));
             let _ = session.handle_event(event_loop, &WindowEvent::RedrawRequested);
             session
@@ -542,30 +582,102 @@ fn renderer_diff_run(
                 .map_err(|e| anyhow!("{kind:?} readback: {e}"))?;
             rgba
         };
-        report.push(format!(
+        self.report.push(format!(
             "{kind:?}: {}x{} bytes={}{}",
             width,
             height,
             rgba.len(),
-            if annotations { " (annotated)" } else { "" }
+            if self.annotations { " (annotated)" } else { "" }
         ));
         if std::env::var_os("IRISPICK_DIFF_DUMP").is_some() {
             let png =
                 iris_core::export::encode_sdr_png(width, height, &rgba).map_err(|e| anyhow!(e))?;
             let path = format!("target/annotation-diff-{kind:?}.png");
             std::fs::write(&path, png)?;
-            report.push(format!("{kind:?}: dumped {path}"));
+            self.report.push(format!("{kind:?}: dumped {path}"));
         }
-        if let Some(first) = &first {
+        if let Some(first) = &self.first {
             let (diff_pixels, max_delta, mean_delta) = compare_rgba(first, &rgba);
-            report.push(format!(
+            self.report.push(format!(
                 "{kind:?} vs first: differing_pixels={diff_pixels} max_delta={max_delta} mean_delta={mean_delta:.4}"
             ));
         } else {
-            first = Some(rgba);
+            self.first = Some(rgba);
+        }
+        Ok(())
+    }
+}
+
+impl ApplicationHandler for RendererDiffProbe {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.done || self.active.is_some() {
+            return;
+        }
+        let init = (|| -> anyhow::Result<()> {
+            let platform = make_platform()?;
+            let monitor = platform
+                .capture
+                .monitor_at_pointer()
+                .or_else(|| platform.capture.monitors().into_iter().next())
+                .ok_or_else(|| anyhow!("no monitor under cursor"))?;
+            #[cfg(all(windows, feature = "wgpu-backend"))]
+            let mut kinds = vec![RendererKind::Wgpu, RendererKind::D3d11];
+            #[cfg(all(windows, not(feature = "wgpu-backend")))]
+            let mut kinds = vec![RendererKind::D3d11];
+            #[cfg(not(windows))]
+            let mut kinds = vec![RendererKind::Wgpu];
+            kinds.reverse();
+            self.pending_kinds = kinds;
+            self.monitor = Some(monitor);
+            self.platform = Some(platform);
+            self.ocr = Some(iris_native::ocr_service());
+            if !self.start_next(event_loop)? {
+                self.done = true;
+                event_loop.exit();
+            }
+            Ok(())
+        })();
+        if let Err(err) = init {
+            self.report.push(format!("renderer diff failed: {err:#}"));
+            self.error = true;
+            self.done = true;
+            event_loop.exit();
         }
     }
-    Ok(report)
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        if self.done || !matches!(event, WindowEvent::RedrawRequested) {
+            return;
+        }
+        let matches = self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.session.window().id() == window_id);
+        if !matches {
+            return;
+        }
+        let step = self
+            .finish_active(event_loop)
+            .and_then(|()| self.start_next(event_loop));
+        match step {
+            Ok(true) => {}
+            Ok(false) => {
+                self.done = true;
+                event_loop.exit();
+            }
+            Err(err) => {
+                self.report.push(format!("renderer diff failed: {err:#}"));
+                self.error = true;
+                self.done = true;
+                event_loop.exit();
+            }
+        }
+    }
 }
 
 /// One representative of every annotation family and GPU op.
