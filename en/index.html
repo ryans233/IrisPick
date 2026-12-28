@@ -113,7 +113,7 @@
         <a href="#features">Features</a>
         <a href="#hdr">HDR</a>
         <a href="#privacy">Privacy</a>
-        <a href="#docs">Docs</a>
+        <a href="docs/index.html">Docs</a>
         <a href="#download">Download</a>
       </nav>
 
@@ -126,7 +126,7 @@
             <a href="#features">Features</a>
             <a href="#hdr">HDR</a>
             <a href="#privacy">Privacy</a>
-            <a href="#docs">Docs</a>
+            <a href="docs/index.html">Docs</a>
             <a href="#download">Download</a>
           </nav>
         </details>
@@ -147,7 +147,7 @@
           <div class="hero__copy">
             <p class="hero__eyebrow">
               <span class="pulse-dot" aria-hidden="true"></span>
-              <span>Windows + macOS 26+</span>
+              <span>Windows · macOS 26+ · Linux (Wayland)</span>
               <span class="sep" aria-hidden="true"></span>
               <span>Live HDR→SDR curve</span>
               <span class="sep" aria-hidden="true"></span>
@@ -156,7 +156,7 @@
             <h1>HDR in.<br><span class="hero__accent">Tune it live.</span></h1>
             <p class="hero__lead">IrisPick is a local screenshot workbench built around a live HDR→SDR curve: drag seven tone controls on the frozen frame and watch every change re-map the shot. Configure shortcuts, tool defaults, saving, and performance policy to trade response speed against resource use—with local OCR, QR recognition, annotation, and floating pins in the same overlay.</p>
             <div class="hero__actions">
-              <a class="btn btn--primary btn--lg" data-os-download href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">
+              <a class="btn btn--primary btn--lg" data-os-download data-linux-href="docs/index.html#install" href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">
                 <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
                 <span data-os-label>Download latest</span>
               </a>
@@ -637,6 +637,26 @@
 
     <section class="section section--light docs" id="docs">
       <div class="container">
+        <div class="docs-banner reveal">
+          <div class="docs-banner__body">
+            <p class="eyebrow eyebrow--dark"><span class="eyebrow__rule" aria-hidden="true"></span>NEW · DOCUMENTATION HUB</p>
+            <p class="docs-banner__title">Linux / Wayland documentation</p>
+            <p class="docs-banner__desc">Automatic compositor detection and enhancements for Niri, Hyprland, Sway, and KDE KWin, installation guides for NixOS (Home Manager) and Arch Linux (AUR / <code>makepkg</code>), daemon IPC and keybindings, and layered Linux debugging strategies.</p>
+            <div class="docs-banner__chips">
+              <a class="docs-banner__chip" href="docs/index.html#wm">WM support matrix</a>
+              <a class="docs-banner__chip" href="docs/index.html#install">NixOS &amp; Arch setup</a>
+              <a class="docs-banner__chip" href="docs/index.html#usage">Daemon &amp; keybindings</a>
+              <a class="docs-banner__chip" href="docs/index.html#debug">Debug strategies</a>
+            </div>
+          </div>
+          <div class="docs-banner__cta">
+            <a class="btn btn--primary btn--lg" href="docs/index.html">
+              Open docs hub
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+            </a>
+          </div>
+        </div>
+
         <div class="docs__grid">
           <div class="docs__intro reveal">
             <p class="eyebrow"><span class="eyebrow__rule" aria-hidden="true"></span>DOCS &amp; FAQ</p>
@@ -644,6 +664,11 @@
             <p>Hotkeys, save templates, OCR models, builds, and renderers—all documented in the repository.</p>
           </div>
           <div class="doc-links reveal">
+            <a class="doc-link" href="docs/index.html">
+              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg></span>
+              <div><strong>Linux &amp; Wayland</strong><span>4-WM support, NixOS / Arch setup &amp; debug</span></div>
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+            </a>
             <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">
               <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-doc"></use></svg></span>
               <div><strong>Usage</strong><span>Hotkeys, overlay tools, OCR, QR, curves, pins</span></div>
@@ -752,6 +777,24 @@
               <li>PP-OCRv6 small models bundled</li>
             </ul>
           </article>
+
+          <article class="dl-card reveal" data-platform="linux">
+            <div class="dl-card__top">
+              <span class="dl-os"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
+              <span class="tag">Wayland</span>
+            </div>
+            <h3>Linux (Wayland)</h3>
+            <p>Native enhancements for Niri, Hyprland, Sway, and KDE KWin. Install via NixOS Flake / Home Manager or Arch Linux AUR (<code>makepkg</code>).</p>
+            <a class="btn btn--primary btn--full" href="docs/index.html#install">
+              Linux install guide
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+            </a>
+            <ul class="dl-notes">
+              <li>NixOS Flake &amp; Home Manager module</li>
+              <li>Arch Linux PKGBUILD (x86_64 / aarch64)</li>
+              <li>Bundled PP-OCRv6 small models &amp; systemd user unit</li>
+            </ul>
+          </article>
         </div>
 
         <div class="download__foot reveal">
@@ -786,6 +829,7 @@
       </nav>
       <nav class="footer__col" aria-label="Docs">
         <h3>Docs</h3>
+        <a href="docs/index.html">Docs hub (Linux / Wayland)</a>
         <a href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">Usage</a>
         <a href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">Settings</a>
         <a href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">Building</a>

@@ -11,9 +11,11 @@
 
   function detectOS() {
     const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "";
+    const ua = navigator.userAgent || "";
     const isTouchMac = /Mac/i.test(platform) && navigator.maxTouchPoints > 1;
     if (/Win/i.test(platform)) return "windows";
     if (/Mac/i.test(platform) && !isTouchMac) return "macos";
+    if (/Linux/i.test(platform) && !/Android/i.test(ua)) return "linux";
     return "other";
   }
 
@@ -585,8 +587,8 @@
   root.dataset.os = os;
 
   const OS_DOWNLOAD = {
-    zh: { windows: "下载 Windows 版", macos: "下载 macOS 版", other: "下载最新版" },
-    en: { windows: "Download for Windows", macos: "Download for macOS", other: "Download latest" },
+    zh: { windows: "下载 Windows 版", macos: "下载 macOS 版", linux: "查看 Linux 安装指南", other: "下载最新版" },
+    en: { windows: "Download for Windows", macos: "Download for macOS", linux: "Linux install guide", other: "Download latest" },
   }[lang];
   const CURRENT_OS_LABEL = lang === "zh" ? "当前系统" : "Your system";
 
@@ -595,6 +597,11 @@
     const text = OS_DOWNLOAD[os] || OS_DOWNLOAD.other;
     if (label) label.textContent = text;
     link.setAttribute("aria-label", text);
+    if (os === "linux" && link.dataset.linuxHref) {
+      link.setAttribute("href", link.dataset.linuxHref);
+      link.removeAttribute("target");
+      link.removeAttribute("rel");
+    }
   });
 
   const currentCard = document.querySelector(`[data-platform="${os}"]`);
@@ -3799,6 +3806,81 @@
     });
   }
 
+  function initDocs() {
+    const copyButtons = Array.from(document.querySelectorAll("[data-copy-code]"));
+    const copyIdle = lang === "zh" ? "复制" : "Copy";
+    const copyDone = lang === "zh" ? "已复制" : "Copied";
+    const copyFail = lang === "zh" ? "复制失败" : "Failed";
+
+    copyButtons.forEach((button) => {
+      let timer = 0;
+      button.addEventListener("click", async () => {
+        const block = button.closest(".code-block");
+        const code = block ? block.querySelector("pre code") : null;
+        if (!code) return;
+        const ok = await copyText(code.textContent || "");
+        window.clearTimeout(timer);
+        button.classList.toggle("is-copied", ok);
+        button.textContent = ok ? copyDone : copyFail;
+        timer = window.setTimeout(() => {
+          button.classList.remove("is-copied");
+          button.textContent = copyIdle;
+        }, 1800);
+      });
+    });
+
+    const toc = document.querySelector("[data-doc-toc]");
+    if (!toc) return;
+    const links = Array.from(toc.querySelectorAll('a[href^="#"]'));
+    const targets = links
+      .map((link) => {
+        const id = link.getAttribute("href").slice(1);
+        const el = id ? document.getElementById(id) : null;
+        return el ? { id, el, link } : null;
+      })
+      .filter(Boolean);
+    if (!targets.length) return;
+
+    function setActive(id) {
+      targets.forEach((item) => {
+        const active = item.id === id;
+        item.link.classList.toggle("is-active", active);
+        if (active) item.link.setAttribute("aria-current", "location");
+        else item.link.removeAttribute("aria-current");
+      });
+    }
+
+    let ticking = false;
+    function updateActiveToc() {
+      ticking = false;
+      const threshold = 124;
+      let activeId = targets[0].id;
+      const atBottom =
+        window.innerHeight + window.scrollY >=
+        document.documentElement.scrollHeight - 4;
+      if (atBottom) {
+        activeId = targets[targets.length - 1].id;
+      } else {
+        for (const item of targets) {
+          if (item.el.getBoundingClientRect().top <= threshold) {
+            activeId = item.id;
+          }
+        }
+      }
+      setActive(activeId);
+    }
+    function onScrollOrResize() {
+      if (!ticking) {
+        ticking = true;
+        window.requestAnimationFrame(updateActiveToc);
+      }
+    }
+    window.addEventListener("scroll", onScrollOrResize, { passive: true });
+    window.addEventListener("resize", onScrollOrResize, { passive: true });
+    updateActiveToc();
+  }
+
   initPerf();
   initDemo();
+  initDocs();
 })();
