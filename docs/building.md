@@ -107,11 +107,17 @@ The Windows binary uses the GUI subsystem, so launching it from Explorer does
 not open a console. Running from a terminal (`cargo run` or a probe) still
 shows logs.
 
-## Linux (NixOS & Arch Linux) packaging
+## Linux (NixOS, Arch Linux & local) packaging
 
 - **NixOS / Home Manager**: `flake.nix` provides `packages.<system>.irispick`
   (and `default`), `overlays.default`, and `homeManagerModules.default`
   (`services.irispick`). See [docs/linux.md](linux.md).
 - **Arch Linux**: `packaging/aur/PKGBUILD` builds the release binary with
-  bundled PP-OCRv6 models, `.desktop` metadata, icons, and a user systemd unit.
-  See [docs/linux.md](linux.md).
+  bundled PP-OCRv6 models, `.desktop` metadata, full-color hicolor icons, and a
+  user systemd unit. See [docs/linux.md](linux.md).
+- **Local user install**: `scripts/install-linux.sh` builds the release binary
+  and installs it with the `.desktop` entry, `io.github.irispick.IrisPick`
+  hicolor icons, user systemd unit, and fetched OCR models (when present)
+  under `~/.local` / `~/.config`. The icon files must be installed alongside
+  the desktop entry so launchers resolve IrisPick's own icon. See
+  [docs/linux.md](linux.md#local-user-install-from-a-checkout).

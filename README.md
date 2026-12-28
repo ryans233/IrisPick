@@ -80,9 +80,10 @@ The easiest way to install IrisPick is to download a build from
   monitor under the cursor. Release builds are ad-hoc signed, so macOS may ask
   you to confirm opening the app.
 
-- **Linux (Wayland):** install via the Nix flake (`homeManagerModules.default`)
-  or Arch Linux `packaging/aur/PKGBUILD`; see [Linux (Wayland) usage](#linux-wayland-usage)
-  below and [docs/linux.md](docs/linux.md).
+- **Linux (Wayland):** install via the Nix flake (`homeManagerModules.default`),
+  Arch Linux `packaging/aur/PKGBUILD`, or `scripts/install-linux.sh` for a
+  local user install; see [Linux (Wayland) usage](#linux-wayland-usage) below
+  and [docs/linux.md](docs/linux.md).
 
 `Esc` closes the overlay and returns IrisPick to the tray. OCR models ship with
 the release packages, so there is no separate download or setup step.

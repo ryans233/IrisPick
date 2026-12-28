@@ -18,6 +18,9 @@ from PIL import Image, ImageDraw, ImageFilter
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "apps" / "irispick" / "assets"
 MAC_ASSETS = ROOT / "crates" / "iris-platform-mac" / "assets"
+LINUX_ASSETS = ROOT / "crates" / "iris-platform-linux" / "assets"
+LINUX_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
+LINUX_APP_ID = "io.github.irispick.IrisPick"
 
 MASTER_SIZE = 1024
 SUPERSAMPLE = 2
@@ -238,11 +241,23 @@ def write_icns(path: Path, master: Image.Image):
 def main():
     ASSETS.mkdir(parents=True, exist_ok=True)
     MAC_ASSETS.mkdir(parents=True, exist_ok=True)
+    LINUX_ASSETS.mkdir(parents=True, exist_ok=True)
 
     master = make_mark(MASTER_SIZE * SUPERSAMPLE).resize(
         (MASTER_SIZE, MASTER_SIZE), Image.LANCZOS
     )
     master.save(ASSETS / "IrisPick-1024.png", optimize=True)
+    for size in LINUX_ICON_SIZES:
+        icon = (
+            LINUX_ASSETS
+            / "icons"
+            / "hicolor"
+            / f"{size}x{size}"
+            / "apps"
+            / f"{LINUX_APP_ID}.png"
+        )
+        icon.parent.mkdir(parents=True, exist_ok=True)
+        master.resize((size, size), Image.LANCZOS).save(icon, optimize=True)
     write_icns(ASSETS / "IrisPick.icns", master)
     master.save(
         ASSETS / "IrisPick.ico",
@@ -261,6 +276,9 @@ def main():
     template.resize((18, 18), Image.LANCZOS).save(MAC_ASSETS / "tray-template.png", optimize=True)
     template.resize((36, 36), Image.LANCZOS).save(
         MAC_ASSETS / "tray-template@2x.png", optimize=True
+    )
+    template.resize((36, 36), Image.LANCZOS).save(
+        LINUX_ASSETS / "tray-template@2x.png", optimize=True
     )
 
 

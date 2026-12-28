@@ -45,8 +45,12 @@ Common across supported Wayland compositors:
 - **HDR default curve**: peak and full-frame luminance come from the connector's CTA-861 HDR Static Metadata in EDID (matching Windows DXGI defaults), falling back to 1000 nits when absent.
 - **Keyboard shortcut inhibition**: `zwp_keyboard_shortcuts_inhibit_manager_v1` keeps `Esc`, `Tab`, and modifier chords routed to the overlay while active.
 - **Persistent clipboard**: `ext-data-control-v1` / `wlr-data-control-unstable-v1` via `wl-clipboard-rs` (with a one-shot helper subprocess when not running as a daemon), falling back to `arboard`.
-- **System tray**: `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`.
-- **Debug panel**: open **Settings → Advanced** (or run `irispick --wm-probe`) to inspect the detected session protocol, WM, detection source, and every active enhancement or fallback.
+ - **System tray**: `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`.
++- **Resident windows**: Wayland cannot hide a helper window at creation time, so
+  the resident daemon creates no persistent hidden/taskbar window. Windows appear
+  only for an active overlay, pin, Settings or About view, and the dock does not
+  keep a leftover IrisPick entry between captures.
+ - **Debug panel**: open **Settings → Advanced** (or run `irispick --wm-probe`) to inspect the detected session protocol, WM, detection source, and every active enhancement or fallback.
 
 > **Standalone WM environment note:** `irispick.service` starts after `graphical-session.target` when `WAYLAND_DISPLAY` is set. On compositors that do not import session variables automatically, run `dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP NIRI_SOCKET HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK` (and start `graphical-session.target` if needed) during compositor startup. The unit passes `--daemon`, which exits quietly if another instance already holds the lock.
 
@@ -80,7 +84,8 @@ Add IrisPick as a flake input and import `homeManagerModules.default`:
 
 The package bundles the pinned PP-OCRv6 models under
 `$out/share/irispick/ocr/ppocrv6-small/`, installs
-`io.github.irispick.IrisPick.desktop` and icons, patches ELF `DT_RUNPATH` so no
+`io.github.irispick.IrisPick.desktop` and the full-color
+`io.github.irispick.IrisPick` hicolor icons, patches ELF `DT_RUNPATH` so no
 `LD_LIBRARY_PATH` wrapper is needed, and installs the user systemd unit to
 `$out/lib/systemd/user/irispick.service`.
 
@@ -97,7 +102,32 @@ makepkg -si
 systemctl --user enable --now irispick.service
 ```
 
-`makepkg` fetches sources and Cargo dependencies during `source=()` / `prepare()` (`cargo fetch --locked`), then runs `build()` and `check()` offline (`cargo --frozen`) against the pinned PP-OCRv6 models and `ort-sys` prebuilt ONNX Runtime archive before installing the binary, systemd user unit (`--daemon`), `.desktop` file, icons, and licenses under `/usr`.
+`makepkg` fetches sources and Cargo dependencies during `source=()` / `prepare()` (`cargo fetch --locked`), then runs `build()` and `check()` offline (`cargo --frozen`) against the pinned PP-OCRv6 models and `ort-sys` prebuilt ONNX Runtime archive before installing the binary, systemd user unit (`--daemon`), `.desktop` file, full-color hicolor icons (`16x16` through `512x512`), and licenses under `/usr`.
+
+### Local user install from a checkout
+
+To run IrisPick from a source checkout without a system package, install it
+into the user's XDG directories:
+
+```sh
+scripts/install-linux.sh
+systemctl --user daemon-reload
+systemctl --user enable --now irispick.service
+```
+
+The script builds the release binary and installs it to `~/.local/bin`,
+`io.github.irispick.IrisPick.desktop` to `~/.local/share/applications`, the
+`io.github.irispick.IrisPick` hicolor icons to
+`~/.local/share/icons/hicolor/<size>/apps/`, and the user systemd unit to
+`~/.config/systemd/user/irispick.service` (with its `ExecStart` pointing at the
+user binary). Set `IRISPICK_PROFILE=debug` for a debug build or
+`IRISPICK_SKIP_BUILD=1` to reuse an existing build.
+
+Install the desktop entry and its icon files together: both use the app id
+`io.github.irispick.IrisPick`, and desktop environments fall back to a generic
+icon or separate app entry when the matching hicolor icon is missing. After
+copying files manually, refresh the desktop and icon caches
+(`update-desktop-database`, `gtk-update-icon-cache`).
 
 ## Compositor keybinding examples
 

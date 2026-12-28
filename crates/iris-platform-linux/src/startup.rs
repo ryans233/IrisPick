@@ -78,7 +78,7 @@ fn escape_desktop_exec_arg(raw: &str) -> String {
 fn desktop_entry(exec: &Path) -> String {
     let exec_line = escape_desktop_exec_arg(&exec.display().to_string());
     format!(
-        "[Desktop Entry]\nType=Application\nName=IrisPick\nExec={exec_line} --daemon\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-systemd-skip=true\n"
+        "[Desktop Entry]\nType=Application\nName=IrisPick\nIcon=io.github.irispick.IrisPick\nExec={exec_line} --daemon\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-systemd-skip=true\n"
     )
 }
 
@@ -156,6 +156,7 @@ mod tests {
         set_enabled_at(&path, exec, true).unwrap();
         let contents = std::fs::read_to_string(&path).unwrap();
         assert!(contents.contains("Type=Application"));
+        assert!(contents.contains("Icon=io.github.irispick.IrisPick"));
         assert!(contents.contains(r#"Exec="/opt/Iris Pick/\$app\`1\`%%U/irispick" --daemon"#));
         assert!(contents.contains("X-systemd-skip=true"));
 

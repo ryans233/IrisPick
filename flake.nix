@@ -147,11 +147,13 @@
               install -Dm644 \
                 "crates/iris-platform-linux/assets/io.github.irispick.IrisPick.desktop" \
                 "$out/share/applications/io.github.irispick.IrisPick.desktop"
+              for size in 16 24 32 48 64 128 256 512; do
+                install -Dm644 \
+                  "crates/iris-platform-linux/assets/icons/hicolor/''${size}x''${size}/apps/io.github.irispick.IrisPick.png" \
+                  "$out/share/icons/hicolor/''${size}x''${size}/apps/io.github.irispick.IrisPick.png"
+              done
               install -Dm644 \
-                "crates/iris-platform-linux/assets/tray-template@2x.png" \
-                "$out/share/icons/hicolor/36x36/apps/io.github.irispick.IrisPick.png"
-              install -Dm644 \
-                "crates/iris-platform-linux/assets/tray-template@2x.png" \
+                "crates/iris-platform-linux/assets/icons/hicolor/256x256/apps/io.github.irispick.IrisPick.png" \
                 "$out/share/pixmaps/io.github.irispick.IrisPick.png"
               install -Dm644 \
                 "crates/iris-platform-linux/assets/irispick.service" \
