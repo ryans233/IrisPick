@@ -65,8 +65,9 @@ shoulder softness 0.05–2.0, toe −0.5–1.0 and contrast −1.0–1.0. It als
 a CPU-reference preview scene and manages named presets in the `tonemap`
 directory. `app.json` is the default curve and cannot be deleted.
 
-The overlay curve panel (`H`) edits the same values with compact ranges; see
-[Usage](usage.md#hdr-and-the-tone-curve).
+The [overlay curve panel](usage.md#hdr-and-the-tone-curve) (`H`) edits the
+same values with compact ranges on HDR frames. The Settings preview and
+presets remain available on SDR desktops.
 
 ## Runtime settings and environment variables
 
@@ -181,7 +182,7 @@ binding. JSON/env combinations accept generic or side-specific names:
 | Eraser | `IRISPICK_SHOT_ERASER` | `8` |
 | Undo / Redo | `IRISPICK_SHOT_UNDO` / `IRISPICK_SHOT_REDO` | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Clear all annotations | `IRISPICK_SHOT_CLEAR` | unbound |
-| HDR curve | `IRISPICK_SHOT_HDR` | `H` |
+| HDR curve (HDR frames only) | `IRISPICK_SHOT_HDR` | `H` |
 | OCR | `IRISPICK_SHOT_OCR` | `O` |
 | Pin | `IRISPICK_SHOT_PIN` | `T` |
 | Copy | `IRISPICK_SHOT_COPY` | `Ctrl+C` |
@@ -190,7 +191,7 @@ binding. JSON/env combinations accept generic or side-specific names:
 | Pick color | `IRISPICK_SHOT_PICK_COLOR` | `C` |
 | Cycle color format | `IRISPICK_SHOT_COLOR_FORMAT` | `Shift` |
 | Magnifier up / down / left / right | `IRISPICK_SHOT_PICKER_UP` / `_DOWN` / `_LEFT` / `_RIGHT` | `W` / `S` / `A` / `D` |
-| Exposure down / up | `IRISPICK_SHOT_EXPOSURE_DOWN` / `IRISPICK_SHOT_EXPOSURE_UP` | `[` / `]` |
+| Exposure down / up (HDR frames only) | `IRISPICK_SHOT_EXPOSURE_DOWN` / `IRISPICK_SHOT_EXPOSURE_UP` | `[` / `]` |
 | Toggle element detection | `IRISPICK_SHOT_TOGGLE_ELEMENTS` | `Tab` |
 | Window-only element detection | `IRISPICK_SHOT_WINDOW_ONLY` | `Shift+Tab` |
 | Cancel / Exit | `IRISPICK_SHOT_CANCEL` | `Esc` |

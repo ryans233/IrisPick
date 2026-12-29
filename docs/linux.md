@@ -20,15 +20,43 @@ single screenshot but cannot create a pin.
 
 ## Window manager support matrix
 
-| Session | Capture | Monitor and pointer | Window detection | Pin placement and stacking |
+Check **Settings → System → Diagnostics** for the session and compositor.
+Use the X11 row for any X11 desktop, including Plasma and GNOME. Once a
+screenshot is available, every session offers manual selection, annotation,
+color picking, local OCR with installed models, QR recognition, saving and
+pin editing.
+
+### Capture paths
+
+These are typical routes in automatic mode. The compositor advertises the
+available protocols. The driver and the negotiated frame decide whether HDR
+and GPU import work.
+
+| Session | Usual path | HDR capture | Vulkan zero-copy |
+| --- | --- | --- | --- |
+| GNOME Wayland | ScreenCast / PipeWire, then Screenshot | Tagged 10-bit PQ on compatible outputs. Capture works without the Shell extension | Compatible PipeWire DMA-BUF |
+| KDE Plasma Wayland | ScreenCast for GPU capture or HDR displays. ScreenShot2 first for CPU capture on SDR displays | KWin 6.8.4 supplied SDR in testing even with HDR enabled. Compatible tagged PQ streams are accepted | Compatible PipeWire DMA-BUF, including non-linear layouts |
+| Niri / Sway | ext-image-copy-capture, wlr-screencopy or portal | Direct FP16 scRGB when offered, or compatible PQ via the portal | ext, wlr v3 or PipeWire DMA-BUF |
+| Hyprland | Usually wlr-screencopy, also ext or portal when available | Same format requirements as Niri and Sway | ext, wlr v3 or PipeWire DMA-BUF |
+| Other Wayland | Available direct protocols, then portal | Depends on protocol and frame format | Compatible direct or PipeWire DMA-BUF |
+| X11 | X server GetImage | SDR only | CPU upload |
+
+### Selection and pins
+
+The last column describes whether `T` on an **existing pin** can switch
+always-on-top on and off. Floating and showing a window on all workspaces
+are separate actions.
+
+| Session | Target display and pointer | Automatic selection | Placement | Toggle always-on-top |
 | --- | --- | --- | --- | --- |
-| **X11** | Root window `GetImage`, SDR | RandR and pointer query | EWMH stacking order, then `QueryTree` | Window manager placement and above request |
-| **GNOME Wayland** | ScreenCast with PipeWire, then Screenshot | Shell extension supplies pointer | Shell extension | Extension moves individual pins and controls stacking |
-| **KDE Plasma Wayland** | KWin `ScreenShot2`, then portal | KWin scripting | Current desktop and activity | KWin scripting moves individual pins and sets `keepAbove` |
-| **Niri** | `ext-image-copy-capture-v1` or `wlr-screencopy` | Focused output only | Scrolling and floating windows, floating only on older releases | Float and move to output |
-| **Hyprland** | `wlr-screencopy` | `j/cursorpos` | Windows and layers | Floating rules and `movewindowpixel` |
-| **Sway** | `ext-image-copy-capture-v1` or `wlr-screencopy` | Focused output only | Windows and split containers | Floating rule and logical position |
-| **Other Wayland** | Desktop portal if no direct protocol is available | First enumerated output | Manual selection | Compositor rules |
+| GNOME Wayland with IrisPick extension | Display under pointer, global coordinates | Shell window list | Extension positions each pin | Yes |
+| GNOME Wayland without extension | First output or portal choice | Manual only | Desktop decides | No |
+| KDE Plasma Wayland | KWin script reads pointer coordinates | Frontmost window on current desktop and activity | KWin sets position and size, saves moved positions before hide | Yes |
+| Hyprland | Global pointer via `j/cursorpos` | Active workspace windows and layers | Float, pin and move to coordinates | No |
+| Niri | Focused output only | Scrolling and floating windows, floating only on older releases | Float and move to output and local position | No |
+| Sway | Focused output only | Windows and split containers | Float, sticky and move to logical position | No |
+| Other Wayland | First output or portal choice | Manual only | Compositor rules | No |
+| X11 | RandR and pointer query | EWMH stacking order, then QueryTree | Window manager handles position requests | Window manager decides |
 
 On Wayland, IrisPick maps each output's logical rectangle to physical pixels
 for capture, element selection and pin placement. On systems with mixed scales,
@@ -39,10 +67,25 @@ centre. For a window spanning outputs, select the portion on the current
 display. Controls are positioned relative to the full client area even when
 its origin is on a different display. X11 servers without RandR 1.5 use the root screen as one display.
 
+### Desktop integration
+
+| Feature | Wayland | X11 |
+| --- | --- | --- |
+| Global shortcuts | GlobalShortcuts portal and approval, or [compositor bindings](#compositor-keybinding-examples) | Register with X server, conflicts are per binding |
+| Overlay shortcut inhibition | Requires the compositor's keyboard shortcuts inhibitor and may request separate approval | Wayland inhibitor inapplicable |
+| Persistent clipboard | ext or wlr data-control on a named display, then XWayland if available | X selection ownership |
+| Pin menu | GNOME Shell with extension, otherwise layer shell when available | X11 popup |
+| Mouse passthrough and opacity | Input regions and rendered opacity | Shape input regions and compositor opacity support |
+| Tray and login | StatusNotifierItem host, systemd user service or XDG autostart | Same requirements |
+
+When a separate menu is unavailable, the pin draws its own menu. Resident
+commands use a Unix socket and work without a tray host. A desktop that lacks
+both data-control and XWayland can still save files.
+
 ## Capture and color
 
-Automatic Wayland capture tries the direct protocols, KWin on Plasma and then
-the desktop portal. Direct capture applies the output transform before
+Automatic Wayland capture tries the direct protocols first, then uses the
+desktop portal or KWin. Direct capture applies the output transform before
 selection and discards XRGB padding so the captured pixels are opaque.
 It can import a compatible DMA-BUF into Vulkan. If direct import fails,
 IrisPick retries once with CPU pixels.
@@ -55,23 +98,33 @@ frame. A saved grant can be reused on the corresponding output. A layout change
 or an expired grant may require a new selection. Canceling or denying access
 ends the request without opening a second permission dialog.
 
-On GNOME Wayland, ScreenCast can use GPU zero-copy even when diagnostics
-label portal capture as a fallback. With `zero_copy` enabled, IrisPick can
-import a compatible linear PipeWire DMA-BUF into Vulkan and convert the
-frame on the GPU. If import is unavailable, the CPU converts the same frame
-without another screen picker.
+On GNOME and Plasma Wayland, ScreenCast can use GPU zero-copy even when
+diagnostics label portal capture as a fallback. With `zero_copy` enabled,
+IrisPick negotiates single-plane PipeWire DMA-BUFs with an explicit linear
+or non-linear DRM modifier. Vulkan imports compatible buffers and converts
+the pixels on the GPU. If a linear import fails, the CPU can read the same
+frame. For a non-linear buffer, IrisPick requests one new CPU-readable frame
+from the same authorized stream. Moving content can change between frames.
 
-If PipeWire negotiation fails, IrisPick can use `gst-launch-1.0` with the
-PipeWire plugin, then the Screenshot portal when available. These paths and
-X11 use CPU pixels. A desktop image is cropped only when its geometry can
-be matched to the selected display.
+If native PipeWire negotiation fails, IrisPick can use `gst-launch-1.0` with
+the PipeWire plugin. After a technical ScreenCast failure, automatic capture
+on Plasma can try `ScreenShot2` if it has not already done so. The Screenshot
+portal is the last fallback. These paths and X11 use CPU pixels. A desktop
+image is cropped only when its geometry matches the selected display.
 
-Wayland HDR needs color metadata from `wp_color_manager_v1` and a compatible
-frame. Direct capture uses FP16 scRGB only on extended-linear outputs
-with recognized sRGB primaries. GNOME ScreenCast can deliver PQ/BT.2020 10-bit PipeWire frames.
-Other formats, X11 and displays without suitable metadata use SDR.
-`IRISPICK_FORCE_SDR=1` requests SDR explicitly. Copied and exported images
-use sRGB.
+Wayland HDR needs output metadata from `wp_color_manager_v1` and a compatible
+frame. Two paths retain HDR highlights.
+
+- Direct capture requires an extended-linear output with recognized sRGB
+  primaries and an FP16 scRGB DMA-BUF. Disabling zero-copy or falling back to
+  shared memory for a transform gives an SDR frame on this path.
+- Native PipeWire accepts 10-bit `xBGR_210LE` DMA-BUFs tagged with both PQ
+  and BT.2020. CPU capture can also read a linear buffer in this format.
+  An untagged 8-bit stream supplies SDR, including on an HDR output.
+
+`IRISPICK_FORCE_SDR=1` requests SDR explicitly. Only HDR frames show the
+[overlay curve](usage.md#hdr-and-the-tone-curve) and accept its shortcuts.
+Images copied or saved from the overlay use 8-bit sRGB.
 
 ## Permissions and shortcuts
 
@@ -100,6 +153,15 @@ inside windows. The window rectangle remains available when the accessibility
 bus or the target app's controls are unavailable. Window-only mode does not
 enable system accessibility.
 
+On Plasma, KWin's built-in scripting interface provides the window order,
+pointer and geometry. No additional binary plugin is required.
+Control detection also needs a matching process on the accessibility bus.
+Some Qt applications register controls only when desktop accessibility is
+enabled. To test one Qt application, launch that application with
+`QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`. IrisPick leaves the desktop preference
+unchanged. With no selection, `Tab` toggles detection and `Shift+Tab` switches
+between window-only and control detection.
+
 On GNOME Wayland, the optional IrisPick Shell extension supplies window
 geometry, pointer position, pin placement, stacking and a native pin menu.
 Screenshots and manual selection work without it. If the extension needs
@@ -118,7 +180,13 @@ build. A text pin longer than 2,048 characters needs explicit approval.
 
 ## Pins and clipboard
 
-- `T` requests a stacking change. On Wayland, GNOME with the current extension
+A pin created from a selection targets the selection's original position.
+The global **Pin Clipboard** and **Restore Last Pin** shortcuts target the
+pointer, falling back to the active monitor centre. Tray actions and
+`--pin-clipboard` target the monitor centre. Actual positions depend on the
+[desktop's placement support](#selection-and-pins).
+
+- On an existing pin, `T` requests a stacking change. On Wayland, GNOME with the current extension
   and KWin can confirm it. Other compositors can float a pin without offering
   a per-window stacking toggle. IrisPick reports an unavailable action when
   the desktop cannot confirm it. On X11, the window manager decides whether
@@ -126,7 +194,9 @@ build. A text pin longer than 2,048 characters needs explicit approval.
   an X11 compositor that honors the property.
 - Use **Hide/Show All Pins** or the `toggle-pins` command. Wayland recreates
   the windows on restore and retains the edited content, size and opacity.
-  Restored positions depend on the compositor and original placement.
+  On Plasma, IrisPick saves the current position of each visible pin before
+  hiding it. On other desktops, restored positions depend on the compositor
+  and original placement.
 - Press `P` for mouse passthrough. Click the exit bar or the compact **×**
   button to restore input, or press `P` again while focused. The right-click
   menu uses the GNOME extension, Wayland layer shell or an X11 popup when
@@ -148,10 +218,33 @@ output, pixel dimensions and frame format.
 
 After taking a screenshot, check **Last capture** for the backend and
 **GPU zero-copy** for the result. An active Vulkan DMA-BUF import confirms
-that capture avoided a CPU upload. To compare the imported texture with a
+that capture avoided a CPU upload. The DRM value is zero for linear buffers
+and nonzero for non-linear layouts. To compare the imported texture with a
 separate CPU capture, run `irispick --zero-copy-probe` on a static desktop.
 Choose the same display for both captures if prompted. The probe reports an
-error if the first capture falls back to CPU pixels.
+error if the first capture falls back to CPU pixels or the two captures
+use different displays, sizes or formats. Motion between captures can cause
+pixel differences.
+
+| Field | How to read it |
+| --- | --- |
+| Display mode | Current HDR, SDR or unknown state for each Wayland connector. Reference white and peak luminance appear when known. |
+| HDR display metadata | Availability of the display information needed for HDR capture. KWin can report the HDR switch separately. |
+| Last capture | `Bgra8Srgb (SDR)` uses the delivered colors. `Rgba16FloatScRgb (HDR)` enables the live curve. |
+| GPU zero-copy | Successful Vulkan import confirms the actual transfer path, independent of HDR. A pending import is unconfirmed. |
+
+**Verified combinations.** GNOME Wayland supplied HDR frames over PipeWire.
+On Fedora 45 with KWin 6.8.4, the display reported HDR while ScreenCast
+offered only 8-bit BGRx and BGRA. Non-linear DMA-BUF import worked for those
+SDR frames. On a virtual KWin SDR output, GPU and CPU captures of a static
+image matched pixel for pixel. Qt 6, GTK 3 and GTK 4 control tests covered
+100%, 125% and 150% scaling, with up to one pixel of rounding at an edge.
+Other combinations in the matrix describe implemented paths and prerequisites.
+
+The CPU and GPU probes can negotiate different formats. Direct FP16 capture
+can succeed on the GPU while the CPU comparison only receives SDR. In this
+case the probe reports incompatible frames. Check **Last capture** and
+**GPU zero-copy** after a normal resident screenshot.
 
 ## Installation
 
@@ -342,10 +435,28 @@ bindsym Mod1+Shift+3 exec sh -c 'printf "restore-pin\n" | nc -N -U "$(irispick -
 
 With the `.desktop` file installed, IrisPick registers with
 `org.freedesktop.portal.GlobalShortcuts` automatically and also works with KDE
-Custom Shortcuts pointing to `irispick`. For direct `ScreenShot2` capture
-without the portal prompt, KWin requires the packaged
+Custom Shortcuts pointing to `irispick`. Automatic capture prefers ScreenCast
+for zero-copy and for displays with HDR enabled. The first request can open
+Plasma's screen picker. The two KWin capture interfaces can produce different
+SDR colors on HDR displays, so CPU and GPU capture both prefer ScreenCast
+there, including with `IRISPICK_FORCE_SDR=1`. For CPU capture on an SDR
+display, IrisPick tries `ScreenShot2` first. This direct path requires the packaged
 `io.github.irispick.IrisPick.desktop` containing
 `X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2`.
+
+On a named Wayland display, IrisPick matches KWin's HDR switch to each
+connector and reads its reference white and peak luminance from Wayland
+color management. This also detects HDR when KWin describes the output
+with a Gamma 2.2 transfer function and BT.2020 primaries. In this case
+IrisPick offers 10-bit PQ and 8-bit SDR in one ScreenCast negotiation.
+Only a DMA-BUF stream explicitly tagged as PQ and BT.2020 uses HDR tone
+mapping. To test the CPU SDR path on an HDR display, run
+`IRISPICK_FORCE_SDR=1 irispick --capture-probe`.
+
+Pinning a selection returns the image to its original location. The global
+**Pin Clipboard** shortcut centers the image on the pointer. The tray action
+centers it on the active display. At 100% image zoom, the border absorbs
+window size rounding on fractionally scaled displays.
 
 ## Environment variables
 

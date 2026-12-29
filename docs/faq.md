@@ -66,12 +66,20 @@ Changing the backend requires restarting the app.
 HDR is used while capturing and compositing; the overlay, annotations,
 clipboard and exported files are 8-bit sRGB so they display consistently in
 other apps. The default tone curve leaves SDR content unchanged (`#FFFFFF`
-stays white). Use `H` in the overlay, or **Settings → HDR**, to adjust the
-curve; see [Usage](usage.md#hdr-and-the-tone-curve).
+stays white). Use `H` on an HDR screenshot or **Settings → HDR** to adjust
+the [tone curve](usage.md#hdr-and-the-tone-curve).
 
 HDR capture is available on Windows, Apple Silicon Macs and
 [compatible Wayland desktops](linux.md#capture-and-color). Intel Macs and X11 use SDR.
 `IRISPICK_FORCE_SDR=1` forces the SDR path anywhere.
+
+## Why is the HDR curve missing on an HDR display?
+
+The desktop can send HDR video to the monitor while sharing an SDR image
+with screenshot apps. On Wayland, compare **Display mode** and **Last capture**
+in [Diagnostics](linux.md#diagnostics). If the frame is `Bgra8Srgb (SDR)`,
+the toolbar hides the curve and exposure shortcuts. GPU zero-copy works
+with SDR too.
 
 ## Why does macOS ask for permissions, or say IrisPick cannot capture?
 
@@ -102,7 +110,9 @@ optional UIA refinement may be enabled with `IRISPICK_WIN_UIA=1` or in
 On Linux, check **Settings → Advanced → Element Detection**. GNOME Wayland
 needs the [IrisPick Shell extension](linux.md#window-and-control-detection)
 for window geometry. On X11, IrisPick reads windows from the X server.
-Press `Shift+Tab` to try AT-SPI controls inside a detected window.
+Press `Shift+Tab` to switch between whole windows and AT-SPI controls. If
+only the window is detected, check whether the target application
+[exposes its controls](linux.md#window-and-control-detection).
 
 ## A global hotkey does nothing
 
@@ -154,7 +164,8 @@ Yes. Both Wayland and X11 support screenshots, annotation, OCR and pins.
 Start `irispick --daemon` and press `Alt+Shift+1` to take a screenshot.
 Press `T` to pin the selection. On Wayland you may need to
 approve screen access or configure shortcuts in your compositor.
-See the [Linux guide](linux.md) for installation and desktop support.
+See the [Linux support matrix](linux.md#window-manager-support-matrix) and
+[installation guide](linux.md#installation).
 
 ## Where can I find diagnostics and benchmarks?
 

@@ -92,7 +92,9 @@ still honored.
 
 On Linux, the [resident report](linux.md#diagnostics) supplements the session
 probe with actual shortcut registrations and recent capture results for this
-display. Run `irispick --ipc-path` in the desktop session to locate its
+display. On Wayland, compare **Display mode** for the current connector
+with **Last capture** for the most recent frame. The live curve requires
+an HDR frame. Run `irispick --ipc-path` in the desktop session to locate its
 resident socket. If a shared texture import fails, the standalone `--overlay`
 probe retries once with CPU pixels. It exits with an error if initialization
 or rendering fails.
@@ -109,9 +111,10 @@ interval starts when the request reaches the app and includes dispatch,
 capture, GPU initialization and upload. Older phase logs remain for diagnosis
 but overlap on the cold path, so do not sum them.
 
-`--capture-probe` prints the raw scRGB value and the `#RRGGBB` produced by the
-same `ToneMapSettings` used by the GPU pass. It uses the CPU readback path;
-`--zero-copy-probe` exercises shared-texture import. On macOS both require
+`--capture-probe` reports the CPU capture mode and a sample pixel. For HDR
+it prints the scRGB value and the `#RRGGBB` produced by the GPU pass's tone
+settings. For SDR it prints the original sRGB bytes and marks tone mapping
+inactive. `--zero-copy-probe` exercises shared-texture import. On macOS both require
 Screen Recording permission; without it they print
 `screen capture permission denied`.
 

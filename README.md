@@ -26,12 +26,9 @@ can choose between faster repeat screenshots and lower resource usage.
 
 ### HDR capture with a live tone curve
 
-On an HDR display IrisPick captures the full HDR range and converts it to a
-standard image for the overlay and exports. Press `H` or click the sliders
-button to open the HDR curve panel on the frozen screenshot: adjust paper
-white, peak brightness, exposure, highlight knee/shoulder, shadow toe and
-contrast. The preview updates live, and curves can be saved and reloaded for
-later shots.
+When the desktop delivers an HDR frame, press `H` or click the sliders button
+to adjust the live HDR to SDR preview. Save curves for later shots. For SDR
+frames the toolbar hides the curve button, even on an HDR display.
 
 Default settings leave SDR content unchanged — normal white stays white — and
 all copied or saved images are standard sRGB files. HDR capture is available on
@@ -102,8 +99,8 @@ you do not need a Rust toolchain to use the release builds.
   pipeline, warm caching and OCR internals
 - [Diagnostics](docs/diagnostics.md): command-line probes, logs and backend
   comparisons
-- [Linux](docs/linux.md) covers Wayland and X11 support, installation, desktop
-  shortcuts and the resident service
+- [Linux support matrix](docs/linux.md#window-manager-support-matrix) and
+  [installation guide](docs/linux.md#installation)
 - [Credits](CREDIT.md): third-party components
 
 ## License

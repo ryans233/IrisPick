@@ -115,17 +115,19 @@ operation hints, smooth sampling and guide color are also configurable there.
 
 ## HDR and the tone curve
 
-On an HDR display, IrisPick captures the full HDR range and converts it to SDR
-while displaying the overlay. All exported and copied images are 8-bit sRGB.
+When capture supplies HDR pixels, IrisPick converts them to SDR for the
+overlay. All exported and copied images are 8-bit sRGB.
 Default curve settings leave SDR content unchanged — desktop white stays
 `#FFFFFF`. HDR capture is available on Windows, Apple Silicon Macs and
 [compatible Wayland desktops](linux.md#capture-and-color). On Wayland, it
-requires linear scRGB via direct capture or PQ/BT.2020 via GNOME ScreenCast.
+requires linear scRGB via direct capture or PQ/BT.2020 via ScreenCast.
 Intel Macs and X11 use SDR capture.
 
-Press `H` (configurable) or click the sliders button to open the live
+For an HDR frame, press `H` (configurable) or click the sliders button to open the live
 `HDR → SDR curve` panel. Every slider re-runs the same tone-map pass on the
-frozen screenshot behind the panel.
+frozen screenshot behind the panel. SDR frames hide the button and shortcut
+hints and disable the curve and exposure shortcuts. Check
+[Last capture](linux.md#diagnostics) on Linux to see which format arrived.
 
 | Control | Overlay range | Meaning |
 | --- | --- | --- |
@@ -298,7 +300,7 @@ double-click copy stay fixed.
 | Eraser | `8` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Clear all annotations | unbound |
-| HDR curve panel | `H` |
+| HDR curve panel (HDR frames only) | `H` |
 | OCR | `O` |
 | Pin | `T` |
 | Copy / Save / Quick save | `Ctrl+C` / `Ctrl+S` / `Ctrl+Shift+S` |
@@ -311,7 +313,7 @@ double-click copy stay fixed.
 | Pick color (magnifier active) | `C` |
 | Cycle color format | `Shift` |
 | Magnifier up / down / left / right | `W` / `S` / `A` / `D` |
-| Exposure down / up | `[` / `]` |
+| Exposure down / up (HDR frames only) | `[` / `]` |
 | Toggle element detection | `Tab` |
 | Window-only element detection | `Shift+Tab` |
 | Move selected annotation | Arrow keys (2 px; `Alt`/`Option` = 0.5 px) |

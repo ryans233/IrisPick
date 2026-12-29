@@ -76,10 +76,16 @@ through `SimpleWindowHost`:
   from the overlay renderer's device.
 - Pins use hidden borderless windows. Apply native styles, prime a frame
   when supported, show the window and call `WindowOps::pin_window_shown`.
-  Its default implementation forwards to `floating_window_shown`.
+  Its default implementation forwards to `floating_window_shown`. Each map
+  supplies the pin's physical rectangle. Wayland uses the center to choose
+  the output and projects the origin through that output, including when the
+  border crosses a display boundary. KWin applies a complete frame rectangle
+  and reports the result through the scripting bridge. Before hiding pins,
+  `WindowOps::pin_window_positions` snapshots their current positions on KWin.
   Wayland hides a pin by dropping the native window and retaining its UI.
   Restoring it recreates the window through the same host and invalidates
-  textures tied to the old egui context.
+  textures tied to the old egui context. Image pins disable dithering and
+  absorb small size differences in the border to preserve 1:1 sampling.
 - A new window must not directly import a GPU backend.
 
 Overlay dialogs and panels must use `iris-ui::overlay_window` (foreground
@@ -104,29 +110,48 @@ annotations, swapchain, egui, clipboard and exported images — is 8-bit sRGB.
   use SDR. On an HDR display, one-shot `SCScreenshotManager` is used; the SDR
   fast path uses `CGDisplayCreateImageForRect`.
 - **Linux** uses physical SDR pixels from X11 or direct Wayland protocols.
-  Vulkan import requires a compatible explicit DMA-BUF modifier. Linear
-  XR24 images use a synchronized CPU read to discard the padding byte.
+  Vulkan import requires a compatible explicit single-plane DMA-BUF modifier.
+  Direct XR24 imports use an UNORM view to preserve RGB bytes and replace the
+  padding channel with opaque alpha on the GPU.
   Direct capture and output discovery bound their Wayland sync waits. A
   windowed process borrows winit's connection for an inherited Wayland
   descriptor. Headless probes consume the descriptor once and reuse it.
   The resident runs interactive capture off the event thread, with one
   request in flight. It prepares the overlay on the monitor identified by
   the frame. Each ScreenCast request closes its session after capture.
-  PipeWire can renegotiate SDR using a fresh remote. Cancelled or denied
-  requests end without another prompt.
-- With zero-copy enabled, the renderer can import a single-plane PipeWire
-  DMA-BUF with an explicit linear modifier and positive stride into Vulkan.
+  On Plasma, automatic capture prefers ScreenCast for GPU import and on
+  HDR displays, including forced SDR, to keep the compositor's color
+  conversion consistent. CPU capture on SDR displays tries KWin ScreenShot2
+  first. Cancelled or denied requests end without another prompt.
+- On named Wayland connections, KWin output devices are matched to
+  `wl_output` by connector name. The HDR switch and the color description
+  determine display metadata. A display with HDR enabled can have an
+  unspecified capture encoding. In that case the PipeWire consumer offers
+  PQ and SDR together. Both PQ transfer and BT.2020 primaries are mandatory
+  properties on the 10-bit offer so an untagged stream cannot inherit them
+  from the filter. The negotiated mode determines tone mapping and remains
+  fixed during a retry after a failed import.
+- With zero-copy enabled, PipeWire offers explicit single-plane DRM modifiers
+  by pixel format, including linear. The capture worker queries Vulkan physical
+  devices before the overlay starts and verifies the chosen non-linear layout
+  on the renderer device. A pending SPA choice must be fixed before import.
+  Unsupported offers can retry with linear buffers before falling back to SDR.
   The GPU converts PQ/BT.2020 `xBGR_210LE` to linear FP16 scRGB for the
   existing tone-map pass, or `RGBx`, `RGBA`, `BGRx` and `BGRA` to opaque BGRA8.
   The renderer owns the resulting texture. IrisPick holds the PipeWire buffer
-  until the GPU finishes reading it. If import fails, the CPU converts the
-  same frame.
+  until the GPU finishes reading it. On import failure the CPU can convert
+  the same linear frame. For non-linear data the worker opens a fresh remote
+  on the same authorized node and requests a CPU-readable frame in the same
+  color mode and dimensions. The shared handle disallows a new capture session
+  if that fallback fails.
 - `IRISPICK_FORCE_SDR=1` forces the SDR path. Capture falls back from FP16 to
   BGRA8 when the FP16 path is unavailable and logs the fallback explicitly.
 - A single tone-map pass (`tonemap.wgsl` on wgpu, `tonemap_ps.hlsl` followed by
   canvas composition on D3D11) converts scRGB to `Bgra8UnormSrgb`. The scRGB
   source is retained only while the overlay is open so the curve panel can
-  re-map live. The first overlay paint may read back the tone-mapped frame to
+  re-map live. The overlay uses the uploaded frame's `CanvasInfo.hdr` to gate
+  the curve button, panel, shortcuts and hints on each capture. The first
+  overlay paint may read back the tone-mapped frame to
   cover the window until the surface presents; capture/import otherwise stay
   zero-copy.
 
@@ -221,6 +246,10 @@ contains the menu rectangle table and top-level window filter pipeline.
   maps output-local logical coordinates into a shared physical pixel layout.
   A spanning window has a hit rectangle on each visible output. Each copy
   keeps the full projected client origin for window-relative AT-SPI extents.
+  KWin snapshots traverse `stackingOrder` from top to bottom and filter by
+  desktop, activity and visibility. When a toolkit reports a local frame,
+  AT-SPI queries use window coordinates. The closest match to the accessible
+  frame size selects the client or buffer origin for client-drawn shadows.
   The Linux element preference gates detection. A control query opens AT-SPI
   lazily when refinement is enabled. GNOME Wayland extension setup requires
   consent and leaves the shell's global extension switch unchanged.
