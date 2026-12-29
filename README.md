@@ -106,6 +106,10 @@ active or running in fallback mode.
 | **KWin (KDE)** | `ScreenShot2` → Portal | Portal fallback | KWin Scripting | Current desktop/activity | KWin `keepAbove` / move |
 | **Other Wayland** | `xdg-desktop-portal` | CPU fallback | Primary output | Manual selection | Compositor rules |
 
+- **Wayland only:** X11 sessions are not supported. Portal capture needs
+  `gst-launch-1.0` with the GStreamer PipeWire plugin; global hotkeys need a
+  `GlobalShortcuts` portal backend (GNOME, KDE Plasma) — otherwise bind keys in
+  your compositor config. See [docs/linux.md](docs/linux.md).
 - **NixOS (Home Manager):** import `inputs.irispick.homeManagerModules.default`
   and set `services.irispick.enable = true;` to install the self-contained
   package (bundled PP-OCRv6 models + `.desktop` + icons) and run the resident

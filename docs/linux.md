@@ -4,6 +4,12 @@ IrisPick runs natively on Linux Wayland compositors using Vulkan (`wgpu`),
 automatic compositor detection, DMA-BUF zero-copy capture, and a user-level
 systemd daemon backed by Unix socket IPC.
 
+> **Wayland sessions only.** X11-only sessions are not supported: monitor
+> enumeration goes through Wayland (`wl_output`), so on a pure X11 session
+> IrisPick sees a synthetic 1920×1080 monitor and only the portal screenshot
+> path remains; multi-monitor geometry, cursor placement and global hotkeys do
+> not work. Choose the Wayland session of your desktop.
+
 ## Window manager support matrix
 
 | Compositor / WM | Screen capture | GPU zero-copy | Active monitor / cursor | Element detection | Pin auto-float & placement |
@@ -26,21 +32,33 @@ On GNOME, IrisPick synchronizes its configured global shortcuts into GNOME's
 stored `GlobalShortcuts` entries before binding, so changed hotkeys take effect
 after restarting IrisPick.
 
+Global hotkeys rely on the `org.freedesktop.portal.GlobalShortcuts` portal,
+which GNOME and KDE Plasma provide. Compositors that do not implement it
+(typically Sway, Hyprland and Niri) receive no global hotkeys; bind the keys
+in the compositor config as shown in
+[Compositor keybinding examples](#compositor-keybinding-examples) instead
+(and optionally set `IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1` to skip the portal).
+
 GNOME does not expose a window list to ordinary Wayland clients. For window
 and accessibility element detection, IrisPick ships an embedded GNOME Shell
 extension. **Settings → Advanced → Element Detection** is enabled by default
 and is only shown on Linux. On GNOME startup, if the extension is missing or
-disabled, IrisPick first asks whether to install and enable it; only after the
-user confirms does it request administrator authentication (`pkexec`) to
-install it system-wide under `/usr/share/gnome-shell/extensions/` and enable
-it in `org.gnome.shell enabled-extensions`. GNOME Shell only scans extension
-directories at startup, so log out and log back in once after the first
-install. If the user declines the confirmation or cancels authentication,
-element detection is disabled and saved off; re-enable it in **Settings →
-Advanced → Element Detection** to trigger the installation prompt again. On
-other Wayland
-compositors the existing window IPC plus AT-SPI accessibility traversal is
-used without a root prompt. Element detection is window-only by default;
+disabled, IrisPick first asks whether to install and enable it. After
+confirmation it writes the extension into the user's extension directory
+(`$XDG_DATA_HOME/gnome-shell/extensions/` or
+`~/.local/share/gnome-shell/extensions/`) and enables it in
+`org.gnome.shell enabled-extensions`, so no administrator prompt is needed and
+immutable/atomic distributions (Fedora Silverblue, NixOS, SteamOS) work
+without modifying `/usr`. Only when that directory is not writable does
+IrisPick fall back to a system-wide install under
+`/usr/share/gnome-shell/extensions/` after administrator authentication
+(`pkexec`). GNOME Shell only scans extension directories at startup, so log
+out and log back in once after the first install. If the user declines the
+confirmation or installation fails, element detection is disabled and saved
+off; re-enable it in **Settings → Advanced → Element Detection** to trigger the
+installation prompt again. On other Wayland compositors the existing window
+IPC plus AT-SPI accessibility traversal is used without any install step.
+Element detection is window-only by default;
 enable **Use AT-SPI controls** in the same settings card (or press `Shift+Tab`
 per capture) to refine the top-level window into its visible controls. Windows
 that do not expose accessibility trees still return the window rectangle.
@@ -51,12 +69,20 @@ Common across supported Wayland compositors:
 - **HDR default curve**: peak and full-frame luminance come from the connector's CTA-861 HDR Static Metadata in EDID (matching Windows DXGI defaults), falling back to 1000 nits when absent.
 - **Keyboard shortcut inhibition**: `zwp_keyboard_shortcuts_inhibit_manager_v1` keeps `Esc`, `Tab`, and modifier chords routed to the overlay while active.
 - **Persistent clipboard**: `ext-data-control-v1` / `wlr-data-control-unstable-v1` via `wl-clipboard-rs` (with a one-shot helper subprocess when not running as a daemon), falling back to `arboard`.
-- **System tray**: `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`.
+- **Portal capture dependencies**: when capture falls through to
+  `xdg-desktop-portal` `ScreenCast` (GNOME and compositors without a native
+  screencopy protocol), IrisPick spawns `gst-launch-1.0` with `pipewiresrc`
+  to read PipeWire frames. Install GStreamer with the PipeWire plugin
+  (`gstreamer1-plugins-good` on Fedora, `gstreamer1.0-pipewire` on
+  Debian/Ubuntu, `gst-plugins-good` on Arch); without it the portal falls back
+  to a one-shot `Screenshot` request.
+- **System tray**: `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`,
+  shown only when a `StatusNotifierWatcher` host is running (built into KDE
+  Plasma and most standalone bars; GNOME needs an AppIndicator extension).
 - **Native pin context menu**: pin right-click menus are presented outside the
   pin window — GNOME uses the Shell extension's native `PopupMenu`; KWin /
-  wlroots compositors use a `zwlr_layer_shell_v1` overlay; X11 uses an
-  override-redirect popup. Sessions without these fall back to the in-window
-  menu.
+  wlroots compositors use a `zwlr_layer_shell_v1` overlay. Sessions without
+  these fall back to the in-window menu.
 - **Resident windows**: Wayland cannot hide a helper window at creation time, so
   the resident daemon creates no persistent hidden/taskbar window. Windows appear
   only for an active overlay, pin, Settings or About view, and the dock does not
@@ -132,7 +158,10 @@ The script builds the release binary and installs it to `~/.local/bin`,
 `~/.local/share/icons/hicolor/<size>/apps/`, and the user systemd unit to
 `~/.config/systemd/user/irispick.service` (with its `ExecStart` pointing at the
 user binary). Set `IRISPICK_PROFILE=debug` for a debug build or
-`IRISPICK_SKIP_BUILD=1` to reuse an existing build.
+`IRISPICK_SKIP_BUILD=1` to reuse an existing build. The generated unit is
+enabled with `systemctl --user`; on distributions without systemd (OpenRC,
+runit, s6) start `irispick --daemon` from your session's autostart mechanism
+instead.
 
 Install the desktop entry and its icon files together: both use the app id
 `io.github.irispick.IrisPick`, and desktop environments fall back to a generic

@@ -96,8 +96,8 @@ Boolean variables use the same `truthy` rule: `""`, `0`, `false`, `no` and
 | `d3d11_keep_gpu` | `IRISPICK_D3D11_KEEP_GPU` | on | D3D11 only: retain the render device for 5 min after park expiry |
 | `zero_copy` | `IRISPICK_ZERO_COPY` | on | Capture through a shared texture instead of CPU readback when available |
 | `win_uia` | `IRISPICK_WIN_UIA` | off | Windows only: refine elements with UIA in addition to MSAA |
-| `linux_elements` | `IRISPICK_LINUX_ELEMENTS` | on | Linux only: window and AT-SPI element detection; on GNOME requires the IrisPick Shell helper extension (installed through an administrator prompt when missing) |
-| `linux_atspi` | `IRISPICK_LINUX_ATSPI` | off | Linux only: refine window rectangles with AT-SPI controls; off means window-only detection by default (`Shift+Tab` toggles per capture) |
+| `linux_elements` | `IRISPICK_LINUX_ELEMENTS` | on | Linux only (ignored on Windows/macOS): window and AT-SPI element detection; on GNOME requires the IrisPick Shell helper extension (installed into the user's extension directory; privileged fallback only when that directory is not writable) |
+| `linux_atspi` | `IRISPICK_LINUX_ATSPI` | off | Linux only (ignored on Windows/macOS): refine window rectangles with AT-SPI controls; off means window-only detection by default (`Shift+Tab` toggles per capture) |
 
 `wgpu_keep_gpu` and `d3d11_keep_gpu` are backend-specific; the other backend
 ignores them. Idle device cost depends on the driver; disabling them trades a

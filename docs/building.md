@@ -10,8 +10,14 @@
    Debian/Ubuntu, `pipewire-devel` + `clang` on Fedora, `pipewire` + `clang` on
    Arch and Nix).
 - Linux element detection uses AT-SPI (`at-spi2-core`, usually installed with
-  GNOME/GTK) and, on GNOME, `pkexec`/polkit to install the embedded Shell
-  helper extension. Other Wayland compositors work without the extension.
+  GNOME/GTK) and, on GNOME, writes the embedded Shell helper extension into the
+  user's extension directory (`~/.local/share/gnome-shell/extensions/`, with a
+  `pkexec`/polkit fallback for a system-wide install only when that directory
+  is not writable). Other Wayland compositors work without the extension.
+- Wayland portal capture (`ScreenCast`) needs `gst-launch-1.0` with the
+  GStreamer PipeWire plugin; without it the portal falls back to a one-shot
+  `Screenshot` request. See [Linux & Wayland](linux.md) for the dependency
+  list, X11 limitations and the compositor support matrix.
 - The OCR runtime is statically linked through `ort-sys`. Model weights are
   downloaded separately and are not committed to Git.
 

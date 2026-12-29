@@ -136,8 +136,9 @@ the copy controls in the OCR result window or the right-click menu. See
 
 ## Can I use IrisPick on Linux?
 
-No. IrisPick targets Windows 10/11 and macOS 26+; Linux has no platform
-backend.
+Yes, on Linux Wayland sessions; see [Linux & Wayland](linux.md) for the
+compositor support matrix, dependencies and setup. X11-only sessions are not
+supported. Windows 10/11 and macOS 26+ use their native backends.
 
 ## Where can I find diagnostics and benchmarks?
 

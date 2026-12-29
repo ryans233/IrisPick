@@ -199,10 +199,12 @@ contains the menu rectangle table and top-level window filter pipeline.
 - **Linux**: compositor window snapshots (Niri/Hyprland/Sway/KWin IPC or the
   GNOME Shell helper extension over D-Bus) refined with an AT-SPI2 control tree
   translated from window-local logical coordinates to physical pixels. The
-  Linux-only `linux_elements` setting gates this path; on GNOME startup the
-  platform layer installs/enables the embedded helper extension through
-  `pkexec` when needed and falls back to disabling the preference when the
-  administrator prompt is declined.
+  Linux-only `linux_elements` setting gates this path and is ignored on other
+  platforms. On GNOME startup the platform layer writes and enables the
+  embedded helper extension in the user's extension directory
+  (`~/.local/share/gnome-shell/extensions/`, system-wide `pkexec` install only
+  when that directory is not writable) and falls back to disabling the
+  preference when installation fails or is declined.
 - Coordinates are physical screen pixels with exclusive right/bottom edges.
   Detection only previews an element until the user clicks to confirm it.
 

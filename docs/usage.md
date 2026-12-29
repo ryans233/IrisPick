@@ -209,10 +209,11 @@ selection.
   enabled by default and AT-SPI refinement is opt-in via **Settings → Advanced
   → Element Detection** (Linux-only); `Shift+Tab` toggles window-only per
   capture. On GNOME the first launch with element detection enabled asks
-  whether to install and enable the helper extension, then requests
-  administrator authentication; declining or canceling turns element detection
-  off until re-enabled in Settings. See the
-  [Linux guide](linux.md#window-manager-support-matrix).
+  whether to install and enable the helper extension in the user's extension
+  directory (`~/.local/share/gnome-shell/extensions/`); administrator
+  authentication is requested only if that directory is not writable.
+  Declining or a failed install turns element detection off until re-enabled in
+  Settings. See the [Linux guide](linux.md#window-manager-support-matrix).
 - By default detection starts as soon as the overlay opens. `Tab` toggles
   detection when there is no selection; `Shift+Tab` toggles window-only mode
   (no MSAA/child/menu refinement). With a selection active and the Rectangle or
