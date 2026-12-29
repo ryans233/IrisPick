@@ -223,7 +223,7 @@ pub trait WindowOps: Send + Sync {
         &self,
         _window: &winit::window::Window,
         _frame: &iris_core::frame::CapturedFrame,
-        _preview: Option<&iris_core::export::Crop>,
+        _preview: Option<iris_core::export::Crop>,
     ) {
     }
 

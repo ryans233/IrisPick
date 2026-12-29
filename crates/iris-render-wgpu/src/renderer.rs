@@ -127,6 +127,10 @@ impl OverlayRenderer for WgpuRenderer {
         self.canvas.read_base_crop(&self.gpu, rect)
     }
 
+    fn read_preview(&self, max_dimension: u32) -> Result<(u32, u32, Vec<u8>), String> {
+        self.canvas.read_preview(&self.gpu, max_dimension)
+    }
+
     fn render_ui(&mut self, window: &Window, build: &mut dyn FnMut(&Context)) -> Duration {
         self.hud.render(&self.gpu, window, |ctx| build(ctx))
     }

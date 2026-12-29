@@ -345,6 +345,9 @@ pub struct CanvasHost {
     comp_bind_group: wgpu::BindGroup,
     comp_bgl: wgpu::BindGroupLayout,
     egui_sampler: wgpu::Sampler,
+    preview_bgl: wgpu::BindGroupLayout,
+    preview_sampler: wgpu::Sampler,
+    preview_pipeline: wgpu::RenderPipeline,
     mask_bgl: wgpu::BindGroupLayout,
     mask_pipeline_normal: wgpu::RenderPipeline,
     mask_pipeline_multiply: wgpu::RenderPipeline,
@@ -609,6 +612,73 @@ impl CanvasHost {
                     cache: None,
                 })
         };
+        let preview_bgl = gpu
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("cover-preview-bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+        let preview_layout = gpu
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("cover-preview-layout"),
+                bind_group_layouts: &[Some(&preview_bgl)],
+                immediate_size: 0,
+            });
+        let preview_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("cover-preview-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let preview_pipeline = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("cover-preview-pipeline"),
+                layout: Some(&preview_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("preview_fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: tex_format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
         let t_canvas_pipe = init.elapsed();
         let mask_pipeline_normal = make_mask_pipeline(normal_blend, "mask-normal");
         let mask_pipeline_multiply = make_mask_pipeline(multiply_blend, "mask-multiply");
@@ -854,6 +924,9 @@ impl CanvasHost {
             comp_bind_group,
             comp_bgl: comp_layout,
             egui_sampler,
+            preview_bgl,
+            preview_sampler,
+            preview_pipeline,
             mask_bgl,
             mask_pipeline_normal,
             mask_pipeline_multiply,
@@ -1051,6 +1124,95 @@ impl CanvasHost {
         self.read_texture_crop(gpu, &frame_tex.composite, rect)
     }
 
+    /// Read a downscaled copy of the composite as sRGB-encoded RGBA8 pixels.
+    /// The downsample runs on the GPU so the pre-show cover never pays for a
+    /// full-resolution readback and channel swizzle.
+    pub fn read_preview(
+        &self,
+        gpu: &GpuContext,
+        max_dimension: u32,
+    ) -> Result<(u32, u32, Vec<u8>), String> {
+        let Some(frame_tex) = self.frame.as_ref() else {
+            return Err("no frame".into());
+        };
+        let (frame_width, frame_height) = self.frame_size;
+        if frame_width == 0 || frame_height == 0 {
+            return Err("empty frame".into());
+        }
+        let max_dimension = max_dimension.max(1);
+        let longest = frame_width.max(frame_height);
+        if longest <= max_dimension {
+            let rgba = self.read_texture_crop(
+                gpu,
+                &frame_tex.composite,
+                RectI::new(0, 0, frame_width as i32, frame_height as i32),
+            )?;
+            return Ok((frame_width, frame_height, rgba));
+        }
+        let scale = max_dimension as f64 / longest as f64;
+        let width = ((frame_width as f64 * scale).round() as u32).max(1);
+        let height = ((frame_height as f64 * scale).round() as u32).max(1);
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cover-preview"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: CANVAS_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cover-preview-bg"),
+            layout: &self.preview_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&frame_tex.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.preview_sampler),
+                },
+            ],
+        });
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("cover-preview"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("cover-preview-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.preview_pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        gpu.queue.submit([encoder.finish()]);
+        let rgba =
+            self.read_texture_region(gpu, &texture, RectI::new(0, 0, width as i32, height as i32))?;
+        Ok((width, height, rgba))
+    }
+
     /// Read annotation-free pixels for OCR / QR recognition. Returns the
     /// clamped rectangle so crop coordinates can be mapped back to the frame.
     pub fn read_base_crop(
@@ -1078,6 +1240,15 @@ impl CanvasHost {
         if rect.is_empty() {
             return Err("empty crop".into());
         }
+        self.read_texture_region(gpu, texture, rect)
+    }
+
+    fn read_texture_region(
+        &self,
+        gpu: &GpuContext,
+        texture: &wgpu::Texture,
+        rect: RectI,
+    ) -> Result<Vec<u8>, String> {
         let w = rect.width_u32();
         let h = rect.height_u32();
         let bytes_per_row = (w as usize * 4).div_ceil(256) * 256;

@@ -44,6 +44,23 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(rgb, 1.0);
 }
 
+// Pre-show cover preview: bilinear five-tap downsample of the composite so
+// the downscaled image stays smooth instead of skipping scanlines.
+@group(0) @binding(0) var preview_tex: texture_2d<f32>;
+@group(0) @binding(1) var preview_sampler: sampler;
+
+@fragment
+fn preview_fs(in: VsOut) -> @location(0) vec4<f32> {
+    let dims = vec2<f32>(textureDimensions(preview_tex));
+    let step = 1.0 / dims;
+    let center = textureSample(preview_tex, preview_sampler, in.uv).rgb;
+    let north = textureSample(preview_tex, preview_sampler, in.uv + vec2<f32>(0.0, -step.y)).rgb;
+    let south = textureSample(preview_tex, preview_sampler, in.uv + vec2<f32>(0.0, step.y)).rgb;
+    let east = textureSample(preview_tex, preview_sampler, in.uv + vec2<f32>(step.x, 0.0)).rgb;
+    let west = textureSample(preview_tex, preview_sampler, in.uv + vec2<f32>(-step.x, 0.0)).rgb;
+    return vec4<f32>(center * 0.4 + (north + south + east + west) * 0.15, 1.0);
+}
+
 @group(0) @binding(0) var egui_tex: texture_2d<f32>;
 @group(0) @binding(1) var egui_sampler: sampler;
 
