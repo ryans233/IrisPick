@@ -364,11 +364,11 @@ fn sway_ipc_request(socket: &Path, msg_type: u32, payload: &[u8]) -> Option<Stri
 }
 
 // ---------------------------------------------------------------------------
-// Cursor position (Hyprland & KWin)
+// Cursor position (Hyprland, KWin & GNOME Shell extension)
 // ---------------------------------------------------------------------------
 
 /// Query global physical cursor position on compositors that expose it
-/// (Hyprland `j/cursorpos`, KWin scripting bridge).
+/// (Hyprland `j/cursorpos`, KWin scripting bridge, GNOME Shell extension).
 pub fn cursor_position() -> Option<(i32, i32)> {
     if let Some(sock) = hyprland_socket_path()
         && let Some(pos) = hyprland_cursor_physical(&sock)
@@ -380,7 +380,13 @@ pub fn cursor_position() -> Option<(i32, i32)> {
         && let Some((cx, cy)) = snap.cursor_logical
     {
         let monitors = crate::display::monitors();
-        return Some(scale_kwin_cursor(&monitors, cx, cy));
+        return Some(scale_logical_cursor(&monitors, cx, cy));
+    }
+    if crate::gnome_extension::is_gnome_session()
+        && let Some((cx, cy)) = crate::gnome_extension::cursor_position_from_extension()
+    {
+        let monitors = crate::display::monitors();
+        return Some(scale_logical_cursor(&monitors, cx, cy));
     }
     None
 }
@@ -417,7 +423,7 @@ fn parse_hyprland_cursor_physical(cursor_json: &str, monitors_json: &str) -> Opt
     Some((cx.round() as i32, cy.round() as i32))
 }
 
-fn scale_kwin_cursor(monitors: &[MonitorInfo], cx: f64, cy: f64) -> (i32, i32) {
+fn scale_logical_cursor(monitors: &[MonitorInfo], cx: f64, cy: f64) -> (i32, i32) {
     for mon in monitors {
         let s = f64::from(mon.scale.max(0.5));
         let lx = f64::from(mon.bounds_phys.x) / s;
@@ -518,6 +524,8 @@ pub fn spawn_pin_placement(target_phys: Option<(f64, f64)>) {
                 place_sway_pin(&sock, target_phys);
             } else if is_kwin() {
                 place_kwin_pin(target_phys);
+            } else if crate::gnome_extension::is_gnome_session() {
+                place_gnome_pin(target_phys);
             }
         });
 }
@@ -1042,6 +1050,52 @@ fn place_kwin_pin(target_phys: Option<(f64, f64)>) {
     let _ = run_kwin_script(&js, false);
 }
 
+fn gnome_logical_from_physical(px: f64, py: f64) -> (i32, i32) {
+    for mon in crate::display::monitors() {
+        let scale = f64::from(mon.scale.max(0.5));
+        let x0 = f64::from(mon.bounds_phys.x);
+        let y0 = f64::from(mon.bounds_phys.y);
+        let x1 = x0 + f64::from(mon.bounds_phys.w);
+        let y1 = y0 + f64::from(mon.bounds_phys.h);
+        if px >= x0 && px < x1 && py >= y0 && py < y1 {
+            return ((px / scale).round() as i32, (py / scale).round() as i32);
+        }
+    }
+    (px.round() as i32, py.round() as i32)
+}
+
+fn place_gnome_pin(target_phys: Option<(f64, f64)>) {
+    let self_pid = u64::from(std::process::id());
+    for _ in 0..30 {
+        let Some(pins) = crate::gnome_extension::pin_windows_from_extension() else {
+            return;
+        };
+        let mut found = None;
+        for (id, pid) in pins {
+            if pid != 0 && pid != self_pid {
+                continue;
+            }
+            let mut seen = seen_pin_ids()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if seen.insert(id) {
+                found = Some(id);
+                break;
+            }
+        }
+        if let Some(id) = found {
+            if let Some((px, py)) = target_phys {
+                let (lx, ly) = gnome_logical_from_physical(px, py);
+                if crate::gnome_extension::move_pin_from_extension(id, lx, ly) {
+                    log::debug!("gnome: placed pin window id={id} at logical ({lx},{ly})");
+                }
+            }
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Diagnostics assembly
 // ---------------------------------------------------------------------------
@@ -1210,6 +1264,18 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
             state: CapabilityState::Fallback,
             detail: "Sway GET_OUTPUTS IPC (focused monitor only; no global cursor)".into(),
         },
+        CompositorKind::Gnome => match crate::extension_status() {
+            crate::GnomeExtensionStatus::Active => CapabilityItem {
+                name: iris_i18n::t("Active monitor & cursor").into(),
+                state: CapabilityState::Active,
+                detail: "GNOME Shell extension pointer position".into(),
+            },
+            _ => CapabilityItem {
+                name: iris_i18n::t("Active monitor & cursor").into(),
+                state: CapabilityState::Fallback,
+                detail: "primary wl_output (GNOME Shell extension inactive)".into(),
+            },
+        },
         _ => CapabilityItem {
             name: iris_i18n::t("Active monitor & cursor").into(),
             state: CapabilityState::Fallback,
@@ -1304,6 +1370,18 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
             name: iris_i18n::t("Pin auto-float & placement").into(),
             state: CapabilityState::Active,
             detail: "KWin keepAbove / skipTaskbar / frameGeometry".into(),
+        },
+        CompositorKind::Gnome => match crate::extension_status() {
+            crate::GnomeExtensionStatus::Active => CapabilityItem {
+                name: iris_i18n::t("Pin auto-float & placement").into(),
+                state: CapabilityState::Active,
+                detail: "GNOME Shell extension window placement".into(),
+            },
+            _ => CapabilityItem {
+                name: iris_i18n::t("Pin auto-float & placement").into(),
+                state: CapabilityState::Fallback,
+                detail: "compositor window rules required".into(),
+            },
         },
         _ => CapabilityItem {
             name: iris_i18n::t("Pin auto-float & placement").into(),

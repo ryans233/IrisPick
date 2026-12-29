@@ -22,6 +22,18 @@ const INTERFACE_XML = `
       <arg type="s" direction="in" name="items"/>
     </method>
     <method name="CloseMenu"/>
+    <method name="CursorPosition">
+      <arg type="s" direction="out" name="position"/>
+    </method>
+    <method name="ListPins">
+      <arg type="s" direction="out" name="windows"/>
+    </method>
+    <method name="MovePin">
+      <arg type="t" direction="in" name="id"/>
+      <arg type="i" direction="in" name="x"/>
+      <arg type="i" direction="in" name="y"/>
+      <arg type="b" direction="out" name="moved"/>
+    </method>
     <signal name="MenuClosed">
       <arg type="s" direction="out" name="result"/>
     </signal>
@@ -63,6 +75,55 @@ function windowClass(window) {
         }
     }
     return '';
+}
+
+function pinWindows() {
+    const result = [];
+    for (const window of global.display.list_all_windows()) {
+        if (!window)
+            continue;
+        const lower = String(windowClass(window)).toLowerCase();
+        if (!lower.startsWith('io.github.irispick.irispick.pin'))
+            continue;
+        let id = 0;
+        try {
+            id = Number(window.get_stable_sequence() || 0);
+        } catch (_error) {
+            id = 0;
+        }
+        if (!id)
+            continue;
+        let pid = 0;
+        try {
+            pid = Number(window.get_pid() || 0);
+        } catch (_error) {
+            pid = 0;
+        }
+        result.push({id, pid});
+    }
+    return result;
+}
+
+function movePin(id, x, y) {
+    const target = Number(id);
+    for (const window of global.display.list_all_windows()) {
+        if (!window)
+            continue;
+        let seq = 0;
+        try {
+            seq = Number(window.get_stable_sequence() || 0);
+        } catch (_error) {
+            seq = 0;
+        }
+        if (seq !== target)
+            continue;
+        const lower = String(windowClass(window)).toLowerCase();
+        if (!lower.startsWith('io.github.irispick.irispick.pin'))
+            return false;
+        window.move_frame(true, Math.round(Number(x)), Math.round(Number(y)));
+        return true;
+    }
+    return false;
 }
 
 function listWindows() {
@@ -144,6 +205,12 @@ export default class IrisPickWindowListExtension extends Extension {
             ListWindows: () => JSON.stringify({windows: listWindows()}),
             ShowMenu: itemsJson => this._showMenu(itemsJson),
             CloseMenu: () => this._closeMenu(''),
+            CursorPosition: () => {
+                const [px, py] = global.get_pointer();
+                return JSON.stringify({x: px, y: py});
+            },
+            ListPins: () => JSON.stringify({windows: pinWindows()}),
+            MovePin: (id, x, y) => movePin(id, x, y),
         });
         this._dbus.export(Gio.DBus.session, OBJECT_PATH);
         this._busOwner = Gio.bus_own_name(

@@ -18,7 +18,7 @@ systemd daemon backed by Unix socket IPC.
 | **Hyprland** | `wlr-screencopy-unstable-v1` | Vulkan DMA-BUF (v3) | `j/cursorpos` + `j/monitors` | `j/clients` + `j/layers` (Top/Overlay/Bottom) | `windowrulev2` + `movewindowpixel` |
 | **Sway** | `ext-image-copy-capture-v1` / `wlr-screencopy` | Vulkan DMA-BUF | `GET_OUTPUTS` IPC (focused monitor; no global cursor) | `GET_TREE` windows + split containers | `for_window` + logical `move position` |
 | **KDE Plasma (KWin)** | `org.kde.KWin.ScreenShot2` → `xdg-desktop-portal` | Portal fallback | KWin Scripting `workspace.cursorPos` | KWin Scripting stacking order (current desktop/activity) | KWin Scripting `keepAbove` / `skipTaskbar` / `frameGeometry` |
-| **GNOME** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`; native PipeWire HDR) | CPU fallback | Primary `wl_output` | IrisPick GNOME Shell helper extension + AT-SPI controls | Manual compositor window rules |
+| **GNOME** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`; native PipeWire HDR) | CPU fallback | GNOME Shell extension pointer position | IrisPick GNOME Shell helper extension + AT-SPI controls | GNOME Shell extension window placement |
 | **Other Wayland** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`) | CPU fallback | Primary `wl_output` | Manual selection | Manual compositor window rules |
 
 On GNOME, the first capture prompts through the `ScreenCast` portal (keep
@@ -56,7 +56,9 @@ IrisPick fall back to a system-wide install under
 out and log back in once after the first install. If the user declines the
 confirmation or installation fails, element detection is disabled and saved
 off; re-enable it in **Settings → Advanced → Element Detection** to trigger the
-installation prompt again. On other Wayland compositors the existing window
+installation prompt again. The same extension reports the pointer position and
+moves new pin windows to their anchor (selection or cursor) instead of GNOME's
+default centered placement. On other Wayland compositors the existing window
 IPC plus AT-SPI accessibility traversal is used without any install step.
 Element detection is window-only by default;
 enable **Use AT-SPI controls** in the same settings card (or press `Shift+Tab`

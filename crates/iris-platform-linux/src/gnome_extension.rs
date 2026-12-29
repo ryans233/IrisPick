@@ -374,6 +374,87 @@ pub(crate) fn windows_from_extension() -> Option<Vec<Value>> {
     })?
 }
 
+/// Pointer position in GNOME stage (compositor logical) coordinates.
+pub(crate) fn cursor_position_from_extension() -> Option<(f64, f64)> {
+    let payload: String = block_on_timeout(DETECT_TIMEOUT, async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let proxy = zbus::Proxy::new(
+            &conn,
+            GNOME_EXTENSION_BUS_NAME,
+            GNOME_EXTENSION_OBJECT_PATH,
+            GNOME_EXTENSION_INTERFACE,
+        )
+        .await
+        .ok()?;
+        proxy.call("CursorPosition", &()).await.ok()
+    })
+    .flatten()?;
+    parse_cursor_payload(&payload)
+}
+
+fn parse_cursor_payload(payload: &str) -> Option<(f64, f64)> {
+    let value: Value = serde_json::from_str(payload).ok()?;
+    Some((value.get("x")?.as_f64()?, value.get("y")?.as_f64()?))
+}
+
+/// IrisPick pin windows with their compositor stable sequence id and pid.
+pub(crate) fn pin_windows_from_extension() -> Option<Vec<(u64, u64)>> {
+    block_on_timeout(DETECT_TIMEOUT, async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let proxy = zbus::Proxy::new(
+            &conn,
+            GNOME_EXTENSION_BUS_NAME,
+            GNOME_EXTENSION_OBJECT_PATH,
+            GNOME_EXTENSION_INTERFACE,
+        )
+        .await
+        .ok()?;
+        let payload: String = proxy.call("ListPins", &()).await.ok()?;
+        Some(parse_pin_windows(&payload))
+    })
+    .flatten()
+}
+
+fn parse_pin_windows(payload: &str) -> Vec<(u64, u64)> {
+    let Some(value) = serde_json::from_str::<Value>(payload).ok() else {
+        return Vec::new();
+    };
+    value
+        .get("windows")
+        .and_then(Value::as_array)
+        .map(|windows| {
+            windows
+                .iter()
+                .filter_map(|win| {
+                    let id = win.get("id").and_then(Value::as_u64)?;
+                    let pid = win.get("pid").and_then(Value::as_u64).unwrap_or(0);
+                    Some((id, pid))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Move one pin window (matched by compositor stable sequence id) to GNOME
+/// stage logical coordinates.
+pub(crate) fn move_pin_from_extension(id: u64, x: i32, y: i32) -> bool {
+    block_on_timeout(DETECT_TIMEOUT, async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let proxy = zbus::Proxy::new(
+            &conn,
+            GNOME_EXTENSION_BUS_NAME,
+            GNOME_EXTENSION_OBJECT_PATH,
+            GNOME_EXTENSION_INTERFACE,
+        )
+        .await
+        .ok()?;
+        let moved: bool = proxy.call("MovePin", &(id, x, y)).await.ok()?;
+        Some(moved)
+    })
+    .flatten()
+    .unwrap_or(false)
+}
+
 fn gsettings_get_list(schema: &str, key: &str) -> Result<Vec<String>, String> {
     let output = Command::new("gsettings")
         .args(["get", schema, key])
@@ -663,6 +744,20 @@ mod tests {
     }
 
     #[test]
+    fn parses_extension_cursor_and_pin_windows() {
+        assert_eq!(
+            parse_cursor_payload(r#"{"x":100.5,"y":200}"#),
+            Some((100.5, 200.0))
+        );
+        assert_eq!(parse_cursor_payload("[]"), None);
+        assert_eq!(
+            parse_pin_windows(r#"{"windows":[{"id":7,"pid":42},{"id":9}]}"#),
+            vec![(7, 42), (9, 0)]
+        );
+        assert!(parse_pin_windows("not json").is_empty());
+    }
+
+    #[test]
     fn matches_gnome_desktop_tokens_only() {
         for value in ["GNOME", "ubuntu:GNOME", "pop:GNOME", "gnome-xorg", "Ubuntu"] {
             assert!(desktop_value_names_gnome(value), "{value}");
@@ -691,6 +786,9 @@ mod tests {
         assert!(script.contains(GNOME_EXTENSION_INTERFACE));
         assert!(script.contains("ListWindows"));
         assert!(script.contains("ShowMenu"));
+        assert!(script.contains("CursorPosition"));
+        assert!(script.contains("ListPins"));
+        assert!(script.contains("MovePin"));
     }
 
     #[test]
