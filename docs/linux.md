@@ -151,16 +151,26 @@ Images copied or saved from the overlay use 8-bit sRGB.
 Enable **Use AT-SPI controls** or press `Shift+Tab` during a capture to look
 inside windows. The window rectangle remains available when the accessibility
 bus or the target app's controls are unavailable. Window-only mode does not
-enable system accessibility.
+enable system accessibility. With no selection, `Tab` toggles detection and
+`Shift+Tab` switches between window-only and control detection.
 
 On Plasma, KWin's built-in scripting interface provides the window order,
 pointer and geometry. No additional binary plugin is required.
-Control detection also needs a matching process on the accessibility bus.
-Some Qt applications register controls only when desktop accessibility is
-enabled. To test one Qt application, launch that application with
-`QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`. IrisPick leaves the desktop preference
-unchanged. With no selection, `Tab` toggles detection and `Shift+Tab` switches
-between window-only and control detection.
+
+Control detection needs a matching process on the accessibility bus. On
+Linux desktops with at-spi2-core 2.61 or newer, a temporary event subscription
+can activate toolkit accessibility without a screen reader. If AT-SPI is
+inactive, IrisPick subscribes on the first control query. Other applications
+in the same desktop session may also start exposing their controls. IrisPick
+releases its connection when you confirm a selection, turn off detection,
+switch to window-only mode or leave the overlay. It leaves desktop settings
+and existing accessibility clients alone.
+
+Some applications check accessibility only at startup. For Qt applications,
+try launching the target application with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`.
+Chrome may need AT-SPI active before it starts and the
+`--force-renderer-accessibility` launch flag to expose web content. IrisPick
+does not change how other applications start.
 
 On GNOME Wayland, the optional IrisPick Shell extension supplies window
 geometry, pointer position, pin placement, stacking and a native pin menu.

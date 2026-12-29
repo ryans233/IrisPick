@@ -738,8 +738,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Enable element detection", "启用元素探测"),
     ("Use AT-SPI controls", "使用 AT-SPI 控件探测"),
     (
-        "Window detection is enabled by default. On X11 IrisPick reads the window list. GNOME Wayland requires the IrisPick Shell extension, installed in your user's extension directory (administrator authentication is requested only as a fallback if that directory is not writable). Other Wayland compositors use their native window IPC. AT-SPI control refinement is off by default; enable it here or toggle it per capture with Shift+Tab.",
-        "默认启用窗口检测。X11 下直接读取窗口列表。GNOME Wayland 下需要 IrisPick Shell 扩展，会安装到用户扩展目录（仅在该目录不可写时才回退请求管理员授权）。其他 Wayland 合成器使用原生窗口 IPC。AT-SPI 控件细化默认关闭；可在此手动启用，或在截图时按 Shift+Tab 临时切换。",
+        "Window detection is enabled by default. On X11 IrisPick reads the window list. GNOME Wayland requires the IrisPick Shell extension, installed in your user's extension directory (administrator authentication is requested only as a fallback if that directory is not writable). Other Wayland compositors use their native window IPC. AT-SPI control detection is off by default. Enable it here or press Shift+Tab during a capture. It can temporarily activate accessibility for other apps in this desktop session.",
+        "默认启用窗口检测。X11 下直接读取窗口列表。GNOME Wayland 下需要 IrisPick Shell 扩展，会安装到用户扩展目录（仅在该目录不可写时才回退请求管理员授权）。其他 Wayland 合成器使用原生窗口 IPC。AT-SPI 控件探测默认关闭。可在此启用，或在截图时按 Shift+Tab 临时切换。探测期间，同一桌面会话中的其他应用也可能临时启用无障碍功能。",
     ),
     (
         "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",

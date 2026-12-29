@@ -24,6 +24,9 @@ cargo run -p irispick -- --ui-element-probe
 cargo run -p irispick -- --ui-element-probe --at-x 600 --at-y 401
 cargo run -p irispick -- --ui-element-probe --element-query parent --element-steps 8
 
+# Linux control refinement (the probe uses environment variables for preferences)
+IRISPICK_LINUX_ATSPI=1 cargo run -p irispick -- --ui-element-probe
+
 # Effective tone-map settings, app curve path, and existence of app.json
 cargo run -p irispick -- --tonemap
 cargo run -p irispick -- --save-tonemap

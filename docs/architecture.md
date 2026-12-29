@@ -250,9 +250,13 @@ contains the menu rectangle table and top-level window filter pipeline.
   desktop, activity and visibility. When a toolkit reports a local frame,
   AT-SPI queries use window coordinates. The closest match to the accessible
   frame size selects the client or buffer origin for client-drawn shadows.
-  The Linux element preference gates detection. A control query opens AT-SPI
-  lazily when refinement is enabled. GNOME Wayland extension setup requires
-  consent and leaves the shell's global extension switch unchanged.
+  The Linux element preference gates detection. The first control query
+  opens a dedicated AT-SPI connection. If accessibility is inactive, the
+  worker registers for additions to the application tree and briefly waits
+  for the target process to join. Leaving control mode releases the connection
+  even when the resident backend or pins keep the detector alive. GNOME
+  Wayland extension setup requires consent and leaves the shell's global
+  extension switch unchanged.
 - Coordinates are physical screen pixels with exclusive right/bottom edges.
   Detection only previews an element until the user clicks to confirm it.
 
