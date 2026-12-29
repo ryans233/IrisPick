@@ -1,4 +1,4 @@
-//! Offscreen PipeWire import checks using a synthetic linear DMA-BUF.
+//! Offscreen PipeWire and direct Wayland import checks using synthetic DMA-BUFs.
 
 use std::time::Duration;
 
@@ -11,8 +11,8 @@ use pipewire::spa::param::video::VideoFormat;
 use wgpu::TextureFormat;
 
 use super::{
-    AllocatedDmabuf, DRM_FORMAT_MOD_LINEAR, DmabufAllocator, LinuxImporter, import_pipewire,
-    pipewire_texture,
+    AllocatedDmabuf, DRM_FORMAT_MOD_INVALID, DRM_FORMAT_MOD_LINEAR, DRM_FORMAT_XRGB8888,
+    DmabufAllocator, DmabufOffer, LinuxImporter, import_pipewire, pipewire_texture,
 };
 use crate::pipewire_capture::{CaptureMode, convert_frame};
 
@@ -122,7 +122,8 @@ fn check_scrgb(actual: &[u8], expected: &[u8]) {
 
 #[test]
 fn dropping_an_unclaimed_frame_releases_the_capture_worker() {
-    let (shared, rx) = pipewire_texture(FrameFormat::Bgra8Srgb);
+    let (shared, rx) = pipewire_texture(FrameFormat::Bgra8Srgb, DRM_FORMAT_MOD_LINEAR);
+    assert!(!shared.allows_recapture());
     drop(shared);
     assert!(matches!(
         rx.try_recv(),
@@ -130,21 +131,25 @@ fn dropping_an_unclaimed_frame_releases_the_capture_worker() {
     ));
 }
 
-#[test]
-#[ignore = "requires a Vulkan GPU with mappable linear DMA-BUF export and import"]
-fn pipewire_dmabuf_matches_cpu_after_source_reuse() {
+fn vulkan_device() -> (wgpu::Device, wgpu::Queue) {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
     desc.backends = wgpu::Backends::VULKAN;
     let instance = wgpu::Instance::new(desc);
     let adapter = block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+    block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF,
         ..Default::default()
     }))
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+#[ignore = "requires a Vulkan GPU with mappable linear DMA-BUF export and import"]
+fn pipewire_dmabuf_matches_cpu_after_source_reuse() {
+    let (device, queue) = vulkan_device();
     // An expired stream must reject a late importer even if the frame
     // itself is still alive.
-    let (stale, rx) = pipewire_texture(FrameFormat::Bgra8Srgb);
+    let (stale, rx) = pipewire_texture(FrameFormat::Bgra8Srgb, DRM_FORMAT_MOD_LINEAR);
     drop(rx);
     assert!(
         LinuxImporter
@@ -214,7 +219,7 @@ fn pipewire_dmabuf_matches_cpu_after_source_reuse() {
         // Simulate an incompatible renderer. It must receive the original
         // CPU pixels, but the strict zero-copy probe must reject the result.
         std::thread::scope(|scope| {
-            let (shared, rx) = pipewire_texture(frame_format);
+            let (shared, rx) = pipewire_texture(frame_format, plane.modifier);
             let renderer =
                 scope.spawn(|| LinuxImporter.import(&device, &queue, shared, WIDTH, HEIGHT));
             let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -227,7 +232,7 @@ fn pipewire_dmabuf_matches_cpu_after_source_reuse() {
         });
 
         let image = std::thread::scope(|scope| {
-            let (shared, rx) = pipewire_texture(frame_format);
+            let (shared, rx) = pipewire_texture(frame_format, plane.modifier);
             let renderer =
                 scope.spawn(|| LinuxImporter.import(&device, &queue, shared, WIDTH, HEIGHT));
             let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -237,8 +242,7 @@ fn pipewire_dmabuf_matches_cpu_after_source_reuse() {
                 plane.as_fd(),
                 (WIDTH, HEIGHT),
                 format,
-                plane.stride,
-                plane.offset,
+                (plane.modifier, plane.stride, plane.offset),
             );
             request.finish(result, || panic!("unexpected CPU read"));
             renderer.join().unwrap().unwrap().into_texture().unwrap()
@@ -266,4 +270,180 @@ fn pipewire_dmabuf_matches_cpu_after_source_reuse() {
             check_scrgb(&actual, &expected);
         }
     }
+}
+
+// Model the compositor's GPU write. CPU addressing with just a row pitch is
+// invalid for a tiled buffer, so let Vulkan lay out the test pattern.
+fn write_tiled_plane(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    plane: &AllocatedDmabuf,
+    bytes: &[u8],
+) {
+    let size = wgpu::Extent3d {
+        width: WIDTH,
+        height: HEIGHT,
+        depth_or_array_layers: 1,
+    };
+    let format = match plane.drm_format {
+        DRM_FORMAT_XRGB8888 => TextureFormat::Bgra8Unorm,
+        code if code == u32::from_le_bytes(*b"XB30") => TextureFormat::Rgb10a2Unorm,
+        _ => panic!("unexpected test plane format"),
+    };
+    let general = wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC;
+    let desc = wgpu::hal::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: general | wgpu::TextureUses::COPY_DST,
+        memory_flags: wgpu::hal::MemoryFlags::empty(),
+        view_formats: Vec::new(),
+    };
+    let fd = plane.as_fd().try_clone_to_owned().unwrap();
+    // SAFETY: This is a fresh single-plane allocation matching both
+    // descriptors. The first operation overwrites the entire texture.
+    let producer = unsafe {
+        let hal = device.as_hal::<wgpu::hal::vulkan::Api>().unwrap();
+        let raw = hal
+            .texture_from_dmabuf_fd(fd, &desc, plane.modifier, plane.stride, plane.offset)
+            .unwrap();
+        device.create_texture_from_hal::<wgpu::hal::vulkan::Api>(
+            raw,
+            &wgpu::TextureDescriptor {
+                label: None,
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::TextureUses::UNINITIALIZED,
+        )
+    };
+    queue.write_texture(
+        producer.as_image_copy(),
+        bytes,
+        wgpu::TexelCopyBufferLayout {
+            bytes_per_row: Some(WIDTH * 4),
+            ..Default::default()
+        },
+        size,
+    );
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.transition_resources(
+        std::iter::empty(),
+        std::iter::once(wgpu::TextureTransition {
+            texture: &producer,
+            selector: None,
+            state: general,
+        }),
+    );
+    queue.submit([encoder.finish()]);
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+}
+
+fn tiled_layout(allocator: &DmabufAllocator, format: vk::Format) -> (u64, vk::ImageUsageFlags) {
+    let usage = vk::ImageUsageFlags::SAMPLED
+        | vk::ImageUsageFlags::TRANSFER_SRC
+        | vk::ImageUsageFlags::TRANSFER_DST;
+    let modifier = allocator
+        .supported_single_plane_modifiers(format, WIDTH, HEIGHT, usage)
+        .into_iter()
+        .find(|m| !matches!(*m, DRM_FORMAT_MOD_LINEAR | DRM_FORMAT_MOD_INVALID))
+        .expect("no explicit non-linear modifier");
+    (modifier, usage)
+}
+
+#[test]
+#[ignore = "requires Vulkan support for a non-linear single-plane XR24 DMA-BUF"]
+fn direct_wayland_tiled_xr24_preserves_rgb_and_sets_opaque_alpha() {
+    let (device, queue) = vulkan_device();
+    let allocator = DmabufAllocator::new(None).unwrap();
+    let (modifier, _) = tiled_layout(&allocator, vk::Format::B8G8R8A8_UNORM);
+    let offer = DmabufOffer {
+        format: DRM_FORMAT_XRGB8888,
+        modifiers: vec![modifier],
+    };
+    let plane = allocator.allocate(WIDTH, HEIGHT, &[offer], false).unwrap();
+    assert_eq!(plane.modifier, modifier);
+    eprintln!("testing XR24 DMA-BUF modifier {modifier:#018x}");
+    let bytes = pattern(CaptureMode::Sdr, WIDTH as usize * 4);
+    write_tiled_plane(&device, &queue, &plane, &bytes);
+    let image = LinuxImporter
+        .import(&device, &queue, plane.into_shared_texture(), WIDTH, HEIGHT)
+        .unwrap()
+        .into_texture()
+        .unwrap();
+    assert_eq!(image.format(), TextureFormat::Bgra8UnormSrgb);
+    assert_eq!((image.width(), image.height()), (WIDTH, HEIGHT));
+    let actual = readback(&device, &queue, &image);
+    assert_eq!(actual.len(), bytes.len());
+    for (i, (gpu, &[b, g, r, _])) in actual
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(bytes.as_chunks::<4>().0)
+        .enumerate()
+    {
+        assert_eq!(gpu, &[b, g, r, 255], "XR24 pixel {i}");
+    }
+}
+
+#[test]
+#[ignore = "requires Vulkan support for a non-linear single-plane XB30 DMA-BUF"]
+fn pipewire_tiled_dmabuf_matches_cpu() {
+    let (device, queue) = vulkan_device();
+    let allocator = DmabufAllocator::new(None).unwrap();
+    let format = vk::Format::A2B10G10R10_UNORM_PACK32;
+    let (modifier, usage) = tiled_layout(&allocator, format);
+    let plane = allocator
+        .try_allocate_with_modifier(
+            WIDTH,
+            HEIGHT,
+            u32::from_le_bytes(*b"XB30"),
+            format,
+            FrameFormat::Bgra8Srgb,
+            usage,
+            modifier,
+            vk::MemoryPropertyFlags::empty(),
+        )
+        .unwrap();
+    assert_eq!(plane.modifier, modifier);
+    assert!(
+        super::pipewire_modifiers(TextureFormat::Rgb10a2Unorm, WIDTH, HEIGHT).contains(&modifier)
+    );
+    eprintln!("testing XB30 DMA-BUF modifier {modifier:#018x}");
+    let bytes = pattern(CaptureMode::Hdr, WIDTH as usize * 4);
+    write_tiled_plane(&device, &queue, &plane, &bytes);
+    let image = import_pipewire(
+        &device,
+        &queue,
+        plane.as_fd(),
+        (WIDTH, HEIGHT),
+        TextureFormat::Rgb10a2Unorm,
+        (plane.modifier, plane.stride, plane.offset),
+    )
+    .unwrap();
+    let expected = convert_frame(
+        &bytes,
+        0,
+        (WIDTH * 4) as i32,
+        WIDTH as usize,
+        HEIGHT as usize,
+        VideoFormat::xBGR_210LE,
+        CaptureMode::Hdr,
+    )
+    .unwrap();
+    assert_eq!(image.format(), TextureFormat::Rgba16Float);
+    assert_eq!((image.width(), image.height()), (WIDTH, HEIGHT));
+    let actual = readback(&device, &queue, &image);
+    assert_eq!(actual.len(), expected.len());
+    check_scrgb(&actual, &expected);
 }

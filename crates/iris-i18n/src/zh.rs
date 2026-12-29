@@ -1133,7 +1133,10 @@ pub const CATALOG: &[(&str, &str)] = &[
         "CGWindowList + AXUIElement (element framing)",
         "CGWindowList + AXUIElement（元素框选）",
     ),
-    ("CPU wl_shm / portal upload", "CPU wl_shm / portal 上传"),
+    (
+        "PipeWire DMA-BUF import unverified",
+        "尚未验证 PipeWire DMA-BUF 导入",
+    ),
     (
         "Currently falling back to window-only framing (CGWindowList); follow the guide below to enable element framing in {pane}",
         "当前已回退为仅窗口框选（CGWindowList）；请按下方引导在 {pane} 中启用元素框选",

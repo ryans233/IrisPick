@@ -3,7 +3,7 @@
 //! GStreamer's `pipewiresrc` only negotiates SDR BGRx/BGRA buffers, so GNOME's
 //! PQ/BT.2020 formats (`xBGR_210LE`) are unreachable through `gst-launch`.
 //! This module connects directly to the portal's PipeWire remote:
-//! - HDR requests `xBGR_210LE` DMA-BUF frames (linear modifier) with BT.2020
+//! - HDR requests `xBGR_210LE` DMA-BUF frames (explicit modifier) with BT.2020
 //!   primaries + PQ transfer, converting the first frame into linear scRGB
 //!   FP16 for the shared tone-map pipeline. Mutter's shared-memory ScreenCast
 //!   path ignores the negotiated format and writes 8-bit ARGB32, so DMA-BUF is
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::capture::CaptureReply;
 use half::f16;
-use iris_core::frame::{CapturedFrame, FrameFormat, MonitorInfo};
+use iris_core::frame::{CapturedFrame, FrameFormat, HdrCaptureEncoding, MonitorInfo};
 use pipewire as pw;
 use pw::spa;
 use spa::param::video::VideoFormat;
@@ -56,21 +56,171 @@ impl CaptureMode {
     }
 }
 
+/// On outputs without a known capture encoding, offer both formats in one
+/// negotiation. An SDR-only producer can respond without an HDR timeout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FormatRequest {
+    Exact(CaptureMode),
+    HdrOrSdr,
+}
+
+impl FormatRequest {
+    pub(crate) fn attempts(encoding: Option<HdrCaptureEncoding>) -> &'static [Self] {
+        match encoding {
+            Some(HdrCaptureEncoding::PqBt2020) => {
+                &[Self::Exact(CaptureMode::Hdr), Self::Exact(CaptureMode::Sdr)]
+            }
+            Some(HdrCaptureEncoding::Unspecified) => &[Self::HdrOrSdr],
+            _ => &[Self::Exact(CaptureMode::Sdr)],
+        }
+    }
+
+    fn modes(self) -> &'static [CaptureMode] {
+        match self {
+            Self::Exact(CaptureMode::Hdr) => &[CaptureMode::Hdr],
+            Self::Exact(CaptureMode::Sdr) => &[CaptureMode::Sdr],
+            Self::HdrOrSdr => &[CaptureMode::Hdr, CaptureMode::Sdr],
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Exact(mode) => mode.label(),
+            Self::HdrOrSdr => "HDR/SDR",
+        }
+    }
+
+    fn negotiated(
+        self,
+        info: &spa::param::video::VideoInfoRaw,
+        modifier: Option<u64>,
+    ) -> Option<CaptureMode> {
+        use spa::sys::*;
+        if !matches!(
+            info.color_range(),
+            SPA_VIDEO_COLOR_RANGE_UNKNOWN | SPA_VIDEO_COLOR_RANGE_0_255
+        ) {
+            return None;
+        }
+        let mode = match info.format() {
+            VideoFormat::xBGR_210LE
+                if modifier.is_some()
+                    && info.color_primaries() == SPA_VIDEO_COLOR_PRIMARIES_BT2020
+                    && info.transfer_function() == SPA_VIDEO_TRANSFER_SMPTE2084 =>
+            {
+                CaptureMode::Hdr
+            }
+            VideoFormat::BGRx | VideoFormat::BGRA | VideoFormat::RGBx | VideoFormat::RGBA
+                if matches!(
+                    info.color_primaries(),
+                    SPA_VIDEO_COLOR_PRIMARIES_UNKNOWN | SPA_VIDEO_COLOR_PRIMARIES_BT709
+                ) && matches!(
+                    info.transfer_function(),
+                    SPA_VIDEO_TRANSFER_UNKNOWN
+                        | SPA_VIDEO_TRANSFER_GAMMA22
+                        | SPA_VIDEO_TRANSFER_SRGB
+                        | SPA_VIDEO_TRANSFER_BT709
+                ) =>
+            {
+                CaptureMode::Sdr
+            }
+            _ => return None,
+        };
+        self.modes().contains(&mode).then_some(mode)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct FormatInfo {
+    mode: CaptureMode,
     width: u32,
     height: u32,
     format: VideoFormat,
-    linear_dmabuf: bool,
+    modifier: Option<u64>,
+}
+
+/// Additional importable layouts per packed pixel format. Linear is always
+/// offered as a fallback, including for builds that only read CPU pixels.
+#[derive(Clone, Default)]
+pub(crate) struct Modifiers {
+    xbgr10: Vec<u64>,
+    bgra: Vec<u64>,
+    rgba: Vec<u64>,
+}
+
+impl Modifiers {
+    #[cfg(feature = "wgpu-backend")]
+    pub(crate) fn for_monitor(request: FormatRequest, monitor: &MonitorInfo) -> Self {
+        use wgpu::TextureFormat;
+        let bounds = monitor.bounds_phys;
+        let query = |format| {
+            crate::gpu::pipewire_modifiers(format, bounds.width_u32(), bounds.height_u32())
+        };
+        let mut modifiers = Self::default();
+        for mode in request.modes() {
+            match mode {
+                CaptureMode::Hdr => modifiers.xbgr10 = query(TextureFormat::Rgb10a2Unorm),
+                CaptureMode::Sdr => {
+                    modifiers.bgra = query(TextureFormat::Bgra8Unorm);
+                    modifiers.rgba = query(TextureFormat::Rgba8Unorm);
+                }
+            }
+        }
+        modifiers
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.xbgr10.is_empty() && self.bgra.is_empty() && self.rgba.is_empty()
+    }
+
+    fn accepts(&self, format: VideoFormat, modifier: u64) -> bool {
+        let supported = match format {
+            VideoFormat::xBGR_210LE => &self.xbgr10,
+            VideoFormat::BGRx | VideoFormat::BGRA => &self.bgra,
+            VideoFormat::RGBx | VideoFormat::RGBA => &self.rgba,
+            _ => return false,
+        };
+        modifier == 0 || supported.contains(&modifier)
+    }
+}
+
+// VideoInfoRaw can report zero for an unresolved SPA choice. Read the
+// property itself so a tiled buffer can never be mistaken for linear.
+fn fixed_modifier(param: &spa::pod::Pod) -> Option<u64> {
+    use spa::pod::{ChoiceValue, Value, deserialize::PodDeserializer};
+    use spa::utils::{ChoiceEnum, Id};
+    let prop = param.as_object().ok()?.find_prop(Id(
+        spa::param::format::FormatProperties::VideoModifier.as_raw(),
+    ))?;
+    let (_, value) = PodDeserializer::deserialize_any_from(prop.value().as_bytes()).ok()?;
+    match value {
+        Value::Long(m) => Some(m as u64),
+        Value::Choice(ChoiceValue::Long(choice)) => match choice.1 {
+            ChoiceEnum::None(m) => Some(m as u64),
+            ChoiceEnum::Enum {
+                default,
+                alternatives,
+            } if !alternatives.is_empty() && alternatives.iter().all(|m| *m == default) => {
+                Some(default as u64)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 // spa/param/video/raw.h. Older SDKs do not expose this flag name.
-fn explicit_linear_modifier(flags: u32, modifier: u64) -> bool {
+fn has_modifier(flags: u32) -> bool {
     const MODIFIER: u32 = 1 << 2;
-    // Mutter keeps MODIFIER_FIXATION_REQUIRED set alongside MODIFIER in the
-    // negotiated format even when the explicit modifier is linear (0). The
-    // MODIFIER bit says the modifier field is valid; the value must be linear.
-    flags & MODIFIER != 0 && modifier == 0
+    flags & MODIFIER != 0
+}
+
+pub(crate) enum Outcome {
+    Cpu(CapturedFrame),
+    #[cfg(feature = "wgpu-backend")]
+    Delivered,
+    #[cfg(feature = "wgpu-backend")]
+    RetryLinear(crate::gpu::ImportRequest, String, CaptureMode),
 }
 
 #[derive(Default)]
@@ -79,29 +229,21 @@ struct CaptureState {
     error: Option<String>,
 }
 
-impl CaptureMode {
-    pub(crate) fn attempts(wants_hdr: bool) -> &'static [Self] {
-        if wants_hdr {
-            &[Self::Hdr, Self::Sdr]
-        } else {
-            &[Self::Sdr]
-        }
-    }
-
-    fn frame(self, monitor: &MonitorInfo, info: FormatInfo, data: Vec<u8>) -> CapturedFrame {
-        let format = match self {
-            Self::Hdr => FrameFormat::Rgba16FloatScRgb,
-            Self::Sdr => FrameFormat::Bgra8Srgb,
+impl FormatInfo {
+    fn frame(self, monitor: &MonitorInfo, data: Vec<u8>) -> CapturedFrame {
+        let format = match self.mode {
+            CaptureMode::Hdr => FrameFormat::Rgba16FloatScRgb,
+            CaptureMode::Sdr => FrameFormat::Bgra8Srgb,
         };
         let color_state = monitor
             .hdr
-            .filter(|_| self == Self::Hdr)
+            .filter(|_| self.mode == CaptureMode::Hdr)
             .map(|h| h.color_state())
             .unwrap_or_else(|| format.default_color_state());
         CapturedFrame {
-            width: info.width,
-            height: info.height,
-            stride: info.width as usize * format.bytes_per_pixel(),
+            width: self.width,
+            height: self.height,
+            stride: self.width as usize * format.bytes_per_pixel(),
             format,
             bytes: data.into(),
             shared: None,
@@ -111,16 +253,16 @@ impl CaptureMode {
     }
 }
 
-/// A shared frame goes to the renderer before the stream closes. Returning
-/// None tells the portal worker the reply has already been sent.
+/// Shared frames go to the renderer while the stream owns the buffer.
 pub(crate) async fn capture(
-    mode: CaptureMode,
+    request: FormatRequest,
     fd: OwnedFd,
     node_id: u32,
     monitor: &MonitorInfo,
     budget: Duration,
     handoff: Option<&CaptureReply>,
-) -> Result<Option<CapturedFrame>, String> {
+    modifiers: &Modifiers,
+) -> Result<Outcome, String> {
     let timeout = budget.min(CAPTURE_TIMEOUT);
     #[cfg(feature = "wgpu-backend")]
     let request_deadline = Instant::now() + budget;
@@ -133,9 +275,10 @@ pub(crate) async fn capture(
     let core = context
         .connect_fd_rc(fd, None)
         .map_err(|e| format!("PipeWire connect_fd: {e}"))?;
-    let stream_name = match mode {
-        CaptureMode::Hdr => "irispick-hdr-capture",
-        CaptureMode::Sdr => "irispick-sdr-capture",
+    let stream_name = match request {
+        FormatRequest::Exact(CaptureMode::Hdr) => "irispick-hdr-capture",
+        FormatRequest::Exact(CaptureMode::Sdr) => "irispick-sdr-capture",
+        FormatRequest::HdrOrSdr => "irispick-capture",
     };
     let stream = pw::stream::StreamRc::new(
         core,
@@ -151,6 +294,7 @@ pub(crate) async fn capture(
     let state = Rc::new(RefCell::new(CaptureState::default()));
 
     let _listener = {
+        let offered = modifiers.clone();
         let state_changed = state.clone();
         let state_param = state.clone();
         let ml_param = mainloop.clone();
@@ -197,11 +341,21 @@ pub(crate) async fn capture(
                 let format = info.format();
                 let primaries = info.color_primaries();
                 let transfer = info.transfer_function();
-                let modifier = info.modifier();
-                let linear_dmabuf = explicit_linear_modifier(info.flags().bits(), modifier);
+                // A producer may send an intermediate format with several
+                // choices before it fixes the modifier. Wait for that event.
+                let modifier = if has_modifier(info.flags().bits()) {
+                    let Some(value) = fixed_modifier(param) else {
+                        log::debug!("waiting for PipeWire to fix the DMA-BUF modifier");
+                        return;
+                    };
+                    Some(value)
+                } else {
+                    None
+                };
+                let layout = modifier.map(|m| format!("{m:#018x}")).unwrap_or_else(|| "none".into());
                 log::debug!(
-                    "PipeWire {} negotiated format={:?} {}x{} primaries={} transfer={} range={:?} flags=0x{:x} modifier=0x{modifier:016x}",
-                    mode.label(),
+                    "PipeWire {} negotiated format={:?} {}x{} primaries={} transfer={} range={:?} flags=0x{:x} modifier={layout}",
+                    request.label(),
                     format,
                     size.width,
                     size.height,
@@ -210,41 +364,25 @@ pub(crate) async fn capture(
                     info.color_range(),
                     info.flags().bits()
                 );
-                let accepted = match mode {
-                    CaptureMode::Hdr => {
-                        format == VideoFormat::xBGR_210LE
-                            && primaries == pw::spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020
-                            && transfer == SPA_VIDEO_TRANSFER_SMPTE2084
-                            && linear_dmabuf
-                            && matches!(info.color_range(), spa::sys::SPA_VIDEO_COLOR_RANGE_UNKNOWN
-                                | spa::sys::SPA_VIDEO_COLOR_RANGE_0_255)
-                    }
-                    CaptureMode::Sdr => {
-                        (format == VideoFormat::BGRx
-                            || format == VideoFormat::BGRA
-                            || format == VideoFormat::RGBx
-                            || format == VideoFormat::RGBA)
-                            && modifier == 0
-                    }
-                };
-                if !accepted {
+                let Some(mode) = request.negotiated(&info, modifier)
+                    .filter(|_| modifier.is_none_or(|m| offered.accepts(format, m))) else {
                     let mut st = state_param.borrow_mut();
                     if st.error.is_none() {
                         st.error = Some(format!(
-                            "unexpected PipeWire {} format {format:?} primaries={primaries} transfer={transfer} modifier=0x{modifier:016x}",
-                            mode.label()
+                            "unexpected PipeWire {} format {format:?} primaries={primaries} transfer={transfer} modifier={layout}",
+                            request.label()
                         ));
                         drop(st);
                         ml_param.quit();
                     }
                     return;
-                }
+                };
                 if size.width == 0 || size.height == 0 {
                     let mut st = state_param.borrow_mut();
                     if st.error.is_none() {
                         st.error = Some(format!(
                             "PipeWire {} format has zero size",
-                            mode.label()
+                            request.label()
                         ));
                         drop(st);
                         ml_param.quit();
@@ -254,10 +392,11 @@ pub(crate) async fn capture(
                 let mut st = state_param.borrow_mut();
                 if st.error.is_none() {
                     st.format = Some(FormatInfo {
+                        mode,
                         width: size.width,
                         height: size.height,
                         format,
-                        linear_dmabuf,
+                        modifier,
                     });
                 }
             })
@@ -275,7 +414,7 @@ pub(crate) async fn capture(
         if st.error.is_none() {
             st.error = Some(format!(
                 "PipeWire {} capture timed out after {timeout:?}",
-                mode.label()
+                request.label()
             ));
             drop(st);
             timer_ml.quit();
@@ -295,7 +434,11 @@ pub(crate) async fn capture(
         .map_err(|e| format!("PipeWire capture timer: {e:?}"))?;
 
     let mut serialized = Vec::new();
-    for params_obj in format_objects(mode, handoff.is_some()) {
+    for params_obj in request
+        .modes()
+        .iter()
+        .flat_map(|&mode| format_objects(mode, handoff.is_some(), modifiers))
+    {
         let values =
             pw::spa::pod::serialize::PodSerializer::serialize(Cursor::new(Vec::new()), &params_obj)
                 .map_err(|e| format!("serialize PipeWire format: {e}"))?
@@ -331,11 +474,14 @@ pub(crate) async fn capture(
         let Some(mut buffer) = stream.dequeue_buffer() else {
             continue;
         };
-        let Some(plane) = Plane::from_buffer(&mut buffer, info, mode) else {
+        if buffer.datas_mut().len() > 1 {
+            return Err("PipeWire requires unsupported additional planes or explicit sync".into());
+        }
+        let Some(plane) = Plane::from_buffer(&mut buffer, info) else {
             continue;
         };
-        if plane.data.type_() == spa::buffer::DataType::DmaBuf && !info.linear_dmabuf {
-            return Err("PipeWire DMA-BUF lacks a fixed linear modifier".into());
+        if plane.data.type_() == spa::buffer::DataType::DmaBuf && info.modifier.is_none() {
+            return Err("PipeWire DMA-BUF lacks an explicit modifier".into());
         }
         #[cfg(feature = "wgpu-backend")]
         if let Some(reply) = handoff
@@ -350,35 +496,42 @@ pub(crate) async fn capture(
             // Let the portal watcher observe revocations queued during run()
             // before exposing the frame to the renderer.
             futures_lite::future::yield_now().await;
-            plane.deliver(monitor, reply, format, request_deadline);
-            return Ok(None);
+            return Ok(plane.deliver(monitor, reply, format, request_deadline));
         }
         let bytes = plane.read(deadline)?;
-        return Ok(Some(mode.frame(monitor, info, bytes)));
+        return Ok(Outcome::Cpu(info.frame(monitor, bytes)));
     }
 }
 
-fn linear_modifier_property() -> spa::pod::Property {
+fn modifier_property(tiled: &[u64]) -> spa::pod::Property {
+    let alternatives: Vec<i64> = tiled.iter().map(|&m| m as i64).chain([0]).collect();
     spa::pod::Property {
         key: spa::param::format::FormatProperties::VideoModifier.as_raw(),
         flags: spa::pod::PropertyFlags::MANDATORY | spa::pod::PropertyFlags::DONT_FIXATE,
         value: spa::pod::Value::Choice(spa::pod::ChoiceValue::Long(spa::utils::Choice(
             spa::utils::ChoiceFlags::empty(),
             spa::utils::ChoiceEnum::Enum {
-                default: 0,
-                alternatives: vec![0],
+                default: alternatives[0],
+                alternatives,
             },
         ))),
     }
 }
 
-fn format_objects(mode: CaptureMode, prefer_dmabuf: bool) -> Vec<pw::spa::pod::Value> {
+fn format_objects(
+    mode: CaptureMode,
+    prefer_dmabuf: bool,
+    modifiers: &Modifiers,
+) -> Vec<pw::spa::pod::Value> {
     match mode {
         CaptureMode::Hdr => {
-            let primaries = pw::spa::pod::Value::Id(spa::utils::Id(
-                pw::spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020,
-            ));
-            let transfer = pw::spa::pod::Value::Id(spa::utils::Id(SPA_VIDEO_TRANSFER_SMPTE2084));
+            // SPA copies optional properties from the filter into an
+            // untagged format. Require the producer to supply both tags.
+            let required_id = |key: spa::param::format::FormatProperties, id| spa::pod::Property {
+                key: key.as_raw(),
+                flags: spa::pod::PropertyFlags::MANDATORY,
+                value: spa::pod::Value::Id(spa::utils::Id(id)),
+            };
             let obj = spa::pod::object!(
                 spa::utils::SpaTypes::ObjectParamFormat,
                 spa::param::ParamType::EnumFormat,
@@ -397,15 +550,15 @@ fn format_objects(mode: CaptureMode, prefer_dmabuf: bool) -> Vec<pw::spa::pod::V
                     Id,
                     VideoFormat::xBGR_210LE
                 ),
-                spa::pod::property!(
+                required_id(
                     spa::param::format::FormatProperties::VideoColorPrimaries,
-                    primaries
+                    spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020
                 ),
-                spa::pod::property!(
+                required_id(
                     spa::param::format::FormatProperties::VideoTransferFunction,
-                    transfer
+                    SPA_VIDEO_TRANSFER_SMPTE2084
                 ),
-                linear_modifier_property(),
+                modifier_property(&modifiers.xbgr10),
             );
             vec![spa::pod::Value::Object(obj)]
         }
@@ -436,14 +589,38 @@ fn format_objects(mode: CaptureMode, prefer_dmabuf: bool) -> Vec<pw::spa::pod::V
                     VideoFormat::RGBA
                 ),
             );
-            let mut dmabuf = shm.clone();
-            dmabuf.properties.push(linear_modifier_property());
-            let mut offers = vec![
-                spa::pod::Value::Object(shm),
-                spa::pod::Value::Object(dmabuf),
-            ];
+            // Each format choice must be compatible with every modifier
+            // in that object. Drivers may expose different BGR and RGB lists.
+            let mut offers = Vec::new();
+            if modifiers.bgra == modifiers.rgba {
+                let mut dmabuf = shm.clone();
+                dmabuf.properties.push(modifier_property(&modifiers.bgra));
+                offers.push(spa::pod::Value::Object(dmabuf));
+            } else {
+                for (x, alpha, layouts) in [
+                    (VideoFormat::BGRx, VideoFormat::BGRA, &modifiers.bgra),
+                    (VideoFormat::RGBx, VideoFormat::RGBA, &modifiers.rgba),
+                ] {
+                    let mut dmabuf = shm.clone();
+                    let formats = spa::pod::property!(
+                        spa::param::format::FormatProperties::VideoFormat,
+                        Choice,
+                        Enum,
+                        Id,
+                        x,
+                        x,
+                        alpha
+                    );
+                    dmabuf.properties.retain(|p| p.key != formats.key);
+                    dmabuf.properties.push(formats);
+                    dmabuf.properties.push(modifier_property(layouts));
+                    offers.push(spa::pod::Value::Object(dmabuf));
+                }
+            }
             if prefer_dmabuf {
-                offers.reverse();
+                offers.push(spa::pod::Value::Object(shm));
+            } else {
+                offers.insert(0, spa::pod::Value::Object(shm));
             }
             offers
         }
@@ -475,19 +652,12 @@ fn valid_chunk(
 struct Plane<'a> {
     data: &'a mut spa::buffer::Data,
     info: FormatInfo,
-    mode: CaptureMode,
     range: std::ops::Range<usize>,
     stride: i32,
-    #[cfg(feature = "wgpu-backend")]
-    single_plane: bool,
 }
 
 impl<'a> Plane<'a> {
-    fn from_buffer(
-        buffer: &'a mut pw::buffer::Buffer<'_>,
-        info: FormatInfo,
-        mode: CaptureMode,
-    ) -> Option<Self> {
+    fn from_buffer(buffer: &'a mut pw::buffer::Buffer<'_>, info: FormatInfo) -> Option<Self> {
         use spa::buffer::meta::{MetaHeader, MetaHeaderFlags};
         if buffer.find_meta::<MetaHeader>().is_some_and(|header| {
             header
@@ -497,8 +667,6 @@ impl<'a> Plane<'a> {
             return None;
         }
         let planes = buffer.datas_mut();
-        #[cfg(feature = "wgpu-backend")]
-        let single_plane = planes.len() == 1;
         let data = planes.first_mut()?;
         if data.as_raw().chunk.is_null() {
             return None;
@@ -511,27 +679,30 @@ impl<'a> Plane<'a> {
             chunk.flags().bits(),
         )?;
         let stride = chunk.stride();
-        // A cursor-only or partially written buffer may precede the image.
-        row_layout(
-            range.len(),
-            0,
-            stride,
-            info.width as usize,
-            info.height as usize,
-        )
-        .ok()?;
+        // Only linear buffers have a packed CPU row layout. The DRM
+        // modifier describes the addressing of tiled planes to Vulkan.
+        if info.modifier.is_none_or(|m| m == 0) {
+            row_layout(
+                range.len(),
+                0,
+                stride,
+                info.width as usize,
+                info.height as usize,
+            )
+            .ok()?;
+        }
         Some(Self {
             data,
             info,
-            mode,
             range,
             stride,
-            #[cfg(feature = "wgpu-backend")]
-            single_plane,
         })
     }
 
     fn read(self, deadline: Instant) -> Result<Vec<u8>, String> {
+        if self.info.modifier.is_some_and(|m| m != 0) {
+            return Err("cannot map a tiled PipeWire frame as packed pixels".into());
+        }
         let convert = |bytes: &[u8]| {
             convert_frame(
                 &bytes[self.range],
@@ -540,7 +711,7 @@ impl<'a> Plane<'a> {
                 self.info.width as usize,
                 self.info.height as usize,
                 self.info.format,
-                self.mode,
+                self.info.mode,
             )
         };
         let data_type = self.data.type_();
@@ -552,7 +723,7 @@ impl<'a> Plane<'a> {
                 deadline,
                 convert,
             )
-        } else if self.mode == CaptureMode::Hdr {
+        } else if self.info.mode == CaptureMode::Hdr {
             Err("PipeWire HDR requires a linear DMA-BUF".into())
         } else if data_type == spa::buffer::DataType::MemFd
             || data_type == spa::buffer::DataType::MemPtr
@@ -569,15 +740,14 @@ impl<'a> Plane<'a> {
 
     #[cfg(feature = "wgpu-backend")]
     fn import_format(&self) -> Option<wgpu::TextureFormat> {
-        if !self.single_plane
-            || self.data.type_() != spa::buffer::DataType::DmaBuf
+        if self.data.type_() != spa::buffer::DataType::DmaBuf
             || self.stride <= 0
             || self.stride % 4 != 0
             || !self.offset().is_multiple_of(4)
         {
             return None;
         }
-        match (self.mode, self.info.format) {
+        match (self.info.mode, self.info.format) {
             (CaptureMode::Hdr, VideoFormat::xBGR_210LE) => Some(wgpu::TextureFormat::Rgb10a2Unorm),
             (CaptureMode::Sdr, VideoFormat::BGRx | VideoFormat::BGRA) => {
                 Some(wgpu::TextureFormat::Bgra8Unorm)
@@ -601,10 +771,14 @@ impl<'a> Plane<'a> {
         reply: &CaptureReply,
         format: wgpu::TextureFormat,
         deadline: Instant,
-    ) {
+    ) -> Outcome {
         use std::os::fd::BorrowedFd;
-        let mut frame = self.mode.frame(monitor, self.info, Vec::new());
-        let (shared, rx) = crate::gpu::pipewire_texture(frame.format);
+        let mut frame = self.info.frame(monitor, Vec::new());
+        let modifier = self
+            .info
+            .modifier
+            .expect("checked explicit DMA-BUF modifier");
+        let (shared, rx) = crate::gpu::pipewire_texture(frame.format, modifier);
         frame.shared = Some(shared);
         if reply
             .send(crate::capture::finish_capture(
@@ -613,7 +787,7 @@ impl<'a> Plane<'a> {
             ))
             .is_err()
         {
-            return;
+            return Outcome::Delivered;
         }
         // Only the initial offer expires. Once claimed, the renderer gets a
         // private texture and PipeWire cannot recycle this buffer until the
@@ -623,7 +797,7 @@ impl<'a> Plane<'a> {
                 .saturating_duration_since(Instant::now())
                 .min(CAPTURE_TIMEOUT),
         ) else {
-            return;
+            return Outcome::Delivered;
         };
         // SAFETY: the plane belongs to the dequeued buffer on this stack.
         // validate_dmabuf checked the descriptor before we sent the offer.
@@ -634,10 +808,15 @@ impl<'a> Plane<'a> {
             fd,
             (self.info.width, self.info.height),
             format,
-            self.stride as u64,
-            self.offset(),
+            (modifier, self.stride as u64, self.offset()),
         );
+        if modifier != 0
+            && let Err(reason) = result
+        {
+            return Outcome::RetryLinear(request, reason, self.info.mode);
+        }
         request.finish(result, || self.read(Instant::now() + CAPTURE_TIMEOUT));
+        Outcome::Delivered
     }
 }
 
@@ -859,37 +1038,158 @@ fn pq_xbgr210_to_scrgb_f16(
 mod tests {
     use super::*;
 
+    fn serialize(value: &spa::pod::Value) -> Vec<u8> {
+        spa::pod::serialize::PodSerializer::serialize(Cursor::new(Vec::new()), value)
+            .unwrap()
+            .0
+            .into_inner()
+    }
+
     #[test]
-    fn dma_buf_needs_a_fixed_explicit_linear_modifier() {
-        assert!(!explicit_linear_modifier(0, 0));
-        assert!(!explicit_linear_modifier(8, 0));
-        assert!(!explicit_linear_modifier(4, u64::MAX));
-        assert!(explicit_linear_modifier(4, 0));
-        assert!(explicit_linear_modifier(4 | 8, 0));
-        assert!(explicit_linear_modifier(4 | 8 | 1, 0));
+    fn only_fixed_spa_modifiers_identify_the_buffer_layout() {
+        use spa::param::format::FormatProperties;
+        use spa::pod::{ChoiceValue, Pod, Value};
+        use spa::utils::{Choice, ChoiceEnum, ChoiceFlags};
+
+        let tiled = 0x0200_0000_0008_2305;
+        let layouts = Modifiers {
+            xbgr10: vec![tiled],
+            ..Default::default()
+        };
+        let mut offer = format_objects(CaptureMode::Hdr, true, &layouts).remove(0);
+        let parse = |offer: &Value| fixed_modifier(Pod::from_bytes(&serialize(offer)).unwrap());
+        // A producer may first report the entire list, including linear.
+        assert_eq!(parse(&offer), None);
+        for (value, expected) in [
+            (Value::Long(tiled as i64), tiled),
+            (
+                Value::Choice(ChoiceValue::Long(Choice(
+                    ChoiceFlags::empty(),
+                    ChoiceEnum::None(tiled as i64),
+                ))),
+                tiled,
+            ),
+            (modifier_property(&[]).value, 0),
+        ] {
+            let Value::Object(ref mut obj) = offer else {
+                unreachable!()
+            };
+            obj.properties
+                .iter_mut()
+                .find(|p| p.key == FormatProperties::VideoModifier.as_raw())
+                .unwrap()
+                .value = value;
+            assert_eq!(parse(&offer), Some(expected));
+        }
+        assert!(layouts.accepts(VideoFormat::xBGR_210LE, tiled));
+        assert!(!layouts.accepts(VideoFormat::xBGR_210LE, tiled + 1));
+        assert!(!layouts.accepts(VideoFormat::BGRx, tiled));
+        assert!(!Modifiers::default().accepts(VideoFormat::xBGR_210LE, tiled));
+    }
+
+    #[test]
+    fn sdr_offers_only_modifiers_supported_for_each_channel_order() {
+        use spa::param::format::FormatProperties;
+        use spa::pod::{ChoiceValue, Value};
+        use spa::utils::ChoiceEnum;
+
+        let layouts = Modifiers {
+            bgra: vec![11, 12],
+            rgba: vec![21],
+            ..Default::default()
+        };
+        let offers = format_objects(CaptureMode::Sdr, true, &layouts);
+        assert_eq!(offers.len(), 3);
+        for (offer, pair, modifiers) in [
+            (
+                &offers[0],
+                [VideoFormat::BGRx, VideoFormat::BGRA],
+                &[11, 12, 0][..],
+            ),
+            (
+                &offers[1],
+                [VideoFormat::RGBx, VideoFormat::RGBA],
+                &[21, 0][..],
+            ),
+        ] {
+            let Value::Object(obj) = offer else {
+                unreachable!()
+            };
+            let property = |key: FormatProperties| {
+                &obj.properties
+                    .iter()
+                    .find(|p| p.key == key.as_raw())
+                    .unwrap()
+                    .value
+            };
+            let Value::Choice(ChoiceValue::Id(formats)) = property(FormatProperties::VideoFormat)
+            else {
+                panic!("missing format choice")
+            };
+            let ChoiceEnum::Enum { alternatives, .. } = &formats.1 else {
+                unreachable!()
+            };
+            assert_eq!(*alternatives, pair.map(|f| spa::utils::Id(f.as_raw())));
+            let Value::Choice(ChoiceValue::Long(values)) =
+                property(FormatProperties::VideoModifier)
+            else {
+                panic!("missing modifier choice")
+            };
+            let ChoiceEnum::Enum {
+                default,
+                alternatives,
+            } = &values.1
+            else {
+                unreachable!()
+            };
+            assert_eq!(*default, modifiers[0]);
+            assert_eq!(alternatives, modifiers);
+        }
+        let Value::Object(shm) = &offers[2] else {
+            unreachable!()
+        };
+        assert!(
+            !shm.properties
+                .iter()
+                .any(|p| p.key == FormatProperties::VideoModifier.as_raw())
+        );
+    }
+
+    #[test]
+    fn cpu_dma_buf_needs_a_fixed_explicit_linear_modifier() {
+        let linear = |flags, modifier| {
+            has_modifier(flags) && Modifiers::default().accepts(VideoFormat::xBGR_210LE, modifier)
+        };
+        assert!(!linear(0, 0));
+        assert!(!linear(8, 0));
+        assert!(!linear(4, u64::MAX));
+        assert!(linear(4, 0));
+        assert!(linear(4 | 8, 0));
+        assert!(linear(4 | 8 | 1, 0));
     }
 
     #[test]
     fn sdr_prefers_linear_dmabuf_only_for_shared_capture() {
         for shared in [true, false] {
-            let transports: Vec<_> = format_objects(CaptureMode::Sdr, shared)
-                .into_iter()
-                .map(|offer| {
-                    let spa::pod::Value::Object(obj) = offer else {
-                        panic!("expected SPA format object");
-                    };
-                    obj.properties.iter().any(|p| {
-                        p.key == spa::param::format::FormatProperties::VideoModifier.as_raw()
+            let transports: Vec<_> =
+                format_objects(CaptureMode::Sdr, shared, &Modifiers::default())
+                    .into_iter()
+                    .map(|offer| {
+                        let spa::pod::Value::Object(obj) = offer else {
+                            panic!("expected SPA format object");
+                        };
+                        obj.properties.iter().any(|p| {
+                            p.key == spa::param::format::FormatProperties::VideoModifier.as_raw()
+                        })
                     })
-                })
-                .collect();
+                    .collect();
             assert_eq!(transports, [shared, !shared]);
         }
     }
 
     #[test]
     fn sdr_lists_bgrx_as_an_alternative_in_both_offers() {
-        let offers = format_objects(CaptureMode::Sdr, false);
+        let offers = format_objects(CaptureMode::Sdr, false, &Modifiers::default());
         assert_eq!(offers.len(), 2);
         for offer in offers {
             let spa::pod::Value::Object(obj) = offer else {
@@ -922,19 +1222,94 @@ mod tests {
         }
     }
 
+    fn spa_accepts(source: &spa::pod::Value, offer: &spa::pod::Value) -> bool {
+        use spa::pod::Pod;
+        let source = serialize(source);
+        let advertised = serialize(offer);
+        let mut builder = std::mem::MaybeUninit::<spa::sys::spa_pod_builder>::uninit();
+        let mut output = [0u64; 128];
+        let mut result = std::ptr::null_mut();
+        // SAFETY: both serialized input pods and the aligned builder
+        // storage stay live until SPA finishes filtering synchronously.
+        let code = unsafe {
+            spa::sys::spa_pod_builder_init(
+                builder.as_mut_ptr(),
+                output.as_mut_ptr().cast(),
+                std::mem::size_of_val(&output) as u32,
+            );
+            spa::sys::spa_pod_filter(
+                builder.as_mut_ptr(),
+                &mut result,
+                Pod::from_bytes(&source).unwrap().as_raw_ptr(),
+                Pod::from_bytes(&advertised).unwrap().as_raw_ptr(),
+            )
+        };
+        code >= 0 && !result.is_null()
+    }
+
+    #[test]
+    fn spa_requires_hdr_source_metadata_and_dma_buf() {
+        use spa::param::format::FormatProperties as Key;
+        use spa::pod::Value;
+        let offer = format_objects(CaptureMode::Hdr, true, &Modifiers::default()).remove(0);
+        let Value::Object(mut source) = offer.clone() else {
+            unreachable!()
+        };
+        for prop in &mut source.properties {
+            if prop.key == Key::VideoModifier.as_raw() {
+                prop.value = Value::Long(0);
+                prop.flags = spa::pod::PropertyFlags::MANDATORY;
+            }
+        }
+        assert!(spa_accepts(&Value::Object(source.clone()), &offer));
+        for key in [
+            Key::VideoModifier,
+            Key::VideoColorPrimaries,
+            Key::VideoTransferFunction,
+        ] {
+            let mut missing = source.clone();
+            missing.properties.retain(|p| p.key != key.as_raw());
+            assert!(!spa_accepts(&Value::Object(missing), &offer));
+        }
+        for prop in &mut source.properties {
+            if prop.key == Key::VideoTransferFunction.as_raw() {
+                prop.value = Value::Id(spa::utils::Id(spa::sys::SPA_VIDEO_TRANSFER_SRGB));
+            }
+        }
+        assert!(!spa_accepts(&Value::Object(source), &offer));
+    }
+
+    #[test]
+    fn mixed_request_uses_only_the_negotiated_color_mode() {
+        let mixed = FormatRequest::HdrOrSdr;
+        assert_eq!(mixed.modes(), &[CaptureMode::Hdr, CaptureMode::Sdr]);
+        let mut info = spa::param::video::VideoInfoRaw::new();
+        info.set_format(VideoFormat::BGRx);
+        assert_eq!(mixed.negotiated(&info, None), Some(CaptureMode::Sdr));
+        info.set_color_range(spa::sys::SPA_VIDEO_COLOR_RANGE_16_235);
+        assert_eq!(mixed.negotiated(&info, Some(0)), None);
+        info.set_color_range(spa::sys::SPA_VIDEO_COLOR_RANGE_0_255);
+        info.set_transfer_function(SPA_VIDEO_TRANSFER_SMPTE2084);
+        assert_eq!(mixed.negotiated(&info, Some(0)), None);
+        info.set_format(VideoFormat::xBGR_210LE);
+        assert_eq!(mixed.negotiated(&info, Some(0)), None);
+        info.set_color_primaries(spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020);
+        assert_eq!(mixed.negotiated(&info, None), None);
+        assert_eq!(mixed.negotiated(&info, Some(0)), Some(CaptureMode::Hdr));
+        assert_eq!(
+            FormatRequest::Exact(CaptureMode::Sdr).negotiated(&info, Some(0)),
+            None
+        );
+        info.set_color_range(spa::sys::SPA_VIDEO_COLOR_RANGE_16_235);
+        assert_eq!(mixed.negotiated(&info, Some(0)), None);
+    }
+
     #[test]
     fn spa_accepts_a_bgrx_only_source_for_both_sdr_transports() {
         use spa::param::format::FormatProperties;
-        use spa::pod::{Pod, Value, serialize::PodSerializer};
-        let serialize = |value: &Value| {
-            PodSerializer::serialize(Cursor::new(Vec::new()), value)
-                .unwrap()
-                .0
-                .into_inner()
-        };
-        for offer in format_objects(CaptureMode::Sdr, false) {
-            let advertised = serialize(&offer);
-            let Value::Object(mut source) = offer else {
+        use spa::pod::Value;
+        for offer in format_objects(CaptureMode::Sdr, false, &Modifiers::default()) {
+            let Value::Object(mut source) = offer.clone() else {
                 unreachable!()
             };
             for property in &mut source.properties {
@@ -945,28 +1320,9 @@ mod tests {
                     property.flags = spa::pod::PropertyFlags::MANDATORY;
                 }
             }
-            let source = serialize(&Value::Object(source));
-            let mut builder = std::mem::MaybeUninit::<spa::sys::spa_pod_builder>::uninit();
-            let mut output = [0u64; 128];
-            let mut result = std::ptr::null_mut();
-            // SAFETY: both serialized input pods and the aligned builder
-            // storage stay live until SPA finishes filtering synchronously.
-            let code = unsafe {
-                spa::sys::spa_pod_builder_init(
-                    builder.as_mut_ptr(),
-                    output.as_mut_ptr().cast(),
-                    std::mem::size_of_val(&output) as u32,
-                );
-                spa::sys::spa_pod_filter(
-                    builder.as_mut_ptr(),
-                    &mut result,
-                    Pod::from_bytes(&source).unwrap().as_raw_ptr(),
-                    Pod::from_bytes(&advertised).unwrap().as_raw_ptr(),
-                )
-            };
             assert!(
-                code >= 0 && !result.is_null(),
-                "BGRx negotiation failed: {code}"
+                spa_accepts(&Value::Object(source), &offer),
+                "BGRx negotiation failed"
             );
         }
     }
@@ -990,10 +1346,20 @@ mod tests {
     #[test]
     fn native_sdr_remains_available_when_hdr_negotiation_fails() {
         assert_eq!(
-            CaptureMode::attempts(true),
-            &[CaptureMode::Hdr, CaptureMode::Sdr]
+            FormatRequest::attempts(Some(HdrCaptureEncoding::PqBt2020)),
+            &[
+                FormatRequest::Exact(CaptureMode::Hdr),
+                FormatRequest::Exact(CaptureMode::Sdr)
+            ]
         );
-        assert_eq!(CaptureMode::attempts(false), &[CaptureMode::Sdr]);
+        assert_eq!(
+            FormatRequest::attempts(None),
+            &[FormatRequest::Exact(CaptureMode::Sdr)]
+        );
+        assert_eq!(
+            FormatRequest::attempts(Some(HdrCaptureEncoding::Unspecified)),
+            &[FormatRequest::HdrOrSdr]
+        );
     }
 
     fn half_at(bytes: &[u8], offset: usize) -> f32 {

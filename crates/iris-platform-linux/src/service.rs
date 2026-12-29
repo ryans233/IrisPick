@@ -71,20 +71,21 @@ pub(crate) fn record_capture(name: &str, frame: &iris_core::frame::CapturedFrame
 }
 
 #[cfg(feature = "wgpu-backend")]
-pub(crate) fn record_import(imported: bool) {
+pub(crate) fn record_import(modifier: Option<u64>) {
+    let (state, detail) = match modifier {
+        Some(value) => (
+            CapabilityState::Active,
+            format!(
+                "{} · DRM {value:#018x}",
+                iris_i18n::t("Vulkan DMA-BUF import succeeded")
+            ),
+        ),
+        None => (CapabilityState::Fallback, iris_i18n::t("CPU upload").into()),
+    };
     status().import = Some(CapabilityItem {
         name: "GPU zero-copy".into(),
-        state: if imported {
-            CapabilityState::Active
-        } else {
-            CapabilityState::Fallback
-        },
-        detail: iris_i18n::t(if imported {
-            "Vulkan DMA-BUF import succeeded"
-        } else {
-            "CPU upload"
-        })
-        .into(),
+        state,
+        detail,
     });
 }
 

@@ -1,4 +1,4 @@
-//! Convert an imported PipeWire plane to an opaque texture owned by the renderer.
+//! Convert an imported DMA-BUF plane to an opaque texture owned by the renderer.
 
 use wgpu::{ErrorFilter, TextureFormat};
 
@@ -10,7 +10,7 @@ pub(super) fn normalize(
     let format = match source.format() {
         TextureFormat::Rgb10a2Unorm => TextureFormat::Rgba16Float,
         TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm => TextureFormat::Bgra8UnormSrgb,
-        other => return Err(format!("unsupported PipeWire texture format {other:?}")),
+        other => return Err(format!("unsupported DMA-BUF texture format {other:?}")),
     };
     let oom = device.push_error_scope(ErrorFilter::OutOfMemory);
     let internal = device.push_error_scope(ErrorFilter::Internal);
@@ -20,7 +20,7 @@ pub(super) fn normalize(
     // view to keep those bytes intact while forcing the padding channel opaque.
     let render_format = format.remove_srgb_suffix();
     let output = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("pipewire-frame"),
+        label: Some("dmabuf-frame"),
         size: source.size(),
         mip_level_count: 1,
         sample_count: 1,
@@ -40,11 +40,11 @@ pub(super) fn normalize(
         ..Default::default()
     });
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("pipewire-normalize"),
+        label: Some("dmabuf-normalize"),
         source: wgpu::ShaderSource::Wgsl(include_str!("normalize.wgsl").into()),
     });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("pipewire-normalize"),
+        label: Some("dmabuf-normalize"),
         layout: None,
         vertex: wgpu::VertexState {
             module: &shader,
@@ -77,7 +77,7 @@ pub(super) fn normalize(
     if hdr {
         let bytes = crate::pipewire_capture::PQ_LUT.map(f32::to_ne_bytes);
         lut = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("pipewire-pq-lut"),
+            label: Some("dmabuf-pq-lut"),
             size: std::mem::size_of_val(&bytes) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -89,14 +89,14 @@ pub(super) fn normalize(
         });
     }
     let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("pipewire-normalize"),
+        label: Some("dmabuf-normalize"),
         layout: &pipeline.get_bind_group_layout(0),
         entries: &entries,
     });
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("pipewire-normalize"),
+            label: Some("dmabuf-normalize"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &target,
                 depth_slice: None,
@@ -113,14 +113,10 @@ pub(super) fn normalize(
         pass.draw(0..3, 0..1);
     }
     queue.submit([encoder.finish()]);
-    // The producer can reuse the DMA-BUF as soon as we return. Drain the
-    // queue before reporting errors, even if submission validation failed.
-    let finished = device.poll(wgpu::PollType::wait_indefinitely());
     for scope in [validation, internal, oom] {
         if let Some(error) = futures_lite::future::block_on(scope.pop()) {
-            return Err(format!("PipeWire GPU conversion: {error}"));
+            return Err(format!("DMA-BUF GPU conversion: {error}"));
         }
     }
-    finished.map_err(|err| format!("waiting for PipeWire GPU conversion: {err}"))?;
     Ok(output)
 }

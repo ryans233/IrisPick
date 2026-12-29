@@ -601,7 +601,11 @@ fn capture_once(
     let frame = capture_portal(monitor, deadline, wl_cache, handoff, kwin)?;
     log::info!(
         "capture (xdg-desktop-portal): {} in {} ms",
-        if frame.is_none() { "DMA-BUF" } else { "CPU" },
+        if frame.is_none() {
+            "DMA-BUF handoff"
+        } else {
+            "CPU"
+        },
         started.elapsed().as_millis()
     );
     Ok(frame)
@@ -1296,31 +1300,7 @@ fn captured_dmabuf(
     height: u32,
     deadline: Instant,
 ) -> Result<CapturedFrame, String> {
-    let fd = alloc.as_fd().as_raw_fd();
-    if alloc.drm_format == crate::gpu::DRM_FORMAT_XRGB8888 {
-        // A raw GPU copy would expose X as alpha. The allocator limits
-        // XRGB to linear images so we can force opaque alpha before upload.
-        let stride = usize::try_from(alloc.stride).map_err(|_| "DMA-BUF stride overflow")?;
-        let offset = usize::try_from(alloc.offset).map_err(|_| "DMA-BUF offset overflow")?;
-        let len = stride
-            .checked_mul(height as usize)
-            .and_then(|bytes| offset.checked_add(bytes))
-            .ok_or("DMA-BUF size overflow")?;
-        return read_dmabuf(fd, 0, len, deadline, |bytes| {
-            let (_, _, pixels) = convert_shm_to_bgra8(
-                &bytes[offset..],
-                width,
-                height,
-                stride,
-                wl_shm::Format::Xrgb8888,
-                false,
-                Transform::Normal,
-            )
-            .map_err(|e| e.to_string())?;
-            Ok(bgra_frame(pixels, width, height, monitor))
-        });
-    }
-    wait_dmabuf(fd, deadline)?;
+    wait_dmabuf(alloc.as_fd().as_raw_fd(), deadline)?;
     let format = alloc.frame_format;
     let color_state = if format.is_hdr() {
         monitor
@@ -2487,6 +2467,40 @@ fn stream_monitor(
     candidates.next().is_none().then_some(selected)
 }
 
+/// An offered texture already defines the output, dimensions and color mode.
+/// Read one new CPU frame from the authorized node without reopening the picker.
+#[cfg(feature = "wgpu-backend")]
+async fn retry_linear_capture(
+    remote: impl Future<Output = Result<OwnedFd, CaptureError>>,
+    mode: crate::pipewire_capture::CaptureMode,
+    node_id: u32,
+    monitor: &MonitorInfo,
+    deadline: Instant,
+) -> Result<Arc<[u8]>, String> {
+    use crate::pipewire_capture::{self, Modifiers, Outcome};
+    // Let the surrounding portal watcher process queued revocations.
+    futures_lite::future::yield_now().await;
+    let fd = remote.await.map_err(|e| e.to_string())?;
+    let budget = remaining(deadline).map_err(|e| e.to_string())?;
+    let outcome = pipewire_capture::capture(
+        pipewire_capture::FormatRequest::Exact(mode),
+        fd,
+        node_id,
+        monitor,
+        budget,
+        None,
+        &Modifiers::default(),
+    )
+    .await?;
+    futures_lite::future::yield_now().await;
+    let Outcome::Cpu(frame) = outcome else {
+        return Err("expected a CPU frame from PipeWire".into());
+    };
+    finish_capture("ScreenCast / PipeWire", frame)
+        .map(|frame| frame.bytes)
+        .map_err(|err| err.to_string())
+}
+
 async fn capture_portal_screencast(
     monitor: &mut MonitorInfo,
     deadline: Instant,
@@ -2592,16 +2606,51 @@ async fn capture_portal_screencast(
                 .await
                 .map_err(|err| portal_error("open_pipe_wire_remote", err))
         };
-        let wants_hdr = requested_encoding(monitor) == Some(HdrCaptureEncoding::PqBt2020);
-        for mode in crate::pipewire_capture::CaptureMode::attempts(wants_hdr) {
-            let fd = open_remote().await?;
-            let budget = remaining(deadline)?;
-            match crate::pipewire_capture::capture(*mode, fd, node_id, monitor, budget, handoff)
+        use crate::pipewire_capture::{self, Modifiers, Outcome};
+        let encoding = requested_encoding(monitor);
+        for &offer in pipewire_capture::FormatRequest::attempts(encoding) {
+            #[cfg(feature = "wgpu-backend")]
+            let mut modifiers = handoff
+                .map(|_| Modifiers::for_monitor(offer, monitor))
+                .unwrap_or_default();
+            #[cfg(not(feature = "wgpu-backend"))]
+            let mut modifiers = Modifiers::default();
+            loop {
+                let fd = open_remote().await?;
+                let budget = remaining(deadline)?;
+                match pipewire_capture::capture(
+                    offer, fd, node_id, monitor, budget, handoff, &modifiers,
+                )
                 .await
-            {
-                Ok(Some(frame)) => return finish_capture("ScreenCast / PipeWire", frame).map(Some),
-                Ok(None) => return Ok(None),
-                Err(err) => log::debug!("native PipeWire {} capture failed ({err})", mode.label()),
+                {
+                    Ok(Outcome::Cpu(frame)) => {
+                        return finish_capture("ScreenCast / PipeWire", frame).map(Some);
+                    }
+                    #[cfg(feature = "wgpu-backend")]
+                    Ok(Outcome::Delivered) => return Ok(None),
+                    #[cfg(feature = "wgpu-backend")]
+                    Ok(Outcome::RetryLinear(request, reason, mode)) => {
+                        log::debug!(
+                            "retrying {} capture with CPU pixels after DMA-BUF import failed ({reason})",
+                            mode.label()
+                        );
+                        let fallback =
+                            retry_linear_capture(open_remote(), mode, node_id, monitor, deadline)
+                                .await;
+                        request.fallback(reason, fallback);
+                        return Ok(None);
+                    }
+                    Err(err) => {
+                        log::debug!("native PipeWire {} capture failed ({err})", offer.label());
+                        if modifiers.is_empty() {
+                            break;
+                        }
+                        // Retry a rejected layout in the same color mode
+                        // before negotiating a lower precision stream.
+                        modifiers = Modifiers::default();
+                        futures_lite::future::yield_now().await;
+                    }
+                }
             }
         }
         let pw_fd = open_remote().await?;

@@ -1232,7 +1232,7 @@ fn wayland_capabilities(kind: CompositorKind) -> Vec<CapabilityItem> {
         Some(_) if cfg!(feature = "wgpu-backend") => CapabilityItem {
             name: iris_i18n::t("GPU zero-copy").into(),
             state: CapabilityState::Fallback,
-            detail: iris_i18n::t("CPU wl_shm / portal upload").into(),
+            detail: iris_i18n::t("PipeWire DMA-BUF import unverified").into(),
         },
         Some(_) => CapabilityItem {
             name: iris_i18n::t("GPU zero-copy").into(),
