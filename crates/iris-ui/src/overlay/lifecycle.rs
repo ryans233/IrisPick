@@ -3,6 +3,13 @@
 
 use super::*;
 
+impl Drop for OverlaySession {
+    fn drop(&mut self) {
+        // The resident backend and existing pins can outlive this overlay.
+        self.release_control_detection();
+    }
+}
+
 impl OverlaySession {
     pub fn window(&self) -> &Window {
         &self.window
@@ -20,7 +27,13 @@ impl OverlaySession {
         // settings file or `IRISPICK_LINUX_*` env never alters macOS/Windows
         // element detection.
         let linux = cfg!(target_os = "linux");
-        self.elements_enabled = !linux || settings.linux_elements;
+        let enabled = !linux || settings.linux_elements;
+        if !enabled || self.selection.is_some() {
+            self.release_control_detection();
+        } else if !self.elements_enabled {
+            self.element_mode = true;
+        }
+        self.elements_enabled = enabled;
         self.atspi_enabled = linux && settings.linux_atspi;
         self.element_only_window = linux && !self.atspi_enabled;
         self.element_configured = false;
@@ -29,8 +42,9 @@ impl OverlaySession {
             self.element_preview = None;
             self.element_result = None;
         }
-        if self.element_detection_available() {
+        if self.element_mode && self.selection.is_none() {
             self.configure_detector();
+            self.request_initial_control();
         }
     }
 
@@ -79,6 +93,7 @@ impl OverlaySession {
     /// textures stay allocated so a repeat inside the park window only writes
     /// new pixels into them.
     pub fn park(&mut self) {
+        self.release_control_detection();
         self.window.set_visible(false);
         self.renderer.park();
         self.reset_transient();
@@ -152,7 +167,6 @@ impl OverlaySession {
         if let Some(detector) = self.platform.element_detector.as_deref() {
             detector.reset_cache();
         }
-        self.configure_detector();
         self.ui.close_requested = false;
         self.ui.toolbar_rect = None;
         self.ui.menu_rect = None;
@@ -200,6 +214,7 @@ impl OverlaySession {
         // repeat path allocates no 4K textures and takes no GPU wait.
         self.renderer.release_source();
         self.reset_transient();
+        self.configure_detector();
         self.sync_cursor_to_platform();
         self.renderer.upload_frame(frame)?;
         // Present a clean, annotation-free frame while the window is still
@@ -221,6 +236,7 @@ impl OverlaySession {
         self.window.set_visible(true);
         self.window.focus_window();
         self.platform.window.overlay_shown(&self.window);
+        self.request_initial_control();
         self.window.request_redraw();
         // Winit may not deliver the first RedrawRequested until an input event
         // on some macOS window states. Keep a short retry deadline so the
@@ -445,6 +461,7 @@ impl OverlaySession {
         let t_focus = started.elapsed();
         self.platform.window.overlay_shown(&self.window);
         self.configure_detector();
+        self.request_initial_control();
         self.window.request_redraw();
         self.deadline = Some(Instant::now() + std::time::Duration::from_millis(16));
         log::info!(

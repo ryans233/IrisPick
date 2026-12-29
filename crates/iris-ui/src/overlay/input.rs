@@ -1030,6 +1030,7 @@ impl OverlaySession {
                 self.element_preview
             };
             if self.selection.is_some() {
+                self.release_control_detection();
                 self.element_mode = false;
                 self.element_preview = None;
                 self.element_result = None;
@@ -1397,6 +1398,8 @@ impl OverlaySession {
         if only_window {
             self.element_only_window = !self.element_only_window;
             self.element_configured = false;
+            self.element_preview = None;
+            self.element_result = None;
             if self.element_mode {
                 self.configure_detector();
                 self.request_element(ElementQuery::Hit(self.screen_point()));
@@ -1410,6 +1413,7 @@ impl OverlaySession {
             self.configure_detector();
             self.request_element(ElementQuery::Hit(self.screen_point()));
         } else {
+            self.release_control_detection();
             self.element_preview = None;
             if let Some(detector) = self.platform.element_detector.as_deref() {
                 detector.reset_cache();
@@ -1444,6 +1448,29 @@ impl OverlaySession {
         self.element_configured = true;
     }
 
+    pub(super) fn request_initial_control(&mut self) {
+        // A hotkey capture can start without any CursorMoved event.
+        if self.active && self.atspi_enabled && self.element_configured && self.element_mode {
+            self.request_element(ElementQuery::Hit(self.screen_point()));
+        }
+    }
+
+    pub(super) fn release_control_detection(&mut self) {
+        if cfg!(target_os = "linux")
+            && self.element_configured
+            && !self.element_only_window
+            && let Some(detector) = self.platform.element_detector.as_deref()
+        {
+            // Reconfigure on the worker so queued hits cannot reopen AT-SPI.
+            detector.configure(DetectorConfig {
+                linux_elements: false,
+                only_window: true,
+                ..Default::default()
+            });
+            self.element_configured = false;
+        }
+    }
+
     fn request_element(&mut self, kind: ElementQuery) {
         let Some(detector) = self.platform.element_detector.as_deref() else {
             return;
@@ -1458,7 +1485,10 @@ impl OverlaySession {
             return;
         };
         for result in detector.take_results() {
-            if self.selection.is_some()
+            if !self.element_mode
+                || self.selection.is_some()
+                || (self.element_only_window
+                    && result.element.kind == iris_element::ElementKind::Accessible)
                 || is_stale(&result, self.element_point, self.element_sequence)
             {
                 continue;
