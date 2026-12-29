@@ -738,8 +738,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Enable element detection", "启用元素探测"),
     ("Use AT-SPI controls", "使用 AT-SPI 控件探测"),
     (
-        "Window detection is enabled by default. On GNOME this requires the IrisPick Shell extension; enabling it asks for administrator authentication to install the extension. Other Wayland compositors use their native window IPC. AT-SPI control refinement is off by default; enable it here or toggle it per capture with Shift+Tab.",
-        "默认仅启用窗口检测。GNOME 下需要 IrisPick Shell 扩展；开启时会请求管理员授权以安装扩展。其他 Wayland 合成器使用原生窗口 IPC。AT-SPI 控件细化默认关闭；可在此手动启用，或在截图时按 Shift+Tab 临时切换。",
+        "Window detection is enabled by default. On GNOME this requires the IrisPick Shell extension, installed in your user's extension directory (administrator authentication is requested only as a fallback if that directory is not writable). Other Wayland compositors use their native window IPC. AT-SPI control refinement is off by default; enable it here or toggle it per capture with Shift+Tab.",
+        "默认启用窗口检测。GNOME 下需要 IrisPick Shell 扩展，会安装到用户扩展目录（仅在该目录不可写时才回退请求管理员授权）。其他 Wayland 合成器使用原生窗口 IPC。AT-SPI 控件细化默认关闭；可在此手动启用，或在截图时按 Shift+Tab 临时切换。",
     ),
     (
         "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",
@@ -747,8 +747,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ),
     ("Install GNOME Shell extension?", "安装 GNOME Shell 扩展？"),
     (
-        "Element detection on GNOME requires the IrisPick Shell extension, which is not installed or not enabled. Install and enable it now? Administrator authentication will be requested. Choose No to disable element detection; you can re-enable it later in Settings → Advanced → Element Detection.",
-        "GNOME 下的元素探测需要 IrisPick Shell 扩展，当前尚未安装或未启用。是否现在安装并启用？继续后将请求管理员认证。选择“否”会禁用元素探测；之后可在 设置 → 高级 → 元素探测 中重新开启。",
+        "Element detection on GNOME requires the IrisPick Shell extension, which is not installed or not enabled. Install and enable it now in your user's extension directory? Choose No to disable element detection; you can re-enable it later in Settings → Advanced → Element Detection.",
+        "GNOME 下的元素探测需要 IrisPick Shell 扩展，当前尚未安装或未启用。是否现在安装并启用到用户扩展目录？选择“否”会禁用元素探测；之后可在 设置 → 高级 → 元素探测 中重新开启。",
     ),
     ("Element detection disabled", "元素探测已禁用"),
     (

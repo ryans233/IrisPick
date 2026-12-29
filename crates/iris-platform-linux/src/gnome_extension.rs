@@ -2,13 +2,16 @@
 //!
 //! GNOME does not expose a window-list protocol to ordinary Wayland clients.
 //! The embedded shell extension publishes the compositor window list on the
-//! session bus; this module checks its state, installs it through `pkexec`
-//! when missing, and enables it in the user's GNOME Shell settings.
+//! session bus; this module checks its state, installs it into the user's
+//! extension directory (falling back to a system-wide `pkexec` install only
+//! when that directory cannot be written), and enables it in the user's GNOME
+//! Shell settings.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -49,24 +52,59 @@ pub enum GnomeSetupOutcome {
     Ready,
     /// Installed/enabled, but GNOME Shell must be restarted (logout/login).
     InstalledNeedsRelogin,
-    /// The administrator authentication prompt was cancelled or failed.
+    /// Installing or enabling the extension failed (including a cancelled
+    /// privileged fallback).
     Declined(String),
 }
 
-pub fn is_gnome_session() -> bool {
-    for key in [
+/// True when one desktop identifier names GNOME. Identifiers are
+/// colon/semicolon-separated tokens (`ubuntu:GNOME`, `gnome-xorg`,
+/// `pop:GNOME`); matching whole tokens keeps unrelated names that merely
+/// contain those substrings from matching.
+fn desktop_value_names_gnome(value: &str) -> bool {
+    value.split([':', ';']).any(|token| {
+        let token = token.trim().to_ascii_lowercase();
+        token == "gnome" || token.starts_with("gnome-") || token == "ubuntu"
+    })
+}
+
+fn env_names_gnome() -> bool {
+    [
         "XDG_CURRENT_DESKTOP",
         "XDG_SESSION_DESKTOP",
         "DESKTOP_SESSION",
-    ] {
-        if let Ok(value) = std::env::var(key) {
-            let lower = value.to_ascii_lowercase();
-            if lower.contains("gnome") || lower.contains("ubuntu") {
-                return true;
-            }
+    ]
+    .into_iter()
+    .filter_map(|key| std::env::var(key).ok())
+    .any(|value| desktop_value_names_gnome(&value))
+}
+
+/// Whether `org.gnome.Shell` owns its session-bus name, or `None` when the
+/// session bus is unavailable.
+fn gnome_shell_on_bus() -> Option<bool> {
+    block_on_timeout(DETECT_TIMEOUT, async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let dbus = zbus::fdo::DBusProxy::new(&conn).await.ok()?;
+        let name = zbus::names::BusName::try_from("org.gnome.Shell").ok()?;
+        dbus.name_has_owner(name).await.ok()
+    })
+    .flatten()
+}
+
+/// True when the running session is GNOME Shell.
+///
+/// Desktops built on GNOME session plumbing without GNOME Shell (Budgie,
+/// Unity, some Ubuntu variants) also expose `gnome`/`ubuntu` tokens, so when
+/// the session bus is reachable `org.gnome.Shell` must actually own its bus
+/// name. Without a bus (containers, early boot) the env tokens are trusted.
+pub fn is_gnome_session() -> bool {
+    static GNOME_SESSION: LazyLock<bool> = LazyLock::new(|| {
+        if !env_names_gnome() {
+            return false;
         }
-    }
-    false
+        gnome_shell_on_bus().unwrap_or(true)
+    });
+    *GNOME_SESSION
 }
 
 fn extension_base_dirs() -> Vec<PathBuf> {
@@ -448,6 +486,19 @@ fn enable_extension_in_gsettings() -> Result<(), String> {
     Ok(())
 }
 
+fn write_extension_files(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+    for (name, contents) in [
+        ("metadata.json", EXTENSION_METADATA),
+        ("extension.js", EXTENSION_JS),
+    ] {
+        let path = dir.join(name);
+        std::fs::write(&path, contents)
+            .map_err(|err| format!("write {}: {err}", path.display()))?;
+    }
+    Ok(())
+}
+
 fn write_staging_dir() -> Result<PathBuf, String> {
     let unique = format!(
         "irispick-gnome-extension-{}-{}",
@@ -458,12 +509,27 @@ fn write_staging_dir() -> Result<PathBuf, String> {
             .unwrap_or(0)
     );
     let dir = std::env::temp_dir().join(unique);
-    std::fs::create_dir_all(&dir).map_err(|err| format!("create staging dir: {err}"))?;
-    std::fs::write(dir.join("metadata.json"), EXTENSION_METADATA)
-        .map_err(|err| format!("write extension metadata: {err}"))?;
-    std::fs::write(dir.join("extension.js"), EXTENSION_JS)
-        .map_err(|err| format!("write extension.js: {err}"))?;
+    write_extension_files(&dir)?;
     Ok(dir)
+}
+
+/// User data root (`$XDG_DATA_HOME` or `~/.local/share`) for user extensions.
+fn user_data_home() -> Option<PathBuf> {
+    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(data_home));
+    }
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(|home| PathBuf::from(home).join(".local/share"))
+}
+
+/// Install the extension for the current user without requiring root. This
+/// works on immutable/atomic distributions where `/usr/share` is read-only.
+fn install_extension_to_user_dir() -> Result<(), String> {
+    let root = user_data_home()
+        .ok_or_else(|| "no user data directory (XDG_DATA_HOME/HOME unset)".to_string())?;
+    let dir = root.join(EXTENSION_BASE_DIR).join(GNOME_EXTENSION_UUID);
+    write_extension_files(&dir)
 }
 
 fn install_extension_with_pkexec() -> Result<(), String> {
@@ -538,10 +604,13 @@ pub fn ensure_gnome_extension() -> GnomeSetupOutcome {
         log::warn!("GNOME extension state: {err}; reinstalling");
     }
     if !extension_files_current()
-        && let Err(err) = install_extension_with_pkexec()
+        && let Err(user_err) = install_extension_to_user_dir()
     {
-        log::warn!("install GNOME extension: {err}");
-        return GnomeSetupOutcome::Declined(err);
+        log::debug!("user-dir GNOME extension install unavailable: {user_err}");
+        if let Err(err) = install_extension_with_pkexec() {
+            log::warn!("install GNOME extension: {err}");
+            return GnomeSetupOutcome::Declined(err);
+        }
     }
     if let Err(err) = enable_extension_in_gsettings() {
         log::warn!("enable GNOME extension: {err}");
@@ -594,6 +663,25 @@ mod tests {
     }
 
     #[test]
+    fn matches_gnome_desktop_tokens_only() {
+        for value in ["GNOME", "ubuntu:GNOME", "pop:GNOME", "gnome-xorg", "Ubuntu"] {
+            assert!(desktop_value_names_gnome(value), "{value}");
+        }
+        for value in [
+            "KDE",
+            "Hyprland",
+            "sway",
+            "niri",
+            "Budgie",
+            "Unity",
+            "X-Cinnamon",
+            "LXQt",
+        ] {
+            assert!(!desktop_value_names_gnome(value), "{value}");
+        }
+    }
+
+    #[test]
     fn embeds_extension_assets() {
         let dir = write_staging_dir().unwrap();
         let metadata = std::fs::read_to_string(dir.join("metadata.json")).unwrap();
@@ -603,5 +691,24 @@ mod tests {
         assert!(script.contains(GNOME_EXTENSION_INTERFACE));
         assert!(script.contains("ListWindows"));
         assert!(script.contains("ShowMenu"));
+    }
+
+    #[test]
+    fn writes_extension_files_into_any_directory() {
+        let dir = std::env::temp_dir().join(format!(
+            "irispick-gnome-extension-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_extension_files(&dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("metadata.json")).unwrap(),
+            EXTENSION_METADATA
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("extension.js")).unwrap(),
+            EXTENSION_JS
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

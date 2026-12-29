@@ -15,7 +15,7 @@ pub enum LinuxElementSetup {
     /// The gnome-shell extension was installed; logout/login is needed before
     /// GNOME Shell loads it.
     InstalledNeedsRelogin,
-    /// The user declined administrator authentication or installation failed.
+    /// Installing or enabling the helper extension failed.
     Declined(String),
 }
 

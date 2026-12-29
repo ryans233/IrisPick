@@ -288,8 +288,8 @@ fn disable_linux_element_setup(
 
 /// Ensure the GNOME element-detection helper is installed and enabled when
 /// the Linux preference is on. Returns false when the user declined the
-/// confirmation or administrator prompt and the preference was disabled and
-/// persisted.
+/// confirmation or the installation failed and the preference was disabled
+/// and persisted.
 fn apply_linux_element_setup(
     backend: &Platform,
     settings: &mut RuntimeSettings,
@@ -300,7 +300,7 @@ fn apply_linux_element_setup(
         let answer = rfd::MessageDialog::new()
             .set_title(iris_i18n::t("Install GNOME Shell extension?"))
             .set_description(iris_i18n::t(
-                "Element detection on GNOME requires the IrisPick Shell extension, which is not installed or not enabled. Install and enable it now? Administrator authentication will be requested. Choose No to disable element detection; you can re-enable it later in Settings → Advanced → Element Detection.",
+                "Element detection on GNOME requires the IrisPick Shell extension, which is not installed or not enabled. Install and enable it now in your user's extension directory? Choose No to disable element detection; you can re-enable it later in Settings → Advanced → Element Detection.",
             ))
             .set_buttons(rfd::MessageButtons::YesNo)
             .show();

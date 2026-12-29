@@ -1557,7 +1557,7 @@ impl SettingsUi {
                     hint(
                         ui,
                         iris_i18n::t(
-                            "Window detection is enabled by default. On GNOME this requires the IrisPick Shell extension; enabling it asks for administrator authentication to install the extension. Other Wayland compositors use their native window IPC. AT-SPI control refinement is off by default; enable it here or toggle it per capture with Shift+Tab.",
+                            "Window detection is enabled by default. On GNOME this requires the IrisPick Shell extension, installed in your user's extension directory (administrator authentication is requested only as a fallback if that directory is not writable). Other Wayland compositors use their native window IPC. AT-SPI control refinement is off by default; enable it here or toggle it per capture with Shift+Tab.",
                         ),
                     );
                 },
