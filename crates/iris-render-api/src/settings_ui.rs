@@ -2828,7 +2828,12 @@ mod tests {
         assert_eq!(screenshot.key, "A");
         assert!(screenshot.modifiers.control);
         assert!(screenshot.modifiers.alt);
-        assert_eq!(screenshot.label(), "Ctrl+Alt+A");
+        let expected = if cfg!(target_os = "macos") {
+            "Ctrl+Option+A"
+        } else {
+            "Ctrl+Alt+A"
+        };
+        assert_eq!(screenshot.label(), expected);
 
         ui.handle_native_key_code(KeyCode::AltLeft, false, false);
         ui.handle_native_key_code(KeyCode::ControlLeft, false, false);
