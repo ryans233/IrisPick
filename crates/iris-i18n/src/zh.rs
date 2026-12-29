@@ -1073,6 +1073,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Waiting for shortcut registration", "正在等待快捷键注册"),
     ("Shortcut session closed", "快捷键会话已关闭"),
     ("Last capture", "最近一次截图"),
+    ("Display mode", "当前显示模式"),
+    ("Unknown", "未知"),
+    ("reference white {white} nits", "参考白 {white} 尼特"),
+    ("peak {peak} nits", "峰值 {peak} 尼特"),
     ("CPU upload", "通过 CPU 上传"),
     ("Waiting for DMA-BUF import", "正在等待 DMA-BUF 导入"),
     ("Vulkan DMA-BUF import succeeded", "Vulkan DMA-BUF 导入成功"),
@@ -1287,8 +1291,8 @@ pub const CATALOG: &[(&str, &str)] = &[
         "仅 Unix socket IPC（GlobalShortcuts portal 不可用；请在合成器配置中绑定热键）",
     ),
     (
-        "no HDR display detected (compositor advertises wp_color_manager_v1)",
-        "未检测到 HDR 显示器（合成器提供 wp_color_manager_v1）",
+        "wp-color-management-v1 · no usable HDR metadata",
+        "wp-color-management-v1 · 无可用 HDR 元数据",
     ),
     (
         "wp-color-management-v1 (ExtLinear+sRGB scRGB; PQ/HLG degrades to 8-bit sRGB); HDR metadata on {hdr} of {total} display(s)",

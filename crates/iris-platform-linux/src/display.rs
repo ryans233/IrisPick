@@ -1,7 +1,7 @@
 //! Wayland monitor enumeration using `wl_output`, `zxdg_output_v1`, and
 //! optional `wp_color_manager_v1` HDR metadata.
 
-use iris_core::frame::{HdrDisplayInfo, MonitorInfo};
+use iris_core::frame::{HdrCaptureEncoding, HdrDisplayInfo, MonitorInfo};
 use iris_core::geometry::RectI;
 use wayland_client::protocol::wl_output::{self, Mode, Transform, WlOutput};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
@@ -18,6 +18,7 @@ use wayland_protocols::wp::color_management::v1::client::wp_image_description_v1
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
 
+mod kwin;
 mod layout;
 pub(crate) use layout::{logical_bounds, logical_to_physical, physical_to_logical};
 
@@ -29,6 +30,70 @@ struct ColorDescription {
     target_luminance: Option<(u32, u32)>,
     target_max_cll: Option<u32>,
     target_max_fall: Option<u32>,
+}
+
+/// A compositor can report the current HDR switch even when the display
+/// description lacks the metadata needed to set up an HDR capture.
+pub(crate) struct DisplayMode {
+    pub connector: String,
+    pub hdr_enabled: Option<bool>,
+    pub reference_white: Option<u32>,
+    pub peak: Option<f32>,
+    pub has_hdr_metadata: bool,
+}
+
+fn reported_peak(
+    luminances: Option<(u32, u32, u32)>,
+    target_luminance: Option<(u32, u32)>,
+    target_max_cll: Option<u32>,
+) -> Option<f32> {
+    [
+        target_max_cll,
+        target_luminance.map(|(_, max)| max),
+        luminances.map(|(_, max, _)| max),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|&value| value > 0)
+    .map(|value| value as f32)
+}
+
+impl ColorDescription {
+    fn display_mode(
+        &self,
+        connector: &str,
+        kwin_hdr: Option<bool>,
+        edid_peak: Option<f32>,
+        has_hdr_metadata: bool,
+    ) -> DisplayMode {
+        let reference_white = self.luminances.map(|(_, _, r)| r).filter(|&r| r > 0);
+        let peak = reported_peak(self.luminances, self.target_luminance, self.target_max_cll);
+        let headroom = peak.zip(reference_white).map(|(p, w)| p > w as f32);
+        // Consult only the active output description here. EDID and the
+        // compositor's list of supported modes describe capabilities.
+        let hdr_enabled = kwin_hdr.or(match (self.tf_named, self.primaries_named) {
+            (Some(TransferFunction::St2084Pq | TransferFunction::Hlg), Some(Primaries::Bt2020)) => {
+                Some(true)
+            }
+            (Some(TransferFunction::ExtLinear), Some(Primaries::Srgb)) => {
+                headroom.filter(|&hdr| hdr)
+            }
+            (
+                Some(TransferFunction::Srgb | TransferFunction::Gamma22 | TransferFunction::Bt1886),
+                Some(Primaries::Srgb),
+            ) if headroom != Some(true) => Some(false),
+            _ => None,
+        });
+        // PQ's nominal 10,000 nit range is not a measured panel peak.
+        let peak = edid_peak.or(peak.filter(|&p| p < 10_000.0));
+        DisplayMode {
+            connector: connector.to_owned(),
+            hdr_enabled,
+            reference_white,
+            peak: peak.filter(|_| hdr_enabled == Some(true)),
+            has_hdr_metadata,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -53,6 +118,7 @@ struct OutputEntry {
 }
 
 struct State {
+    kwin: kwin::Outputs,
     outputs: Vec<OutputEntry>,
 }
 
@@ -294,37 +360,27 @@ fn hdr_info_from_color_description(
     target_luminance: Option<(u32, u32)>,
     target_max_cll: Option<u32>,
     target_max_fall: Option<u32>,
+    kwin_hdr: Option<bool>,
 ) -> Option<HdrDisplayInfo> {
     let ref_nits = luminances.map(|(_, _, r)| r as f32).filter(|v| *v > 0.0);
-    let max_from_target = target_luminance.map(|(_, m)| m as f32).filter(|v| *v > 0.0);
-    let max_from_primary = luminances.map(|(_, m, _)| m as f32).filter(|v| *v > 0.0);
-    let max_from_cll = target_max_cll.filter(|v| *v > 0).map(|v| v as f32);
-    let effective_max = max_from_cll.or(max_from_target).or(max_from_primary);
+    let effective_max = reported_peak(luminances, target_luminance, target_max_cll);
 
-    // IrisPick's FP16 capture contract is linear scRGB (BT.709/sRGB primaries,
-    // 1.0 == 80 nits). GNOME ScreenCast exposes PQ/BT.2020 10-bit frames; the
-    // portal capture path requests and decodes those into linear scRGB. Other
-    // HDR signals (HLG or non-BT.2020 primaries) are still degraded to
-    // compositor-tonemapped 8-bit sRGB rather than misinterpreting code values.
-    let pq_bt2020 = matches!(tf, Some(TransferFunction::St2084Pq))
-        && matches!(primaries, Some(Primaries::Bt2020));
-    let linear_srgb = matches!(tf, Some(TransferFunction::ExtLinear))
-        && matches!(primaries, Some(Primaries::Srgb));
-    if !pq_bt2020 && !linear_srgb {
-        if matches!(tf, Some(TransferFunction::St2084Pq | TransferFunction::Hlg)) {
-            log::debug!(
-                "HDR output uses {:?}/{:?}; degrading capture to 8-bit sRGB",
-                tf,
-                primaries
-            );
-        } else if matches!(tf, Some(TransferFunction::ExtLinear)) {
-            log::debug!(
-                "HDR output uses non-sRGB primaries {:?}; degrading capture to 8-bit sRGB",
-                primaries
-            );
-        }
+    // The output HDR switch and the encoding of a captured frame are
+    // independent. In particular Gamma 2.2 with wide primaries is also
+    // possible on an SDR output. Only trust an explicit per-output switch.
+    if kwin_hdr == Some(false) {
         return None;
     }
+    let capture_encoding = match (tf, primaries) {
+        (Some(TransferFunction::St2084Pq), Some(Primaries::Bt2020)) => HdrCaptureEncoding::PqBt2020,
+        (Some(TransferFunction::ExtLinear), Some(Primaries::Srgb)) => {
+            HdrCaptureEncoding::LinearSrgb
+        }
+        _ if kwin_hdr == Some(true) && ref_nits.is_some() && effective_max.is_some() => {
+            HdrCaptureEncoding::Unspecified
+        }
+        _ => return None,
+    };
 
     let sdr_white_nits = ref_nits.unwrap_or(203.0);
     let max_nits = effective_max.unwrap_or(1000.0).max(sdr_white_nits);
@@ -344,7 +400,7 @@ fn hdr_info_from_color_description(
         min_nits,
         sdr_white_nits,
         unit_nits: 80.0,
-        pq_bt2020,
+        capture_encoding,
     })
 }
 
@@ -408,7 +464,7 @@ impl OutputEntry {
     }
 }
 
-fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
+fn query_wayland_monitors(mut modes: Option<&mut Vec<DisplayMode>>) -> Option<Vec<MonitorInfo>> {
     let deadline = crate::wayland::setup_deadline();
     let conn = crate::wayland::connect()
         .inspect_err(|err| log::warn!("Wayland display connection: {err}"))
@@ -418,11 +474,15 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
         .ok()?;
     let qh = queue.handle();
     let mut state = State {
+        kwin: kwin::Outputs::default(),
         outputs: Vec::new(),
     };
 
     let xdg_mgr: Option<ZxdgOutputManagerV1> = globals.bind(&qh, 1..=3, ()).ok();
     let color_mgr: Option<WpColorManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
+    if color_mgr.is_some() || modes.is_some() {
+        kwin::bind(&globals, &qh);
+    }
     for global in globals.list() {
         if global.interface == "wl_output" {
             let version = global.version.min(4);
@@ -487,6 +547,7 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
         } else {
             None
         };
+        let kwin_hdr = state.kwin.hdr_enabled(entry.name.as_deref());
         let mut hdr = hdr_info_from_color_description(
             entry.color.tf_named,
             entry.color.primaries_named,
@@ -494,9 +555,10 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
             entry.color.target_luminance,
             entry.color.target_max_cll,
             entry.color.target_max_fall,
+            kwin_hdr,
         );
         if let Some(h) = hdr.as_mut()
-            && h.pq_bt2020
+            && h.capture_encoding == HdrCaptureEncoding::PqBt2020
         {
             if let Some((max, full)) = edid_hdr {
                 h.max_nits = max.max(h.sdr_white_nits);
@@ -514,10 +576,19 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
             }
         }
         let index = outputs.len();
+        let device_name = entry.name.unwrap_or_else(|| format!("wl-output-{index}"));
+        if let Some(modes) = &mut modes {
+            modes.push(entry.color.display_mode(
+                &device_name,
+                kwin_hdr,
+                edid_hdr.map(|(peak, _)| peak),
+                hdr.is_some(),
+            ));
+        }
         outputs.push((
             MonitorInfo {
                 id: index as u32,
-                device_name: entry.name.unwrap_or_else(|| format!("wl-output-{index}")),
+                device_name,
                 bounds_phys: bounds,
                 work_phys: bounds,
                 scale,
@@ -546,7 +617,7 @@ pub fn wayland_logical_size() -> Option<(f64, f64)> {
     if crate::is_x11() {
         return None;
     }
-    let monitors = query_wayland_monitors()?;
+    let monitors = query_wayland_monitors(None)?;
     let monitor = monitors.into_iter().next()?;
     if monitor.bounds_phys.w <= 0 || monitor.bounds_phys.h <= 0 {
         return None;
@@ -557,7 +628,13 @@ pub fn wayland_logical_size() -> Option<(f64, f64)> {
 
 /// Headless sessions have no real capture target.
 pub fn monitors() -> Vec<MonitorInfo> {
-    query_wayland_monitors().unwrap_or_default()
+    query_wayland_monitors(None).unwrap_or_default()
+}
+
+pub(crate) fn display_modes() -> Vec<DisplayMode> {
+    let mut modes = Vec::new();
+    query_wayland_monitors(Some(&mut modes));
+    modes
 }
 
 /// Return the active/focused monitor via cursor position (Hyprland / KWin)
@@ -776,11 +853,82 @@ mod tests {
     }
 
     #[test]
+    fn display_mode_uses_the_current_switch_without_requiring_capture_metadata() {
+        let unknown = ColorDescription::default();
+        let status = unknown.display_mode("DP-2", Some(true), None, false);
+        assert_eq!(status.hdr_enabled, Some(true));
+        assert!(!status.has_hdr_metadata);
+        assert_eq!((status.reference_white, status.peak), (None, None));
+        let status = unknown.display_mode("DP-2", None, Some(456.0), false);
+        assert_eq!((status.hdr_enabled, status.peak), (None, None));
+
+        let mut color = ColorDescription {
+            tf_named: Some(TransferFunction::Gamma22),
+            primaries_named: Some(Primaries::Bt2020),
+            luminances: Some((0, 456, 140)),
+            ..Default::default()
+        };
+        assert_eq!(
+            color.display_mode("DP-2", None, None, false).hdr_enabled,
+            None
+        );
+        let status = color.display_mode("DP-2", Some(true), None, true);
+        assert_eq!(status.hdr_enabled, Some(true));
+        assert_eq!(
+            (status.reference_white, status.peak),
+            (Some(140), Some(456.0))
+        );
+        color.tf_named = Some(TransferFunction::St2084Pq);
+        let disabled = color.display_mode("DP-2", Some(false), None, false);
+        assert_eq!((disabled.hdr_enabled, disabled.peak), (Some(false), None));
+    }
+
+    #[test]
+    fn active_wayland_color_description_distinguishes_hdr_sdr_and_unknown() {
+        let mut color = ColorDescription {
+            tf_named: Some(TransferFunction::St2084Pq),
+            primaries_named: Some(Primaries::Bt2020),
+            luminances: Some((50, 10_000, 203)),
+            ..Default::default()
+        };
+        let status = color.display_mode("DP-1", None, None, true);
+        assert_eq!(status.hdr_enabled, Some(true));
+        assert_eq!(status.peak, None);
+        let status = color.display_mode("DP-1", None, Some(455.515), true);
+        assert_eq!(status.peak, Some(455.515));
+
+        color.primaries_named = Some(Primaries::Srgb);
+        color.tf_named = Some(TransferFunction::ExtLinear);
+        color.luminances = None;
+        assert_eq!(
+            color.display_mode("DP-1", None, None, true).hdr_enabled,
+            None
+        );
+        color.luminances = Some((0, 80, 80));
+        color.target_luminance = Some((0, 600));
+        assert_eq!(
+            color.display_mode("DP-1", None, None, true).hdr_enabled,
+            Some(true)
+        );
+        color.tf_named = Some(TransferFunction::Gamma22);
+        assert_eq!(
+            color.display_mode("DP-1", None, None, false).hdr_enabled,
+            None
+        );
+        color.target_luminance = None;
+        assert_eq!(
+            color.display_mode("DP-1", None, None, false).hdr_enabled,
+            Some(false)
+        );
+    }
+
+    #[test]
     fn only_identified_srgb_primaries_allow_linear_scrgb() {
         let linear = |xy| {
             hdr_info_from_color_description(
                 Some(TransferFunction::ExtLinear),
                 known_primaries(xy),
+                None,
                 None,
                 None,
                 None,
@@ -809,6 +957,33 @@ mod tests {
     }
 
     #[test]
+    fn kwin_gamma22_requires_an_active_hdr_output_and_preserves_reference_white() {
+        let output = |enabled| {
+            hdr_info_from_color_description(
+                Some(TransferFunction::Gamma22),
+                Some(Primaries::Bt2020),
+                Some((0, 456, 140)),
+                Some((50, 456)),
+                Some(456),
+                Some(456),
+                enabled,
+            )
+        };
+        assert!(output(None).is_none());
+        assert!(output(Some(false)).is_none());
+        let hdr = output(Some(true)).unwrap();
+        assert_eq!(hdr.capture_encoding, HdrCaptureEncoding::Unspecified);
+        assert_eq!(hdr.sdr_white_nits, 140.0);
+        assert_eq!(hdr.max_nits, 456.0);
+        assert_eq!(hdr.max_full_frame_nits, 456.0);
+        assert_eq!(hdr.min_nits, 0.005);
+        assert!(
+            hdr_info_from_color_description(None, None, None, None, None, None, Some(true))
+                .is_none()
+        );
+    }
+
+    #[test]
     fn derives_hdr_metadata_from_color_description() {
         // Standard SDR gamma22 / sRGB returns None.
         assert!(
@@ -817,6 +992,7 @@ mod tests {
                 Some(Primaries::Srgb),
                 Some((2000, 80, 80)),
                 Some((2000, 80)),
+                None,
                 None,
                 None,
             )
@@ -832,9 +1008,10 @@ mod tests {
             Some((50, 1000)),
             None,
             Some(600),
+            None,
         )
         .unwrap();
-        assert!(pq.pq_bt2020);
+        assert_eq!(pq.capture_encoding, HdrCaptureEncoding::PqBt2020);
         assert_eq!(pq.max_nits, 1000.0);
         assert_eq!(pq.max_full_frame_nits, 600.0);
         assert_eq!(pq.sdr_white_nits, 203.0);
@@ -847,6 +1024,7 @@ mod tests {
                 Some((50, 1000)),
                 None,
                 Some(600),
+                None,
             )
             .is_none()
         );
@@ -857,6 +1035,7 @@ mod tests {
                 Some((0, 400, 100)),
                 None,
                 Some(800),
+                None,
                 None,
             )
             .is_none()
@@ -870,12 +1049,13 @@ mod tests {
             None,
             Some(800),
             None,
+            None,
         )
         .unwrap();
         assert_eq!(ext.max_nits, 800.0);
         assert_eq!(ext.max_full_frame_nits, 800.0);
         assert_eq!(ext.sdr_white_nits, 100.0);
         assert_eq!(ext.unit_nits, 80.0);
-        assert!(!ext.pq_bt2020);
+        assert_eq!(ext.capture_encoding, HdrCaptureEncoding::LinearSrgb);
     }
 }

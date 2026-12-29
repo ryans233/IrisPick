@@ -1143,6 +1143,30 @@ fn x11_capabilities() -> Vec<CapabilityItem> {
     ]
 }
 
+fn display_mode_item(mode: &crate::display::DisplayMode) -> CapabilityItem {
+    let (state, label) = match mode.hdr_enabled {
+        Some(true) => (CapabilityState::Active, "HDR"),
+        Some(false) => (CapabilityState::Active, "SDR"),
+        None => (CapabilityState::Unavailable, iris_i18n::t("Unknown")),
+    };
+    let mut detail = format!("{} · {label}", mode.connector);
+    if let Some(white) = mode.reference_white {
+        detail.push_str(" · ");
+        detail.push_str(&iris_i18n::tf(
+            "reference white {white} nits",
+            &[("white", &white.to_string())],
+        ));
+    }
+    if let Some(peak) = mode.peak {
+        detail.push_str(" · ");
+        detail.push_str(&iris_i18n::tf(
+            "peak {peak} nits",
+            &[("peak", &format!("{peak:.1}"))],
+        ));
+    }
+    item("Display mode", state, detail)
+}
+
 fn wayland_capabilities(kind: CompositorKind) -> Vec<CapabilityItem> {
     let globals = probe_wayland_globals();
     let mut capabilities = Vec::new();
@@ -1218,7 +1242,19 @@ fn wayland_capabilities(kind: CompositorKind) -> Vec<CapabilityItem> {
     };
     capabilities.push(zero_copy_item);
 
-    // 3. HDR display metadata
+    // 3. Current output modes and available HDR display metadata
+    let modes = globals
+        .as_ref()
+        .map(|_| crate::display::display_modes())
+        .unwrap_or_default();
+    if modes.is_empty() {
+        capabilities.push(item(
+            "Display mode",
+            CapabilityState::Unavailable,
+            iris_i18n::t("Unknown"),
+        ));
+    }
+    capabilities.extend(modes.iter().map(display_mode_item));
     let hdr_item = match &globals {
         None => CapabilityItem {
             name: iris_i18n::t("HDR display metadata").into(),
@@ -1226,10 +1262,9 @@ fn wayland_capabilities(kind: CompositorKind) -> Vec<CapabilityItem> {
             detail: iris_i18n::t("no Wayland connection").into(),
         },
         Some(g) if g.wp_color_manager => {
-            let monitors = crate::display::monitors();
-            let hdr_count = monitors
+            let hdr_count = modes
                 .iter()
-                .filter(|monitor| monitor.hdr.is_some())
+                .filter(|mode| mode.has_hdr_metadata)
                 .count();
             if hdr_count > 0 {
                 CapabilityItem {
@@ -1239,7 +1274,7 @@ fn wayland_capabilities(kind: CompositorKind) -> Vec<CapabilityItem> {
                         "wp-color-management-v1 · HDR metadata on {hdr} of {total} display(s)",
                         &[
                             ("hdr", &hdr_count.to_string()),
-                            ("total", &monitors.len().to_string()),
+                            ("total", &modes.len().to_string()),
                         ],
                     ),
                 }
@@ -1248,7 +1283,7 @@ fn wayland_capabilities(kind: CompositorKind) -> Vec<CapabilityItem> {
                     name: iris_i18n::t("HDR display metadata").into(),
                     state: CapabilityState::Unavailable,
                     detail: iris_i18n::t(
-                        "no HDR display detected (compositor advertises wp_color_manager_v1)",
+                        "wp-color-management-v1 · no usable HDR metadata",
                     )
                     .into(),
                 }
@@ -1474,6 +1509,34 @@ fn wayland_capabilities(kind: CompositorKind) -> Vec<CapabilityItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_modes_report_the_connector_and_keep_unknown_distinct_from_sdr() {
+        let mut mode = crate::display::DisplayMode {
+            connector: "DP-2".into(),
+            hdr_enabled: Some(true),
+            reference_white: Some(140),
+            peak: Some(455.515),
+            has_hdr_metadata: true,
+        };
+        let hdr = display_mode_item(&mode);
+        assert_eq!(hdr.state, CapabilityState::Active);
+        assert!(hdr.detail.starts_with("DP-2 · HDR"));
+        assert!(hdr.detail.contains("140"));
+        assert!(hdr.detail.contains("455.5"));
+        mode.connector = "HDMI-A-1".into();
+        mode.reference_white = None;
+        mode.peak = None;
+        mode.has_hdr_metadata = false;
+        mode.hdr_enabled = Some(false);
+        let sdr = display_mode_item(&mode);
+        assert_eq!(sdr.state, CapabilityState::Active);
+        assert_eq!(sdr.detail, "HDMI-A-1 · SDR");
+        mode.hdr_enabled = None;
+        let unknown = display_mode_item(&mode);
+        assert_eq!(unknown.state, CapabilityState::Unavailable);
+        assert!(unknown.detail.contains(iris_i18n::t("Unknown")));
+    }
 
     #[test]
     fn x11_desktop_labels_do_not_enable_wayland_paths() {

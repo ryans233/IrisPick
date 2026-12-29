@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="kde_output_device_v2">
+  <copyright><![CDATA[
+    SPDX-FileCopyrightText: 2008-2011 Kristian Høgsberg
+    SPDX-FileCopyrightText: 2010-2011 Intel Corporation
+    SPDX-FileCopyrightText: 2012-2013 Collabora, Ltd.
+    SPDX-FileCopyrightText: 2015 Sebastian Kügler <sebas@kde.org>
+    SPDX-FileCopyrightText: 2021 Méven Car <meven.car@enioka.com>
+
+    SPDX-License-Identifier: MIT-CMU
+
+By obtaining, using, and/or copying this software and/or
+its associated documentation, you agree that you have read, understood, and
+will comply with the following terms and conditions:
+
+Permission to use, copy, modify, and distribute this software and its associated
+documentation for any purpose and without fee is hereby granted, provided
+that the above copyright notice appears in all copies, and that both that
+copyright notice and this permission notice appear in supporting documentation,
+and that the name of the copyright holder not be used in advertising or publicity
+pertaining to distribution of the software without specific, written permission.
+
+THE COPYRIGHT HOLDER DISCLAIM ALL WARRANTIES WITH REGARD TO THIS SOFTWARE,
+INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT
+SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY SPECIAL, INDIRECT OR CONSEQUENTIAL
+DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM THE LOSS OF USE, DATA OR
+PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+  ]]></copyright>
+
+  <!-- Wire signatures through version 21 of plasma-wayland-protocols 1.23.0.
+       The registry requires version 21. Older compositors expose devices directly. -->
+  <interface name="kde_output_device_registry_v2" version="21">
+    <event name="finished" type="destructor" since="21"/>
+    <request name="stop" since="21"/>
+    <event name="output" since="21">
+      <arg name="output" type="new_id" interface="kde_output_device_v2"/>
+    </event>
+  </interface>
+  <interface name="kde_output_device_v2" version="21">
+    <event name="geometry">
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="physical_width" type="int"/>
+      <arg name="physical_height" type="int"/>
+      <arg name="subpixel" type="int"/>
+      <arg name="make" type="string"/>
+      <arg name="model" type="string"/>
+      <arg name="transform" type="int"/>
+    </event>
+    <event name="current_mode">
+      <arg name="mode" type="object" interface="kde_output_device_mode_v2"/>
+    </event>
+    <event name="mode">
+      <arg name="mode" type="new_id" interface="kde_output_device_mode_v2"/>
+    </event>
+    <event name="done"/>
+    <event name="scale">
+      <arg name="factor" type="fixed"/>
+    </event>
+    <event name="edid">
+      <arg name="raw" type="string"/>
+    </event>
+    <event name="enabled">
+      <arg name="enabled" type="int"/>
+    </event>
+    <event name="uuid">
+      <arg name="uuid" type="string"/>
+    </event>
+    <event name="serial_number">
+      <arg name="serialNumber" type="string"/>
+    </event>
+    <event name="eisa_id">
+      <arg name="eisaId" type="string"/>
+    </event>
+    <event name="capabilities">
+      <arg name="flags" type="uint"/>
+    </event>
+    <event name="overscan">
+      <arg name="overscan" type="uint"/>
+    </event>
+    <event name="vrr_policy">
+      <arg name="vrr_policy" type="uint"/>
+    </event>
+    <event name="rgb_range">
+      <arg name="rgb_range" type="uint"/>
+    </event>
+    <event name="name" since="2">
+      <arg name="name" type="string"/>
+    </event>
+    <event name="high_dynamic_range" since="3">
+      <arg name="hdr_enabled" type="uint"/>
+    </event>
+    <event name="sdr_brightness" since="3">
+      <arg name="sdr_brightness" type="uint"/>
+    </event>
+    <event name="wide_color_gamut" since="3">
+      <arg name="wcg_enabled" type="uint"/>
+    </event>
+    <event name="auto_rotate_policy" since="4">
+      <arg name="policy" type="uint"/>
+    </event>
+    <event name="icc_profile_path" since="5">
+      <arg name="profile_path" type="string"/>
+    </event>
+    <event name="brightness_metadata" since="6">
+      <arg name="max_peak_brightness" type="uint"/>
+      <arg name="max_frame_average_brightness" type="uint"/>
+      <arg name="min_brightness" type="uint"/>
+    </event>
+    <event name="brightness_overrides" since="6">
+      <arg name="max_peak_brightness" type="int"/>
+      <arg name="max_average_brightness" type="int"/>
+      <arg name="min_brightness" type="int"/>
+    </event>
+    <event name="sdr_gamut_wideness" since="6">
+      <arg name="gamut_wideness" type="uint"/>
+    </event>
+    <event name="color_profile_source" since="7">
+      <arg name="source" type="uint"/>
+    </event>
+    <event name="brightness" since="8">
+      <arg name="brightness" type="uint"/>
+    </event>
+    <event name="color_power_tradeoff" since="10">
+      <arg name="preference" type="uint"/>
+    </event>
+    <event name="dimming" since="11">
+      <arg name="multiplier" type="uint"/>
+    </event>
+    <event name="replication_source" since="13">
+      <arg name="source" type="string"/>
+    </event>
+    <event name="ddc_ci_allowed" since="14">
+      <arg name="allowed" type="uint"/>
+    </event>
+    <event name="max_bits_per_color" since="15">
+      <arg name="max_bpc" type="uint"/>
+    </event>
+    <event name="max_bits_per_color_range" since="15">
+      <arg name="min_value" type="uint"/>
+      <arg name="max_value" type="uint"/>
+    </event>
+    <event name="automatic_max_bits_per_color_limit" since="15">
+      <arg name="max_bpc_limit" type="uint"/>
+    </event>
+    <event name="edr_policy" since="16">
+      <arg name="policy" type="uint"/>
+    </event>
+    <event name="sharpness" since="17">
+      <arg name="sharpness" type="uint"/>
+    </event>
+    <event name="priority" since="18">
+      <arg name="priority" type="uint"/>
+    </event>
+    <event name="auto_brightness" since="20">
+      <arg name="enabled" type="uint"/>
+    </event>
+    <request name="release" type="destructor" since="21"/>
+    <event name="removed" since="21"/>
+  </interface>
+  <interface name="kde_output_device_mode_v2" version="21">
+    <event name="size">
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="refresh">
+      <arg name="refresh" type="int"/>
+    </event>
+    <event name="preferred"/>
+    <event name="removed"/>
+    <event name="flags" since="19">
+      <arg name="flags" type="uint"/>
+    </event>
+  </interface>
+</protocol>

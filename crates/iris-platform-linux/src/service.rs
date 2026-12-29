@@ -50,8 +50,12 @@ pub(crate) fn record_capture(name: &str, frame: &iris_core::frame::CapturedFrame
         name: "Last capture".into(),
         state: CapabilityState::Active,
         detail: format!(
-            "{name} · {} · {}×{} · {:?}",
-            frame.monitor.device_name, frame.width, frame.height, frame.format
+            "{name} · {} · {}×{} · {:?} ({})",
+            frame.monitor.device_name,
+            frame.width,
+            frame.height,
+            frame.format,
+            if frame.format.is_hdr() { "HDR" } else { "SDR" }
         ),
     });
     state.import = Some(CapabilityItem {

@@ -2,7 +2,7 @@
 
 use std::mem::size_of;
 
-use iris_core::frame::{HdrDisplayInfo, MonitorInfo};
+use iris_core::frame::{HdrCaptureEncoding, HdrDisplayInfo, MonitorInfo};
 use iris_core::geometry::RectI;
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
@@ -151,7 +151,7 @@ fn find_output(
                                 min_nits: d1.MinLuminance,
                                 sdr_white_nits: query_sdr_white_level(device_name).unwrap_or(200.0),
                                 unit_nits: iris_core::color::NITS_PER_SCRGB_UNIT,
-                                pq_bt2020: false,
+                                capture_encoding: HdrCaptureEncoding::LinearSrgb,
                             })
                         } else {
                             None

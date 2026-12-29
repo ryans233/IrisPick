@@ -95,7 +95,7 @@ impl CaptureMode {
         };
         let color_state = monitor
             .hdr
-            .filter(|h| self == Self::Hdr && h.pq_bt2020)
+            .filter(|_| self == Self::Hdr)
             .map(|h| h.color_state())
             .unwrap_or_else(|| format.default_color_state());
         CapturedFrame {

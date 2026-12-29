@@ -35,6 +35,16 @@ impl FrameFormat {
     }
 }
 
+/// Expected HDR capture encoding. The display can be operating in HDR
+/// even when the capture backend only offers SDR pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HdrCaptureEncoding {
+    LinearSrgb,
+    PqBt2020,
+    /// The output advertises HDR without specifying a usable HDR pixel encoding.
+    Unspecified,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HdrDisplayInfo {
     pub max_nits: f32,
@@ -43,9 +53,7 @@ pub struct HdrDisplayInfo {
     pub sdr_white_nits: f32,
     /// Nits represented by `1.0` in the captured FP16 signal.
     pub unit_nits: f32,
-    /// Capture signal is BT.2020 primaries with PQ transfer and must be
-    /// decoded to linear scRGB by the capture backend before upload.
-    pub pq_bt2020: bool,
+    pub capture_encoding: HdrCaptureEncoding,
 }
 
 impl HdrDisplayInfo {
@@ -292,7 +300,7 @@ mod tests {
             min_nits: 0.0,
             sdr_white_nits: 100.0,
             unit_nits: 100.0,
-            pq_bt2020: false,
+            capture_encoding: HdrCaptureEncoding::LinearSrgb,
         };
         let color_state = hdr.color_state();
         assert!((color_state.source_scale() - 1.25).abs() < 1e-6);

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use iris_core::color::ColorState;
-use iris_core::frame::{CapturedFrame, FrameFormat, MonitorInfo};
+use iris_core::frame::{CapturedFrame, FrameFormat, HdrCaptureEncoding, MonitorInfo};
 use iris_core::geometry::RectI;
 use iris_core::pin::decode_image_bytes;
 use iris_platform::{Capture, CaptureError};
@@ -489,6 +489,13 @@ fn kwin_route(auto_kwin: bool, shared: bool, hdr_output: bool) -> KwinCapture {
     } else {
         KwinCapture::BeforePortal
     }
+}
+
+fn requested_encoding(monitor: &MonitorInfo) -> Option<HdrCaptureEncoding> {
+    monitor
+        .hdr
+        .filter(|_| !env_truthy("IRISPICK_FORCE_SDR"))
+        .map(|hdr| hdr.capture_encoding)
 }
 
 fn capture_once(
@@ -1204,7 +1211,7 @@ fn try_ext_dmabuf_capture(
     if state.dmabuf_offers.is_empty() {
         return Err("compositor offered no DMA-BUF formats".into());
     }
-    let want_hdr = monitor.hdr.is_some_and(|h| !h.pq_bt2020) && !env_truthy("IRISPICK_FORCE_SDR");
+    let want_hdr = requested_encoding(monitor) == Some(HdrCaptureEncoding::LinearSrgb);
     let allocator = ensure_allocator(allocator_slot, state.dmabuf_device)?;
     let (width, height) = (state.width, state.height);
     let alloc = allocator.allocate(width, height, &state.dmabuf_offers, want_hdr)?;
@@ -1318,7 +1325,7 @@ fn captured_dmabuf(
     let color_state = if format.is_hdr() {
         monitor
             .hdr
-            .filter(|h| !h.pq_bt2020)
+            .filter(|h| h.capture_encoding == HdrCaptureEncoding::LinearSrgb)
             .map(|h| h.color_state())
             .unwrap_or_else(|| format.default_color_state())
     } else {
@@ -1824,7 +1831,7 @@ fn try_wlr_dmabuf_capture(
                 .unwrap_or_default(),
         })
         .collect();
-    let want_hdr = monitor.hdr.is_some_and(|h| !h.pq_bt2020) && !env_truthy("IRISPICK_FORCE_SDR");
+    let want_hdr = requested_encoding(monitor) == Some(HdrCaptureEncoding::LinearSrgb);
     let allocator = ensure_allocator(allocator_slot, None)?;
     let alloc = allocator.allocate(width, height, &offers, want_hdr)?;
 
@@ -2585,8 +2592,7 @@ async fn capture_portal_screencast(
                 .await
                 .map_err(|err| portal_error("open_pipe_wire_remote", err))
         };
-        let wants_hdr =
-            monitor.hdr.is_some_and(|h| h.pq_bt2020) && !env_truthy("IRISPICK_FORCE_SDR");
+        let wants_hdr = requested_encoding(monitor) == Some(HdrCaptureEncoding::PqBt2020);
         for mode in crate::pipewire_capture::CaptureMode::attempts(wants_hdr) {
             let fd = open_remote().await?;
             let budget = remaining(deadline)?;
@@ -3212,6 +3218,31 @@ mod tests {
         assert!(
             crop_rgba_to_monitor(&img, 2, 4, iris_core::geometry::RectI::new(0, 0, 2, 4)).is_none()
         );
+    }
+
+    #[test]
+    fn hdr_output_alone_does_not_make_a_capture_pq_or_linear() {
+        let mut monitor = test_monitor(2, RectI::new(0, 0, 1, 1), 1.0);
+        monitor.hdr = Some(iris_core::frame::HdrDisplayInfo {
+            max_nits: 456.0,
+            max_full_frame_nits: 456.0,
+            min_nits: 0.005,
+            sdr_white_nits: 140.0,
+            unit_nits: 80.0,
+            capture_encoding: HdrCaptureEncoding::Unspecified,
+        });
+        assert_ne!(
+            requested_encoding(&monitor),
+            Some(HdrCaptureEncoding::PqBt2020)
+        );
+        assert_ne!(
+            requested_encoding(&monitor),
+            Some(HdrCaptureEncoding::LinearSrgb)
+        );
+        let frame = bgra_frame(vec![1, 2, 3, 255], 1, 1, &monitor);
+        assert_eq!(frame.format, FrameFormat::Bgra8Srgb);
+        assert_eq!(frame.color_state, ColorState::SDR);
+        assert_eq!(frame.monitor.hdr, monitor.hdr);
     }
 
     #[test]
