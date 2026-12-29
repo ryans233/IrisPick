@@ -63,11 +63,13 @@ struct FormatInfo {
     linear_dmabuf: bool,
 }
 
-// spa/param/video/raw.h. Older SDKs do not expose these flag names.
+// spa/param/video/raw.h. Older SDKs do not expose this flag name.
 fn explicit_linear_modifier(flags: u32, modifier: u64) -> bool {
     const MODIFIER: u32 = 1 << 2;
-    const FIXATION_REQUIRED: u32 = 1 << 3;
-    flags & (MODIFIER | FIXATION_REQUIRED) == MODIFIER && modifier == 0
+    // Mutter keeps MODIFIER_FIXATION_REQUIRED set alongside MODIFIER in the
+    // negotiated format even when the explicit modifier is linear (0). The
+    // MODIFIER bit says the modifier field is valid; the value must be linear.
+    flags & MODIFIER != 0 && modifier == 0
 }
 
 struct RawFrame {
@@ -209,13 +211,15 @@ fn capture_raw_frame(
                 let modifier = info.modifier();
                 let linear_dmabuf = explicit_linear_modifier(info.flags().bits(), modifier);
                 log::debug!(
-                    "PipeWire {} negotiated format={:?} {}x{} primaries={} transfer={} modifier=0x{modifier:016x}",
+                    "PipeWire {} negotiated format={:?} {}x{} primaries={} transfer={} range={:?} flags=0x{:x} modifier=0x{modifier:016x}",
                     mode.label(),
                     format,
                     size.width,
                     size.height,
                     primaries,
-                    transfer
+                    transfer,
+                    info.color_range(),
+                    info.flags().bits()
                 );
                 let accepted = match mode {
                     CaptureMode::Hdr => {
@@ -735,10 +739,11 @@ mod tests {
     #[test]
     fn dma_buf_needs_a_fixed_explicit_linear_modifier() {
         assert!(!explicit_linear_modifier(0, 0));
+        assert!(!explicit_linear_modifier(8, 0));
         assert!(!explicit_linear_modifier(4, u64::MAX));
-        assert!(!explicit_linear_modifier(4 | 8, 0));
         assert!(explicit_linear_modifier(4, 0));
-        assert!(explicit_linear_modifier(4 | 1, 0));
+        assert!(explicit_linear_modifier(4 | 8, 0));
+        assert!(explicit_linear_modifier(4 | 8 | 1, 0));
     }
 
     #[test]
