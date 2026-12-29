@@ -16,9 +16,13 @@ impl OverlaySession {
         self.picker.settings = settings.clone();
         self.show_shortcut_hints = settings.show_shortcut_hints;
         self.win_uia = settings.win_uia;
-        self.elements_enabled = settings.linux_elements;
-        self.atspi_enabled = settings.linux_atspi;
-        self.element_only_window = cfg!(target_os = "linux") && !settings.linux_atspi;
+        // Linux-only preferences: ignore them on other platforms so a shared
+        // settings file or `IRISPICK_LINUX_*` env never alters macOS/Windows
+        // element detection.
+        let linux = cfg!(target_os = "linux");
+        self.elements_enabled = !linux || settings.linux_elements;
+        self.atspi_enabled = linux && settings.linux_atspi;
+        self.element_only_window = linux && !self.atspi_enabled;
         self.element_configured = false;
         if !self.elements_enabled {
             self.element_mode = false;
@@ -269,7 +273,15 @@ impl OverlaySession {
 
         let size = (frame_size.0.max(1), frame_size.1.max(1));
         let win_scale = window.scale_factor() as f32;
-        let scale = if (win_scale - 1.0).abs() < f32::EPSILON && monitor.scale > 1.0 {
+        // The monitor's scale matches `bounds_phys` and is authoritative for
+        // the frame: winit can report another display's scale for newly
+        // created hidden windows on mixed-DPI desktops (and an integer output
+        // scale on fractional Wayland).
+        let scale = if monitor.scale > 0.0 && (win_scale - monitor.scale).abs() > 0.01 {
+            log::debug!(
+                "overlay scale: winit={win_scale} monitor={} — using monitor scale",
+                monitor.scale
+            );
             monitor.scale
         } else {
             win_scale
