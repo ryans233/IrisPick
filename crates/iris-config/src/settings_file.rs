@@ -3,7 +3,7 @@
 //! The settings panel edits the same structs used at runtime; this module only
 //! serialises them and validates the envelope. Environment overrides stay a
 //! startup-only layer and are intentionally not stored in the document.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use iris_core::color::ToneMapSettings;
 use serde::{Deserialize, Serialize};
@@ -89,16 +89,39 @@ pub fn load_settings_file() -> Result<Option<SettingsDocument>, String> {
     let Some(path) = settings_path() else {
         return Ok(None);
     };
-    if !path.exists() {
-        return Ok(None);
-    }
-    let json = std::fs::read_to_string(&path).map_err(|e| {
-        iris_i18n::tf(
-            "Read settings file failed: {err}",
-            &[("err", &e.to_string())],
-        )
-    })?;
+    load_at(&path)
+}
+
+fn load_at(path: &Path) -> Result<Option<SettingsDocument>, String> {
+    let json = match std::fs::read_to_string(path) {
+        Ok(json) => json,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(iris_i18n::tf(
+                "Read settings file failed: {err}",
+                &[("err", &e.to_string())],
+            ));
+        }
+    };
     import_json(&json).map(Some)
+}
+
+/// Persist a preference changed outside the settings window. Start from the
+/// stored document so startup environment overrides stay in memory. If the
+/// existing document cannot be read or validated, leave it untouched.
+pub fn update_runtime_preference(edit: impl FnOnce(&mut RuntimeSettings)) -> Result<(), String> {
+    let path = settings_path()
+        .ok_or_else(|| iris_i18n::t("Cannot resolve settings directory").to_string())?;
+    update_runtime_preference_at(&path, edit)
+}
+
+fn update_runtime_preference_at(
+    path: &Path,
+    edit: impl FnOnce(&mut RuntimeSettings),
+) -> Result<(), String> {
+    let mut doc = load_at(path)?.unwrap_or_default();
+    edit(&mut doc.runtime);
+    save_at(path, &doc.runtime, &doc.hotkeys, &doc.tone)
 }
 
 /// Write the current settings to the portable settings file.
@@ -109,6 +132,16 @@ pub fn save_settings_file(
 ) -> Result<PathBuf, String> {
     let path = settings_path()
         .ok_or_else(|| iris_i18n::t("Cannot resolve settings directory").to_string())?;
+    save_at(&path, runtime, hotkeys, tone)?;
+    Ok(path)
+}
+
+fn save_at(
+    path: &Path,
+    runtime: &RuntimeSettings,
+    hotkeys: &HotkeySettings,
+    tone: &ToneMapSettings,
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
             iris_i18n::tf(
@@ -118,13 +151,12 @@ pub fn save_settings_file(
         })?;
     }
     let json = export_json(runtime, hotkeys, tone)?;
-    std::fs::write(&path, json).map_err(|e| {
+    std::fs::write(path, json).map_err(|e| {
         iris_i18n::tf(
             "Write settings file failed: {err}",
             &[("err", &e.to_string())],
         )
-    })?;
-    Ok(path)
+    })
 }
 
 #[cfg(test)]
@@ -184,6 +216,30 @@ mod tests {
         let json = r#"{"version":99}"#;
         assert!(import_json(json).is_err());
         assert!(import_json("not json").is_err());
+    }
+
+    #[test]
+    fn preference_changes_preserve_other_disk_values_and_reject_unreadable_documents() {
+        let path = std::env::temp_dir().join(format!("iris-prefs-{}.json", std::process::id()));
+        let mut saved = SettingsDocument::default();
+        saved.runtime.park_secs = 321;
+        saved.hotkeys.pin_clipboard.key = "M".into();
+        saved.tone.exposure = 1.25;
+        save_at(&path, &saved.runtime, &saved.hotkeys, &saved.tone).unwrap();
+        let decline = |runtime: &mut RuntimeSettings| runtime.linux_elements = false;
+        update_runtime_preference_at(&path, decline).unwrap();
+        saved.runtime.linux_elements = false;
+        assert_eq!(load_at(&path).unwrap().unwrap(), saved);
+
+        for invalid in [r#"{"version":99}"#, "malformed", ""] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(update_runtime_preference_at(&path, decline).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+        }
+        std::fs::remove_file(&path).unwrap();
+        update_runtime_preference_at(&path, decline).unwrap();
+        assert!(!load_at(&path).unwrap().unwrap().runtime.linux_elements);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

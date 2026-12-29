@@ -17,7 +17,7 @@ use std::io::Cursor;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use half::f16;
 use iris_core::frame::{CapturedFrame, FrameFormat, MonitorInfo};
@@ -60,6 +60,14 @@ struct FormatInfo {
     width: u32,
     height: u32,
     format: VideoFormat,
+    linear_dmabuf: bool,
+}
+
+// spa/param/video/raw.h. Older SDKs do not expose these flag names.
+fn explicit_linear_modifier(flags: u32, modifier: u64) -> bool {
+    const MODIFIER: u32 = 1 << 2;
+    const FIXATION_REQUIRED: u32 = 1 << 3;
+    flags & (MODIFIER | FIXATION_REQUIRED) == MODIFIER && modifier == 0
 }
 
 struct RawFrame {
@@ -122,6 +130,7 @@ fn capture_raw_frame(
     timeout: Duration,
     mode: CaptureMode,
 ) -> Result<RawFrame, String> {
+    let deadline = Instant::now() + timeout;
     pw::init();
     let mainloop =
         pw::main_loop::MainLoopRc::new(None).map_err(|e| format!("PipeWire loop: {e}"))?;
@@ -171,6 +180,7 @@ fn capture_raw_frame(
                 if id != spa::param::ParamType::Format.as_raw() {
                     return;
                 }
+                state_param.borrow_mut().format = None;
                 let Some(param) = param else {
                     return;
                 };
@@ -197,6 +207,7 @@ fn capture_raw_frame(
                 let primaries = info.color_primaries();
                 let transfer = info.transfer_function();
                 let modifier = info.modifier();
+                let linear_dmabuf = explicit_linear_modifier(info.flags().bits(), modifier);
                 log::debug!(
                     "PipeWire {} negotiated format={:?} {}x{} primaries={} transfer={} modifier=0x{modifier:016x}",
                     mode.label(),
@@ -211,7 +222,9 @@ fn capture_raw_frame(
                         format == VideoFormat::xBGR_210LE
                             && primaries == pw::spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020
                             && transfer == SPA_VIDEO_TRANSFER_SMPTE2084
-                            && modifier == 0
+                            && linear_dmabuf
+                            && matches!(info.color_range(), spa::sys::SPA_VIDEO_COLOR_RANGE_UNKNOWN
+                                | spa::sys::SPA_VIDEO_COLOR_RANGE_0_255)
                     }
                     CaptureMode::Sdr => {
                         (format == VideoFormat::BGRx
@@ -253,11 +266,12 @@ fn capture_raw_frame(
                         width: size.width,
                         height: size.height,
                         format,
+                        linear_dmabuf,
                     });
                 }
             })
             .process(move |stream, _| {
-                let quit = process_frame(stream, &state_process, mode);
+                let quit = process_frame(stream, &state_process, mode, deadline);
                 if quit {
                     ml_process.quit();
                 }
@@ -281,7 +295,15 @@ fn capture_raw_frame(
         }
     });
     timer
-        .update_timer(Some(timeout), None)
+        .update_timer(
+            Some(
+                deadline
+                    .checked_duration_since(Instant::now())
+                    .ok_or("PipeWire setup timed out")?
+                    .max(Duration::from_nanos(1)),
+            ),
+            None,
+        )
         .into_result()
         .map_err(|e| format!("PipeWire capture timer: {e:?}"))?;
 
@@ -395,37 +417,16 @@ fn format_objects(mode: CaptureMode) -> Vec<pw::spa::pod::Value> {
                     Choice,
                     Enum,
                     Id,
+                    // SPA compares only the alternatives, excluding the default.
+                    VideoFormat::BGRx,
                     VideoFormat::BGRx,
                     VideoFormat::BGRA,
                     VideoFormat::RGBx,
                     VideoFormat::RGBA
                 ),
             );
-            let dmabuf = spa::pod::object!(
-                spa::utils::SpaTypes::ObjectParamFormat,
-                spa::param::ParamType::EnumFormat,
-                spa::pod::property!(
-                    spa::param::format::FormatProperties::MediaType,
-                    Id,
-                    spa::param::format::MediaType::Video
-                ),
-                spa::pod::property!(
-                    spa::param::format::FormatProperties::MediaSubtype,
-                    Id,
-                    spa::param::format::MediaSubtype::Raw
-                ),
-                spa::pod::property!(
-                    spa::param::format::FormatProperties::VideoFormat,
-                    Choice,
-                    Enum,
-                    Id,
-                    VideoFormat::BGRx,
-                    VideoFormat::BGRA,
-                    VideoFormat::RGBx,
-                    VideoFormat::RGBA
-                ),
-                linear_modifier_property(),
-            );
+            let mut dmabuf = shm.clone();
+            dmabuf.properties.push(linear_modifier_property());
             vec![
                 spa::pod::Value::Object(shm),
                 spa::pod::Value::Object(dmabuf),
@@ -434,11 +435,34 @@ fn format_objects(mode: CaptureMode) -> Vec<pw::spa::pod::Value> {
     }
 }
 
+/// A SPA chunk describes the valid bytes within its allocation. Only
+/// contiguous single-plane images can go through the packed RGB converter.
+fn valid_chunk(
+    capacity: u32,
+    offset: u32,
+    size: u32,
+    flags: i32,
+) -> Option<std::ops::Range<usize>> {
+    // SPA_CHUNK_FLAG_EMPTY is absent in older PipeWire headers.
+    const EMPTY: i32 = 1 << 1;
+    if capacity == 0
+        || size == 0
+        || flags & (spa::buffer::ChunkFlags::CORRUPTED.bits() | EMPTY) != 0
+    {
+        return None;
+    }
+    let start = offset % capacity;
+    let end = start + size.min(capacity - start);
+    Some(start as usize..end as usize)
+}
+
 fn process_frame(
     stream: &pw::stream::Stream,
     state: &Rc<RefCell<CaptureState>>,
     mode: CaptureMode,
+    deadline: Instant,
 ) -> bool {
+    use spa::buffer::meta::{MetaHeader, MetaHeaderFlags};
     let mut st = state.borrow_mut();
     if st.done {
         return false;
@@ -449,60 +473,59 @@ fn process_frame(
     let Some(mut buffer) = stream.dequeue_buffer() else {
         return false;
     };
-    let datas = buffer.datas_mut();
-    let Some(data) = datas.first_mut() else {
+    if buffer.find_meta::<MetaHeader>().is_some_and(|header| {
+        header
+            .flags()
+            .intersects(MetaHeaderFlags::CORRUPTED | MetaHeaderFlags::GAP)
+    }) {
+        return false;
+    }
+    let Some(data) = buffer.datas_mut().first_mut() else {
         return false;
     };
-    let offset = data.chunk().offset() as usize;
-    let stride = data.chunk().stride();
+    if data.as_raw().chunk.is_null() {
+        return false;
+    }
+    let chunk = data.chunk();
+    let capacity = data.as_raw().maxsize;
+    let Some(range) = valid_chunk(capacity, chunk.offset(), chunk.size(), chunk.flags().bits())
+    else {
+        return false;
+    };
+    let stride = chunk.stride();
     let width = format.width as usize;
     let height = format.height as usize;
+    if row_layout(range.len(), 0, stride, width, height).is_err() {
+        // A cursor-only or partially written buffer may precede the image.
+        return false;
+    }
+    let convert =
+        |bytes: &[u8]| convert_frame(&bytes[range], 0, stride, width, height, format.format, mode);
     let data_type = data.type_();
     let converted = if data_type == spa::buffer::DataType::DmaBuf {
-        let fd = data.fd();
-        let maxsize = data.as_raw().maxsize as usize;
-        if maxsize == 0 {
-            return fail(
-                &mut st,
-                &format!("PipeWire {} DMA-BUF has zero size", mode.label()),
-            );
+        if !format.linear_dmabuf {
+            return fail(&mut st, "PipeWire DMA-BUF lacks a fixed linear modifier");
         }
-        let mapped = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                maxsize,
-                libc::PROT_READ,
-                libc::MAP_SHARED,
-                fd,
-                0,
-            )
-        };
-        if mapped == libc::MAP_FAILED {
-            return fail(
-                &mut st,
-                &format!("PipeWire {} DMA-BUF mmap failed", mode.label()),
-            );
-        }
-        let bytes = unsafe { std::slice::from_raw_parts(mapped.cast::<u8>(), maxsize) };
-        let result = convert_frame(bytes, offset, stride, width, height, format.format, mode);
-        unsafe {
-            libc::munmap(mapped, maxsize);
-        }
-        result
+        crate::capture::read_dmabuf(
+            data.fd(),
+            data.as_raw().mapoffset,
+            capacity as usize,
+            deadline,
+            convert,
+        )
+    } else if mode == CaptureMode::Hdr {
+        return fail(&mut st, "PipeWire HDR requires a linear DMA-BUF");
     } else if data_type == spa::buffer::DataType::MemFd
         || data_type == spa::buffer::DataType::MemPtr
     {
         let Some(bytes) = data.data() else {
-            return fail(
-                &mut st,
-                &format!("PipeWire {} buffer has no mapped data", mode.label()),
-            );
+            return fail(&mut st, "PipeWire buffer has no mapped data");
         };
-        convert_frame(bytes, offset, stride, width, height, format.format, mode)
+        convert(bytes)
     } else {
         return fail(
             &mut st,
-            &format!("unsupported PipeWire {} buffer type", mode.label()),
+            &format!("unsupported PipeWire buffer type {data_type:?}"),
         );
     };
     drop(buffer);
@@ -708,6 +731,115 @@ fn pq_xbgr210_to_scrgb_f16(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dma_buf_needs_a_fixed_explicit_linear_modifier() {
+        assert!(!explicit_linear_modifier(0, 0));
+        assert!(!explicit_linear_modifier(4, u64::MAX));
+        assert!(!explicit_linear_modifier(4 | 8, 0));
+        assert!(explicit_linear_modifier(4, 0));
+        assert!(explicit_linear_modifier(4 | 1, 0));
+    }
+
+    #[test]
+    fn sdr_lists_bgrx_as_an_alternative_in_both_offers() {
+        let offers = format_objects(CaptureMode::Sdr);
+        assert_eq!(offers.len(), 2);
+        for offer in offers {
+            let spa::pod::Value::Object(obj) = offer else {
+                panic!("expected SPA format object");
+            };
+            let formats = obj
+                .properties
+                .iter()
+                .find(|p| p.key == spa::param::format::FormatProperties::VideoFormat.as_raw())
+                .unwrap();
+            let spa::pod::Value::Choice(spa::pod::ChoiceValue::Id(choice)) = &formats.value else {
+                panic!("expected video format choice");
+            };
+            let spa::utils::ChoiceEnum::Enum {
+                default,
+                alternatives,
+            } = &choice.1
+            else {
+                panic!("expected video format enumeration");
+            };
+            assert_eq!(default.0, VideoFormat::BGRx.as_raw());
+            for fmt in [
+                VideoFormat::BGRx,
+                VideoFormat::BGRA,
+                VideoFormat::RGBx,
+                VideoFormat::RGBA,
+            ] {
+                assert!(alternatives.contains(&spa::utils::Id(fmt.as_raw())));
+            }
+        }
+    }
+
+    #[test]
+    fn spa_accepts_a_bgrx_only_source_for_both_sdr_transports() {
+        use spa::param::format::FormatProperties;
+        use spa::pod::{Pod, Value, serialize::PodSerializer};
+        let serialize = |value: &Value| {
+            PodSerializer::serialize(Cursor::new(Vec::new()), value)
+                .unwrap()
+                .0
+                .into_inner()
+        };
+        for offer in format_objects(CaptureMode::Sdr) {
+            let advertised = serialize(&offer);
+            let Value::Object(mut source) = offer else {
+                unreachable!()
+            };
+            for property in &mut source.properties {
+                if property.key == FormatProperties::VideoFormat.as_raw() {
+                    property.value = Value::Id(spa::utils::Id(VideoFormat::BGRx.as_raw()));
+                } else if property.key == FormatProperties::VideoModifier.as_raw() {
+                    property.value = Value::Long(0);
+                    property.flags = spa::pod::PropertyFlags::MANDATORY;
+                }
+            }
+            let source = serialize(&Value::Object(source));
+            let mut builder = std::mem::MaybeUninit::<spa::sys::spa_pod_builder>::uninit();
+            let mut output = [0u64; 128];
+            let mut result = std::ptr::null_mut();
+            // SAFETY: both serialized input pods and the aligned builder
+            // storage stay live until SPA finishes filtering synchronously.
+            let code = unsafe {
+                spa::sys::spa_pod_builder_init(
+                    builder.as_mut_ptr(),
+                    output.as_mut_ptr().cast(),
+                    std::mem::size_of_val(&output) as u32,
+                );
+                spa::sys::spa_pod_filter(
+                    builder.as_mut_ptr(),
+                    &mut result,
+                    Pod::from_bytes(&source).unwrap().as_raw_ptr(),
+                    Pod::from_bytes(&advertised).unwrap().as_raw_ptr(),
+                )
+            };
+            assert!(
+                code >= 0 && !result.is_null(),
+                "BGRx negotiation failed: {code}"
+            );
+        }
+    }
+
+    #[test]
+    fn skips_incomplete_or_invalid_spa_chunks() {
+        assert_eq!(valid_chunk(0, 1, 2, 0), None);
+        assert_eq!(valid_chunk(16, 0, 0, 0), None);
+        assert_eq!(valid_chunk(16, 0, 16, 1), None);
+        assert_eq!(valid_chunk(16, 0, 16, 2), None);
+        assert_eq!(valid_chunk(16, 20, 6, 0), Some(4..10));
+        assert_eq!(valid_chunk(16, 0, u32::MAX, 0), Some(0..16));
+        let partial = valid_chunk(16, 0, 8, 0).unwrap();
+        assert!(row_layout(partial.len(), 0, 8, 2, 2).is_err());
+        let cropped = valid_chunk(16, 4, 16, 0).unwrap();
+        assert!(row_layout(cropped.len(), 0, 8, 2, 2).is_err());
+        let full = valid_chunk(32, 4, 16, 0).unwrap();
+        assert!(row_layout(full.len(), 0, 8, 2, 2).is_ok());
+    }
 
     #[test]
     fn native_sdr_remains_available_when_hdr_negotiation_fails() {

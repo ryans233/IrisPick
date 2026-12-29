@@ -19,7 +19,7 @@ use iris_element::{DetectionPolicy, PointI};
 use zbus::names::BusName;
 use zbus::proxy::CacheProperties;
 
-use crate::ui_detect::WindowEntry;
+use crate::ui_detect::{OutputRect, WindowEntry};
 
 const ATSPI_TIMEOUT: Duration = Duration::from_millis(180);
 
@@ -57,22 +57,9 @@ impl RawExtents {
         monitors.is_empty() || self.x.abs() > 2 || self.y.abs() > 2
     }
 
-    fn project(
-        self,
-        from_screen: bool,
-        client: RectI,
-        scale: f64,
-        monitors: &[MonitorInfo],
-    ) -> RectI {
+    fn project(self, from_screen: bool, client: RectI, scale: f64, output: OutputRect) -> RectI {
         if from_screen {
-            return crate::ui_detect::project_window(
-                monitors,
-                self.x.into(),
-                self.y.into(),
-                self.w.into(),
-                self.h.into(),
-            )
-            .0;
+            return output.unclipped([self.x.into(), self.y.into(), self.w.into(), self.h.into()]);
         }
         let px = |v: i32| (f64::from(v) * scale).round() as i32;
         RectI::new(
@@ -187,6 +174,7 @@ impl AtspiClient {
         } else {
             1.0
         };
+        let output = OutputRect::at_point(monitors, point);
         // Pick the app frame matching this compositor window.
         let mut frame: Option<(ObjectRefOwned, RawExtents)> = None;
         let mut best_score = f64::INFINITY;
@@ -207,7 +195,7 @@ impl AtspiClient {
                 extents.projects_from_screen(monitors),
                 window.client_rect,
                 scale,
-                monitors,
+                output,
             );
             let size_diff = f64::from((candidate.w - window.client_rect.w).abs())
                 + f64::from((candidate.h - window.client_rect.h).abs());
@@ -241,7 +229,7 @@ impl AtspiClient {
             let valid = extents.is_valid();
             let rect = if valid {
                 let rect = extents
-                    .project(from_screen, window.client_rect, scale, monitors)
+                    .project(from_screen, window.client_rect, scale, output)
                     .intersect(&window.rect);
                 (!rect.is_empty()).then_some(rect)
             } else {
@@ -342,11 +330,31 @@ mod tests {
             h: 40,
         };
         let monitors = &[monitor];
+        let point = PointI { x: 240, y: 140 };
+        let output = OutputRect::at_point(monitors, point);
         assert!(child.projects_from_screen(monitors));
         assert_eq!(
-            child.project(true, client, 2.0, monitors),
+            child.project(true, client, 2.0, output),
             RectI::new(240, 140, 200, 80)
         );
+        // The child centre is on a different output from the pointer.
+        let crossing = RawExtents {
+            x: -90,
+            y: 70,
+            w: 100,
+            h: 40,
+        };
+        let client_origin = RectI::new(-200, 100, 400, 300);
+        let screen = crossing.project(true, client_origin, 2.0, output);
+        assert_eq!(screen, RectI::new(-180, 140, 200, 80));
+        let relative = RawExtents {
+            x: 10,
+            y: 20,
+            ..crossing
+        };
+        assert_eq!(relative.project(false, client_origin, 2.0, output), screen);
+        assert_eq!(screen.intersect(&bounds), RectI::new(0, 140, 20, 80));
+
         let local = RawExtents {
             x: 0,
             y: 0,
@@ -354,12 +362,12 @@ mod tests {
         };
         assert!(!local.projects_from_screen(monitors));
         assert_eq!(
-            child.project(false, client, 2.0, monitors),
+            child.project(false, client, 2.0, output),
             RectI::new(440, 240, 200, 80)
         );
         assert!(local.projects_from_screen(&[]));
         assert_eq!(
-            child.project(true, client, 2.0, &[]),
+            child.project(true, client, 2.0, OutputRect::at_point(&[], point)),
             RectI::new(120, 70, 100, 40)
         );
     }

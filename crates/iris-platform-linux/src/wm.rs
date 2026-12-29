@@ -10,11 +10,9 @@ use std::time::Duration;
 
 use iris_config::{CapabilityItem, CapabilityState, SystemDiagnostics};
 use iris_core::frame::MonitorInfo;
+#[cfg(test)]
 use iris_core::geometry::RectI;
 use serde_json::Value;
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
-use wayland_client::protocol::wl_registry;
-use wayland_client::{Connection, Dispatch, QueueHandle};
 
 pub const PIN_APP_ID: &str = "io.github.irispick.IrisPick.pin";
 
@@ -62,45 +60,30 @@ pub struct WaylandGlobals {
     pub xdg_output: bool,
 }
 
-struct GlobalsState;
-
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for GlobalsState {
-    fn event(
-        _state: &mut Self,
-        _proxy: &wl_registry::WlRegistry,
-        _event: wl_registry::Event,
-        _data: &GlobalListContents,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-    ) {
-    }
-}
-
 /// Query advertised Wayland globals in a single roundtrip.
 pub fn probe_wayland_globals() -> Option<WaylandGlobals> {
-    let conn = Connection::connect_to_env().ok()?;
-    let (globals, _queue) = registry_queue_init::<GlobalsState>(&conn).ok()?;
+    let deadline = crate::wayland::setup_deadline();
+    let conn = crate::wayland::connect().ok()?;
+    let (globals, _queue) = crate::wayland::registry_queue_init::<()>(&conn, deadline).ok()?;
     let mut info = WaylandGlobals::default();
-    globals.contents().with_list(|list| {
-        for g in list {
-            match g.interface.as_str() {
-                "ext_image_copy_capture_manager_v1" => info.ext_image_copy_capture = true,
-                "zwlr_screencopy_manager_v1" => {
-                    info.wlr_screencopy_version = info.wlr_screencopy_version.max(g.version);
-                }
-                "zwp_linux_dmabuf_v1" => info.linux_dmabuf = true,
-                "wp_color_manager_v1" => info.wp_color_manager = true,
-                "zwlr_layer_shell_v1" => info.wlr_layer_shell = true,
-                "zwp_keyboard_shortcuts_inhibit_manager_v1" => {
-                    info.keyboard_shortcuts_inhibit = true;
-                }
-                "ext_data_control_manager_v1" => info.ext_data_control = true,
-                "zwlr_data_control_manager_v1" => info.wlr_data_control = true,
-                "zxdg_output_manager_v1" => info.xdg_output = true,
-                _ => {}
+    for g in globals.list() {
+        match g.interface.as_str() {
+            "ext_image_copy_capture_manager_v1" => info.ext_image_copy_capture = true,
+            "zwlr_screencopy_manager_v1" => {
+                info.wlr_screencopy_version = info.wlr_screencopy_version.max(g.version);
             }
+            "zwp_linux_dmabuf_v1" => info.linux_dmabuf = true,
+            "wp_color_manager_v1" => info.wp_color_manager = true,
+            "zwlr_layer_shell_v1" => info.wlr_layer_shell = true,
+            "zwp_keyboard_shortcuts_inhibit_manager_v1" => {
+                info.keyboard_shortcuts_inhibit = true;
+            }
+            "ext_data_control_manager_v1" => info.ext_data_control = true,
+            "zwlr_data_control_manager_v1" => info.wlr_data_control = true,
+            "zxdg_output_manager_v1" => info.xdg_output = true,
+            _ => {}
         }
-    });
+    }
     Some(info)
 }
 
@@ -214,7 +197,7 @@ pub fn detect_compositor() -> (CompositorKind, String) {
     let wayland = std::env::var("WAYLAND_DISPLAY")
         .ok()
         .filter(|v| !v.is_empty())
-        .or_else(|| std::env::var("WAYLAND_SOCKET").ok());
+        .or_else(crate::wayland::socket_session_id);
     let x11 = std::env::var("DISPLAY").ok();
 
     let (kind, source) = detect_compositor_from(
@@ -234,6 +217,9 @@ pub fn detect_compositor() -> (CompositorKind, String) {
     ) && kwin_dbus_present()
     {
         return (CompositorKind::KWin, "org.kde.KWin (D-Bus)".into());
+    }
+    if source == "$WAYLAND_DISPLAY" && crate::wayland::socket_session_id().is_some() {
+        return (kind, "$WAYLAND_SOCKET".into());
     }
     (kind, source)
 }
@@ -276,12 +262,8 @@ async fn async_io_sleep_ms(ms: u64) {
 // Socket helpers
 // ---------------------------------------------------------------------------
 
-fn connect_ipc(path: &Path) -> Option<UnixStream> {
-    let stream = UnixStream::connect(path).ok()?;
-    let timeout = Some(Duration::from_millis(150));
-    let _ = stream.set_read_timeout(timeout);
-    let _ = stream.set_write_timeout(timeout);
-    Some(stream)
+pub(crate) fn connect_ipc(path: &Path) -> Option<UnixStream> {
+    crate::connect_unix(path, Some(Duration::from_millis(150))).ok()
 }
 
 pub(crate) fn niri_socket_path() -> Option<PathBuf> {
@@ -401,22 +383,6 @@ fn cursor_position_reusing_monitors(monitors: Option<&[MonitorInfo]>) -> Option<
 fn parse_hyprland_cursor(json: &str) -> Option<(f64, f64)> {
     let cursor: Value = serde_json::from_str(json).ok()?;
     Some((cursor.get("x")?.as_f64()?, cursor.get("y")?.as_f64()?))
-}
-
-fn scale_kwin_rect_with_scale(
-    monitors: &[MonitorInfo],
-    lx: f64,
-    ly: f64,
-    lw: f64,
-    lh: f64,
-) -> Option<(RectI, f64)> {
-    let (rect, scale) = crate::ui_detect::project_window(monitors, lx, ly, lw, lh);
-    (!rect.is_empty()).then_some((rect, scale))
-}
-
-#[cfg(test)]
-fn scale_kwin_rect(monitors: &[MonitorInfo], lx: f64, ly: f64, lw: f64, lh: f64) -> Option<RectI> {
-    scale_kwin_rect_with_scale(monitors, lx, ly, lw, lh).map(|(rect, _)| rect)
 }
 
 // ---------------------------------------------------------------------------
@@ -657,10 +623,8 @@ pub(crate) struct KWinSnapshot {
 
 pub(crate) struct KWinWindow {
     pub id: u64,
-    pub lx: f64,
-    pub ly: f64,
-    pub lw: f64,
-    pub lh: f64,
+    frame: [f64; 4],
+    client: [f64; 4],
     pub class: String,
     pub title: String,
     pub pid: u64,
@@ -761,8 +725,10 @@ pub(crate) fn kwin_query_state() -> Option<KWinSnapshot> {
     }
     var g = w.frameGeometry;
     if (!g || g.width <= 1 || g.height <= 1) continue;
+    var client = w.clientGeometry || g;
     out.push({
       id: i + 1,
+      cx: client.x, cy: client.y, cw: client.width, ch: client.height,
       x: g.x, y: g.y, w: g.width, h: g.height,
       class: String(w.resourceClass || ""),
       title: String(w.caption || ""),
@@ -803,10 +769,13 @@ pub(crate) fn parse_kwin_snapshot(json: &str) -> Option<KWinSnapshot> {
             };
             windows.push(KWinWindow {
                 id: item.get("id").and_then(Value::as_u64).unwrap_or(0),
-                lx,
-                ly,
-                lw,
-                lh,
+                frame: [lx, ly, lw, lh],
+                client: [
+                    item["cx"].as_f64().unwrap_or(lx),
+                    item["cy"].as_f64().unwrap_or(ly),
+                    item["cw"].as_f64().unwrap_or(lw),
+                    item["ch"].as_f64().unwrap_or(lh),
+                ],
                 class: item
                     .get("class")
                     .and_then(Value::as_str)
@@ -834,31 +803,39 @@ pub(crate) fn kwin_window_entries(
     let Some(snap) = kwin_query_state() else {
         return Vec::new();
     };
-    snap.windows
-        .into_iter()
-        .filter_map(|w| {
-            if excluded.contains(&(w.id as isize))
-                || crate::ui_detect::is_self_window(&w.class, &w.title)
-            {
-                return None;
-            }
-            let (rect, scale) = scale_kwin_rect_with_scale(monitors, w.lx, w.ly, w.lw, w.lh)?;
-            Some(crate::ui_detect::WindowEntry {
+    kwin_entries(snap, excluded, monitors)
+}
+
+fn kwin_entries(
+    snap: KWinSnapshot,
+    excluded: &[isize],
+    monitors: &[MonitorInfo],
+) -> Vec<crate::ui_detect::WindowEntry> {
+    let mut entries = Vec::new();
+    for w in snap.windows {
+        if excluded.contains(&(w.id as isize))
+            || crate::ui_detect::is_self_window(&w.class, &w.title)
+        {
+            continue;
+        }
+        for part in crate::ui_detect::window_parts(monitors, 1.0, w.frame, w.client) {
+            entries.push(crate::ui_detect::WindowEntry {
                 id: w.id,
-                rect,
-                client_rect: rect,
-                scale,
+                rect: part.rect,
+                scale: part.scale,
+                client_rect: part.client_rect,
                 pid: w.pid as u32,
                 process: if w.pid > 0 {
                     format!("pid:{}", w.pid)
                 } else {
                     w.class.clone()
                 },
-                class: w.class,
-                title: w.title,
-            })
-        })
-        .collect()
+                class: w.class.clone(),
+                title: w.title.clone(),
+            });
+        }
+    }
+    entries
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1012,10 +989,7 @@ fn platform_label() -> String {
 /// `--diagnostics-probe`.
 pub fn collect_diagnostics() -> SystemDiagnostics {
     let (kind, detection_source) = detect_compositor();
-    let session_protocol = if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-        .iter()
-        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
-    {
+    let session_protocol = if crate::wayland::is_wayland() {
         "Wayland"
     } else if std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) {
         "X11"
@@ -1451,13 +1425,16 @@ fn wayland_capabilities(kind: CompositorKind) -> Vec<CapabilityItem> {
     capabilities.push(inhibit_item);
 
     // 8. Persistent clipboard
+    // The clipboard owner needs a fresh connection. A single anonymous
+    // WAYLAND_SOCKET is already owned by the event loop.
+    let named = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     let clip_item = match &globals {
-        Some(g) if g.ext_data_control => CapabilityItem {
+        Some(g) if named && g.ext_data_control => CapabilityItem {
             name: iris_i18n::t("Persistent clipboard").into(),
             state: CapabilityState::Active,
             detail: iris_i18n::t("ext-data-control-v1 (wl-clipboard-rs)").into(),
         },
-        Some(g) if g.wlr_data_control => CapabilityItem {
+        Some(g) if named && g.wlr_data_control => CapabilityItem {
             name: iris_i18n::t("Persistent clipboard").into(),
             state: CapabilityState::Active,
             detail: iris_i18n::t("wlr-data-control-unstable-v1 (wl-clipboard-rs)").into(),
@@ -1646,7 +1623,7 @@ mod tests {
             adapter_luid: 0,
         }];
         assert_eq!(
-            scale_kwin_rect(&monitors, 10.0, 20.0, 800.0, 600.0),
+            kwin_entries(snap, &[], &monitors).first().map(|w| w.rect),
             Some(RectI::new(20, 40, 1600, 1200))
         );
     }

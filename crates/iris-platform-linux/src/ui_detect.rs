@@ -7,9 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use iris_core::frame::MonitorInfo;
 use iris_core::geometry::RectI;
@@ -220,14 +218,6 @@ pub(crate) fn is_self_window(app_id: &str, title: &str) -> bool {
         || title == "IrisPick Overlay"
 }
 
-fn connect_ipc(path: &Path) -> Option<UnixStream> {
-    let stream = UnixStream::connect(path).ok()?;
-    let timeout = Some(Duration::from_millis(150));
-    let _ = stream.set_read_timeout(timeout);
-    let _ = stream.set_write_timeout(timeout);
-    Some(stream)
-}
-
 fn query_compositor_windows(excluded: &[isize], outputs: &[MonitorInfo]) -> Vec<WindowEntry> {
     if let Some(socket) = std::env::var_os("NIRI_SOCKET").filter(|v| !v.is_empty())
         && let Some(windows) = query_niri_windows(Path::new(&socket), excluded, outputs)
@@ -321,37 +311,26 @@ fn parse_gnome_windows(
             continue;
         }
         let pid = item.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
-        let output = OutputRect::at(monitors, x + 0.5 * w, y + 0.5 * h, scale);
-        let scale = output.scale;
-        let frame = output.project(x, y, w, h);
-        if frame.is_empty() {
-            continue;
-        }
         let cx = item.get("cx").and_then(Value::as_f64).unwrap_or(x);
         let cy = item.get("cy").and_then(Value::as_f64).unwrap_or(y);
         let cw = item.get("cw").and_then(Value::as_f64).unwrap_or(w);
         let ch = item.get("ch").and_then(Value::as_f64).unwrap_or(h);
-        let rect = frame;
-        let client_rect = output.project(cx, cy, cw, ch).intersect(&rect);
-        let process = if pid > 0 {
-            format!("pid:{pid}")
-        } else {
-            class.clone()
-        };
-        out.push(WindowEntry {
-            id,
-            rect,
-            client_rect: if client_rect.is_empty() {
-                rect
-            } else {
-                client_rect
-            },
-            scale,
-            pid,
-            process,
-            class,
-            title,
-        });
+        for part in window_parts(monitors, scale, [x, y, w, h], [cx, cy, cw, ch]) {
+            out.push(WindowEntry {
+                id,
+                rect: part.rect,
+                client_rect: part.client_rect,
+                scale: part.scale,
+                pid,
+                process: if pid > 0 {
+                    format!("pid:{pid}")
+                } else {
+                    class.clone()
+                },
+                class: class.clone(),
+                title: title.clone(),
+            });
+        }
     }
     out
 }
@@ -361,7 +340,7 @@ fn parse_gnome_windows(
 // ---------------------------------------------------------------------------
 
 fn niri_request(socket: &Path, request: &str) -> Option<String> {
-    let mut stream = connect_ipc(socket)?;
+    let mut stream = crate::wm::connect_ipc(socket)?;
     stream.write_all(request.as_bytes()).ok()?;
     stream.flush().ok()?;
     let mut line = String::new();
@@ -381,10 +360,11 @@ fn query_niri_windows(
 }
 
 #[derive(Clone, Copy)]
-struct OutputRect {
+pub(crate) struct OutputRect {
     logical_x: f64,
     logical_y: f64,
     scale: f64,
+    scale_y: f64,
     bounds_phys: RectI,
 }
 
@@ -394,6 +374,7 @@ impl OutputRect {
             logical_x: 0.0,
             logical_y: 0.0,
             scale,
+            scale_y: scale,
             bounds_phys: RectI::new(0, 0, 0, 0),
         }
     }
@@ -403,19 +384,18 @@ impl OutputRect {
         Self {
             logical_x: f64::from(logical.x),
             logical_y: f64::from(logical.y),
-            scale: f64::from(m.scale),
+            scale: f64::from(m.bounds_phys.w) / f64::from(logical.w.max(1)),
+            scale_y: f64::from(m.bounds_phys.h) / f64::from(logical.h.max(1)),
             bounds_phys: m.bounds_phys,
         }
     }
 
-    fn at(monitors: &[MonitorInfo], x: f64, y: f64, scale: f64) -> Self {
+    pub(crate) fn at_point(monitors: &[MonitorInfo], point: iris_element::PointI) -> Self {
         monitors
             .iter()
-            .find(|m| {
-                crate::display::logical_bounds(m).contains(x.floor() as i32, y.floor() as i32)
-            })
+            .find(|m| m.bounds_phys.contains(point.x, point.y))
             .map(Self::from_monitor)
-            .unwrap_or_else(|| Self::standalone(scale))
+            .unwrap_or_else(|| Self::standalone(1.0))
     }
 
     fn named(mut self, monitors: &[MonitorInfo], name: &str) -> Self {
@@ -425,27 +405,71 @@ impl OutputRect {
         self
     }
 
-    fn project(self, x: f64, y: f64, w: f64, h: f64) -> RectI {
-        let px = |v: f64| self.bounds_phys.x + ((v - self.logical_x) * self.scale).round() as i32;
-        let py = |v: f64| self.bounds_phys.y + ((v - self.logical_y) * self.scale).round() as i32;
-        let rect = RectI::new(px(x), py(y), px(x + w) - px(x), py(y + h) - py(y));
+    pub(crate) fn unclipped(self, [x, y, w, h]: [f64; 4]) -> RectI {
+        let px = |v: f64| {
+            (f64::from(self.bounds_phys.x) + (v - self.logical_x) * self.scale).round() as i32
+        };
+        let py = |v: f64| {
+            (f64::from(self.bounds_phys.y) + (v - self.logical_y) * self.scale_y).round() as i32
+        };
+        RectI::new(
+            px(x),
+            py(y),
+            px(x + w).saturating_sub(px(x)),
+            py(y + h).saturating_sub(py(y)),
+        )
+    }
+
+    fn clip(self, rect: RectI) -> RectI {
         if self.bounds_phys.is_empty() {
             rect
         } else {
             rect.intersect(&self.bounds_phys)
         }
     }
+
+    fn project(self, x: f64, y: f64, w: f64, h: f64) -> RectI {
+        self.clip(self.unclipped([x, y, w, h]))
+    }
+
+    fn part(self, frame: [f64; 4], client: [f64; 4]) -> Option<WindowPart> {
+        let full = self.unclipped(frame);
+        let rect = self.clip(full);
+        if rect.is_empty() {
+            return None;
+        }
+        let client_rect = self.unclipped(client);
+        Some(WindowPart {
+            rect,
+            client_rect: if client_rect.is_empty() {
+                full
+            } else {
+                client_rect
+            },
+            scale: self.scale,
+        })
+    }
 }
 
-pub(crate) fn project_window(
+pub(crate) struct WindowPart {
+    pub rect: RectI,
+    pub client_rect: RectI,
+    pub scale: f64,
+}
+
+/// A spanning window has one hit region per output. Project its complete
+/// client rectangle in each output's coordinates for window-local AT-SPI.
+pub(crate) fn window_parts(
     monitors: &[MonitorInfo],
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-) -> (RectI, f64) {
-    let out = OutputRect::at(monitors, x + 0.5 * w, y + 0.5 * h, 1.0);
-    (out.project(x, y, w, h), out.scale)
+    scale: f64,
+    frame: [f64; 4],
+    client: [f64; 4],
+) -> impl Iterator<Item = WindowPart> {
+    monitors
+        .iter()
+        .map(OutputRect::from_monitor)
+        .chain(monitors.is_empty().then(|| OutputRect::standalone(scale)))
+        .filter_map(move |out| out.part(frame, client))
 }
 
 /// Returns `Some(true)` if non-floating Niri windows expose
@@ -515,6 +539,7 @@ fn parse_niri_windows(
                 logical_x: lx,
                 logical_y: ly,
                 scale,
+                scale_y: scale,
                 bounds_phys,
             }
             .named(layout, name),
@@ -604,7 +629,9 @@ fn parse_niri_windows(
             continue;
         }
 
-        let rect = out.project(out.logical_x + tx + ox, out.logical_y + ty + oy, w, h);
+        // Niri's scrolling workspace is clipped to its owning output.
+        let client_rect = out.unclipped([out.logical_x + tx + ox, out.logical_y + ty + oy, w, h]);
+        let rect = out.clip(client_rect);
         if rect.is_empty() {
             continue;
         }
@@ -640,7 +667,7 @@ fn parse_niri_windows(
             entry: WindowEntry {
                 id,
                 rect,
-                client_rect: rect,
+                client_rect,
                 scale: out.scale,
                 pid,
                 process,
@@ -664,7 +691,7 @@ fn parse_niri_windows(
 // ---------------------------------------------------------------------------
 
 fn hyprland_request(socket: &Path, request: &str) -> Option<String> {
-    let mut stream = connect_ipc(socket)?;
+    let mut stream = crate::wm::connect_ipc(socket)?;
     stream.write_all(request.as_bytes()).ok()?;
     stream.flush().ok()?;
     let mut body = String::new();
@@ -726,6 +753,7 @@ fn parse_hyprland_scene(
             logical_x: x,
             logical_y: y,
             scale,
+            scale_y: scale,
             bounds_phys: bounds,
         }
         .named(layout, name);
@@ -808,11 +836,6 @@ fn parse_hyprland_scene(
         let (Some(lw), Some(lh)) = (size[0].as_f64(), size[1].as_f64()) else {
             continue;
         };
-        let scale = output.scale;
-        let rect = output.project(lx, ly, lw, lh);
-        if rect.is_empty() {
-            continue;
-        }
         let pinned = client
             .get("pinned")
             .and_then(Value::as_bool)
@@ -831,22 +854,30 @@ fn parse_hyprland_scene(
         } else {
             class.clone()
         };
-        ranked.push(Ranked {
-            special,
-            pinned,
-            floating,
-            focus_history,
-            entry: WindowEntry {
-                id,
-                rect,
-                client_rect: rect,
-                scale,
-                pid,
-                process,
-                class,
-                title,
-            },
-        });
+        let frame = [lx, ly, lw, lh];
+        let outputs = if floating || pinned {
+            monitor_scales.values().copied().collect::<Vec<_>>()
+        } else {
+            vec![output]
+        };
+        for part in outputs.into_iter().filter_map(|out| out.part(frame, frame)) {
+            ranked.push(Ranked {
+                special,
+                pinned,
+                floating,
+                focus_history,
+                entry: WindowEntry {
+                    id,
+                    rect: part.rect,
+                    client_rect: part.client_rect,
+                    scale: part.scale,
+                    pid,
+                    process: process.clone(),
+                    class: class.clone(),
+                    title: title.clone(),
+                },
+            });
+        }
     }
 
     ranked.sort_by(|a, b| {
@@ -923,7 +954,7 @@ fn parse_hyprland_scene(
 
 fn sway_request(socket: &Path, msg_type: u32) -> Option<String> {
     const MAGIC: &[u8; 6] = b"i3-ipc";
-    let mut stream = connect_ipc(socket)?;
+    let mut stream = crate::wm::connect_ipc(socket)?;
     let mut header = [0u8; 14];
     header[..6].copy_from_slice(MAGIC);
     header[6..10].copy_from_slice(&0u32.to_ne_bytes());
@@ -955,28 +986,26 @@ fn query_sway_windows(
     parse_sway_tree(&outputs, &tree, layout, excluded)
 }
 
+#[derive(Default)]
+struct SwayStack {
+    floating: Vec<WindowEntry>,
+    tiled: Vec<WindowEntry>,
+    containers: Vec<WindowEntry>,
+}
+
 fn collect_sway_leaves(
     node: &Value,
     output: OutputRect,
     excluded: &[isize],
     in_floating: bool,
-    floating_out: &mut Vec<WindowEntry>,
-    tiled_out: &mut Vec<WindowEntry>,
-    containers_out: &mut Vec<WindowEntry>,
+    layout: &[MonitorInfo],
+    stack: &mut SwayStack,
 ) {
     let scale = output.scale;
     if let Some(floating_nodes) = node.get("floating_nodes").and_then(Value::as_array) {
         // Later floating nodes sit on top in Sway's stacking order.
         for child in floating_nodes.iter().rev() {
-            collect_sway_leaves(
-                child,
-                output,
-                excluded,
-                true,
-                floating_out,
-                tiled_out,
-                containers_out,
-            );
+            collect_sway_leaves(child, output, excluded, true, layout, stack);
         }
     }
     let children = node.get("nodes").and_then(Value::as_array);
@@ -996,7 +1025,7 @@ fn collect_sway_leaves(
                 .unwrap_or(0.0);
             let rect = output.project(rx, ry, rw, rh);
             if !rect.is_empty() {
-                containers_out.push(WindowEntry {
+                stack.containers.push(WindowEntry {
                     id: node.get("id").and_then(Value::as_u64).unwrap_or(0),
                     rect,
                     client_rect: rect,
@@ -1014,15 +1043,7 @@ fn collect_sway_leaves(
         }
         if let Some(children) = children {
             for child in children {
-                collect_sway_leaves(
-                    child,
-                    output,
-                    excluded,
-                    in_floating,
-                    floating_out,
-                    tiled_out,
-                    containers_out,
-                );
+                collect_sway_leaves(child, output, excluded, in_floating, layout, stack);
             }
         }
         return;
@@ -1065,30 +1086,45 @@ fn collect_sway_leaves(
         .get("height")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    let rect = output.project(rx, ry, rw, rh);
-    if rect.is_empty() {
-        return;
-    }
     let pid = node.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
-    let process = if pid > 0 {
-        format!("pid:{pid}")
-    } else {
-        class.clone()
+    let frame = [rx, ry, rw, rh];
+    let client = node
+        .get("window_rect")
+        .map(|r| {
+            [
+                rx + r["x"].as_f64().unwrap_or(0.0),
+                ry + r["y"].as_f64().unwrap_or(0.0),
+                r["width"].as_f64().unwrap_or(rw),
+                r["height"].as_f64().unwrap_or(rh),
+            ]
+        })
+        .unwrap_or(frame);
+    let floating = in_floating || node_type == "floating_con";
+    let mut push = |part: WindowPart| {
+        let entries = if floating {
+            &mut stack.floating
+        } else {
+            &mut stack.tiled
+        };
+        entries.push(WindowEntry {
+            id,
+            rect: part.rect,
+            client_rect: part.client_rect,
+            scale: part.scale,
+            pid,
+            process: if pid > 0 {
+                format!("pid:{pid}")
+            } else {
+                class.clone()
+            },
+            class: class.clone(),
+            title: title.clone(),
+        });
     };
-    let entry = WindowEntry {
-        id,
-        rect,
-        client_rect: rect,
-        scale,
-        pid,
-        process,
-        class,
-        title,
-    };
-    if in_floating || node_type == "floating_con" {
-        floating_out.push(entry);
-    } else {
-        tiled_out.push(entry);
+    if floating {
+        window_parts(layout, scale, frame, client).for_each(push);
+    } else if let Some(part) = output.part(frame, client) {
+        push(part);
     }
 }
 
@@ -1127,9 +1163,7 @@ fn parse_sway_tree(
         active_ws_names.insert(ws.to_string());
     }
 
-    let mut floating = Vec::new();
-    let mut tiled = Vec::new();
-    let mut containers = Vec::new();
+    let mut stack = SwayStack::default();
     if let Some(output_nodes) = tree_val.get("nodes").and_then(Value::as_array) {
         for output_node in output_nodes {
             let out_name = output_node
@@ -1146,23 +1180,15 @@ fn parse_sway_tree(
                         .and_then(Value::as_str)
                         .unwrap_or_default();
                     if ws_name == active_ws.as_str() && active_ws_names.contains(ws_name) {
-                        collect_sway_leaves(
-                            ws_node,
-                            output,
-                            excluded,
-                            false,
-                            &mut floating,
-                            &mut tiled,
-                            &mut containers,
-                        );
+                        collect_sway_leaves(ws_node, output, excluded, false, layout, &mut stack);
                     }
                 }
             }
         }
     }
-    floating.extend(tiled);
-    floating.extend(containers);
-    Some(floating)
+    stack.floating.extend(stack.tiled);
+    stack.floating.extend(stack.containers);
+    Some(stack.floating)
 }
 
 #[cfg(test)]
@@ -1181,6 +1207,52 @@ mod tests {
             native_handle: 2,
             adapter_luid: 0,
         }
+    }
+
+    fn adjacent_monitors() -> [MonitorInfo; 2] {
+        let mut left = secondary();
+        left.device_name = "left".into();
+        left.scale = 1.0;
+        left.bounds_phys = RectI::new(-1920, 0, 1920, 1080);
+        left.work_phys = left.bounds_phys;
+        let mut right = secondary();
+        right.bounds_phys = RectI::new(0, 0, 3840, 2160);
+        right.work_phys = right.bounds_phys;
+        [left, right]
+    }
+
+    #[test]
+    fn spanning_window_uses_each_output_and_keeps_the_client_origin() {
+        let items = [serde_json::json!({
+            "id": 7, "class": "org.gnome.Nautilus", "title": "Files",
+            "x": -120, "y": 20, "w": 200, "h": 300,
+            "cx": -110, "cy": 40, "cw": 180, "ch": 260
+        })];
+        let layout = adjacent_monitors();
+        let list = parse_gnome_windows(&items, &[], &layout);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].rect, RectI::new(-120, 20, 120, 300));
+        assert_eq!(list[0].client_rect, RectI::new(-110, 40, 180, 260));
+        assert_eq!(list[1].rect, RectI::new(0, 40, 160, 600));
+        assert_eq!(list[1].client_rect, RectI::new(-220, 80, 360, 520));
+        assert_eq!(list[1].scale, 2.0);
+        assert!(!list[0].rect.contains(0, 60));
+        assert!(list[1].rect.contains(0, 60));
+        assert!(parse_gnome_windows(&items, &[7], &layout).is_empty());
+    }
+
+    #[test]
+    fn sway_floating_client_offset_survives_the_output_boundary() {
+        let outputs = r#"[{"name":"left","active":true,"current_workspace":"1","scale":1}]"#;
+        let tree = r#"{"nodes":[{"name":"left","nodes":[{"name":"1","floating_nodes":[
+            {"type":"floating_con","id":23,"app_id":"editor",
+            "rect":{"x":-60,"y":10,"width":100,"height":200},
+            "window_rect":{"x":5,"y":20,"width":90,"height":170}}
+        ]}]}]}"#;
+        let list = parse_sway_tree(outputs, tree, &adjacent_monitors(), &[]).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[1].rect, RectI::new(0, 20, 80, 400));
+        assert_eq!(list[1].client_rect, RectI::new(-110, 60, 180, 340));
     }
 
     #[test]

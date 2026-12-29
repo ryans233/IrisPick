@@ -6,6 +6,12 @@ with only `DISPLAY` set, IrisPick uses native X11 capture, window detection and
 global hotkeys. Both sessions use the wgpu renderer and need a working Vulkan
 driver.
 
+A launcher can pass one connected Unix file descriptor in `WAYLAND_SOCKET`.
+It takes precedence over named displays. IrisPick shares that connection
+between its windows and capture code. Clipboard helpers and external dialogs
+need a display they can open independently. Use a named display for normal
+desktop startup.
+
 Start `irispick --daemon`, then run `irispick` or press `Alt+Shift+1` to
 take a screenshot. A first launch of plain `irispick` starts the resident
 app and waits for an action. To pin a selection with `T`, use the resident
@@ -29,7 +35,9 @@ for capture, element selection and pin placement. On systems with mixed scales,
 the coordinates printed by the compositor can differ from the physical
 coordinates in IrisPick. A compositor without a global pointer query uses the
 focused output when available. Cursor-based pin actions then use the monitor
-centre. X11 servers without RandR 1.5 use the root screen as one display.
+centre. For a window spanning outputs, select the portion on the current
+display. Controls are positioned relative to the full client area even when
+its origin is on a different display. X11 servers without RandR 1.5 use the root screen as one display.
 
 ## Capture and color
 
@@ -37,7 +45,9 @@ Automatic Wayland capture tries the direct protocols, KWin on Plasma and then
 the desktop portal. Direct capture can import a compatible DMA-BUF into Vulkan.
 The advertised protocol alone does not guarantee a successful import. Shared
 memory and CPU upload are available when the compositor or driver cannot
-provide a compatible texture. The portal and X11 paths use CPU pixels.
+provide a compatible texture. A shared import failure triggers one CPU retry.
+Direct capture applies the output transform before selection. XRGB padding
+is discarded so the captured pixels are opaque. The portal and X11 paths use CPU pixels.
 
 The ScreenCast portal may ask you to select a display. If offered, check
 **Remember this selection** to allow reuse. Keep the packaged
@@ -53,8 +63,8 @@ technical failures when available. A desktop image is cropped only when its
 geometry can be matched to the selected display.
 
 Wayland HDR needs color metadata from `wp_color_manager_v1` and a compatible
-frame. Direct capture can use linear FP16 scRGB on extended-linear sRGB
-outputs. GNOME ScreenCast can deliver PQ/BT.2020 10-bit PipeWire frames.
+frame. Direct capture uses FP16 scRGB only on extended-linear outputs
+with recognized sRGB primaries. GNOME ScreenCast can deliver PQ/BT.2020 10-bit PipeWire frames.
 Other formats, X11 and displays without suitable metadata use SDR.
 `IRISPICK_FORCE_SDR=1` requests SDR explicitly. Copied and exported images
 use sRGB.
@@ -70,7 +80,9 @@ use sRGB.
 - On Wayland, global shortcuts require the `GlobalShortcuts` portal. Approve
   the request if prompted. GNOME can keep previous bindings, so IrisPick
   synchronizes its own saved shortcuts before binding. If the portal is
-  unavailable, use [compositor keybindings](#compositor-keybinding-examples).
+  temporarily unavailable at login, IrisPick retries automatically. Cancelling
+  or denying permission stops registration until restart. You can also use
+  [compositor keybindings](#compositor-keybinding-examples).
   The desktop may separately ask to let the overlay inhibit shortcuts while
   active.
 - The tray icon requires a StatusNotifierItem host. GNOME users can install an
@@ -93,8 +105,12 @@ installation or an update, IrisPick asks before installing it in
 a system installation under `/usr/share/gnome-shell/extensions/` requires
 administrator authentication through `pkexec`. The global GNOME switch for
 user extensions remains unchanged. Log out and back in when prompted to load
-the extension. If you decline or setup fails, enable **Element Detection**
-again in Settings to retry. GNOME on X11 uses the X11 window list.
+the extension. Choosing **No** disables **Element Detection**. Enable it
+again in Settings to retry. Dismissing the prompt or encountering a setup
+error leaves the preference unchanged. GNOME on X11 uses the X11 window list.
+
+Install `zenity` for confirmation dialogs when running an archive or a local
+build. A text pin longer than 2,048 characters needs explicit approval.
 
 ## Pins and clipboard
 
@@ -102,7 +118,8 @@ again in Settings to retry. GNOME on X11 uses the X11 window list.
   and KWin can confirm it. Other compositors can float a pin without offering
   a per-window stacking toggle. IrisPick reports an unavailable action when
   the desktop cannot confirm it. On X11, the window manager decides whether
-  to honor the request.
+  to honor the request. Pin opacity uses `_NET_WM_WINDOW_OPACITY` and needs
+  an X11 compositor that honors the property.
 - Use **Hide/Show All Pins** or the `toggle-pins` command. Wayland recreates
   the windows on restore and retains the edited content, size and opacity.
   Restored positions depend on the compositor and original placement.
@@ -149,15 +166,20 @@ systemctl --user enable --now irispick.service
 ```
 
 The service starts after `graphical-session.target` when the user service
-manager knows about `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` or `DISPLAY`.
+manager knows about `WAYLAND_DISPLAY` or `DISPLAY`. The unit clears
+`WAYLAND_SOCKET` because importing a number does not pass the connected
+descriptor to the service.
 Standalone window managers may need to import the session environment on
 startup. For example, on Sway use
 `dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP SWAYSOCK`.
 Include `DISPLAY` and `XAUTHORITY` if your X11 setup uses them. Other compositors
 may need `NIRI_SOCKET` or `HYPRLAND_INSTANCE_SIGNATURE`.
 
-Without systemd, add `irispick --daemon` to the session's autostart commands.
-The daemon exits quietly if another instance is already running.
+Without a running systemd user manager or installed unit, **Launch at login**
+writes an XDG autostart entry. If a previous entry contains
+`X-systemd-skip=true`, toggle the setting off and on to regenerate it.
+The daemon exits successfully when another instance owns the same display.
+An inaccessible lock or an IPC listener failure produces a nonzero exit code.
 
 ### NixOS / Home Manager
 
@@ -242,15 +264,21 @@ irispick --pin-text 'Review this selection'
 irispick --pin-file ./first.png --pin-file ./second.png
 ```
 
-An existing instance receives the requested pins through
-`$XDG_RUNTIME_DIR/irispick.sock`. If `XDG_RUNTIME_DIR` is unset or not private, the socket
-lives under `irispick-<uid>` in the temporary directory. File paths are
-resolved against the calling shell's working directory. The settings and
-about commands reuse the running instance or open a standalone window.
+The resident lock and socket are specific to the display. Run
+`irispick --ipc-path` in the same session to print its socket path. The path
+can be queried before startup. With an inherited `WAYLAND_SOCKET`, only a
+launcher holding that same connection can identify the instance by descriptor.
+Scripts that use the old shared `irispick.sock` path need to switch to
+`--ipc-path`. Stop older resident processes before upgrading.
+
+The socket uses a private `XDG_RUNTIME_DIR` or a private `irispick-<uid>`
+directory under the temporary directory. File paths are resolved against the
+calling shell's working directory. Settings and About reuse the running
+instance or open a standalone window.
 A Unix socket client such as OpenBSD netcat can also send actions directly.
 
 ```sh
-printf 'settings\n' | nc -U "$XDG_RUNTIME_DIR/irispick.sock"
+printf 'settings\n' | nc -N -U "$(irispick --ipc-path)"
 ```
 
 Send one UTF-8 line per connection, up to 4 MiB including the newline.
@@ -280,8 +308,8 @@ already owns these combinations.
 ```kdl
 binds {
     Alt+Shift+1 { spawn "irispick"; }
-    Alt+Shift+2 { spawn "sh" "-c" "printf 'pin-clipboard\n' | nc -U \"$XDG_RUNTIME_DIR/irispick.sock\""; }
-    Alt+Shift+3 { spawn "sh" "-c" "printf 'restore-pin\n' | nc -U \"$XDG_RUNTIME_DIR/irispick.sock\""; }
+    Alt+Shift+2 { spawn "sh" "-c" "printf 'pin-clipboard\n' | nc -N -U \"$(irispick --ipc-path)\""; }
+    Alt+Shift+3 { spawn "sh" "-c" "printf 'restore-pin\n' | nc -N -U \"$(irispick --ipc-path)\""; }
 }
 ```
 
@@ -289,16 +317,16 @@ binds {
 
 ```ini
 bind = ALT SHIFT, 1, exec, irispick
-bind = ALT SHIFT, 2, exec, sh -c 'printf "pin-clipboard\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
-bind = ALT SHIFT, 3, exec, sh -c 'printf "restore-pin\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
+bind = ALT SHIFT, 2, exec, sh -c 'printf "pin-clipboard\n" | nc -N -U "$(irispick --ipc-path)"'
+bind = ALT SHIFT, 3, exec, sh -c 'printf "restore-pin\n" | nc -N -U "$(irispick --ipc-path)"'
 ```
 
 ### Sway (`~/.config/sway/config`)
 
 ```text
 bindsym Mod1+Shift+1 exec irispick
-bindsym Mod1+Shift+2 exec sh -c 'printf "pin-clipboard\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
-bindsym Mod1+Shift+3 exec sh -c 'printf "restore-pin\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
+bindsym Mod1+Shift+2 exec sh -c 'printf "pin-clipboard\n" | nc -N -U "$(irispick --ipc-path)"'
+bindsym Mod1+Shift+3 exec sh -c 'printf "restore-pin\n" | nc -N -U "$(irispick --ipc-path)"'
 ```
 
 ### KDE Plasma (KWin)

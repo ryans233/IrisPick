@@ -9,7 +9,7 @@ if [[ ! $version =~ ^[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.+-]+)?$ ]]; then
     echo "usage: scripts/package-linux.sh VERSION [BINARY]" >&2
     exit 1
 fi
-if [[ ! -x $binary ]] || ! LC_ALL=C file "$binary" | grep -q 'ELF 64-bit .*x86-64'; then
+if [[ ! -x $binary ]] || ! LC_ALL=C file "$binary" | grep 'ELF 64-bit .*x86-64' >/dev/null; then
     echo "expected an x86_64 Linux executable at $binary" >&2
     exit 1
 fi
@@ -58,7 +58,7 @@ Architecture: amd64
 Maintainer: IrisPick contributors <noreply@github.com>
 Homepage: https://github.com/ryans233/IrisPick
 Depends: ${deps#shlibs:Depends=}, libvulkan1, libxkbcommon0, libwayland-client0, fontconfig, hicolor-icon-theme,
- libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0
+ libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0, zenity
 Recommends: xdg-desktop-portal, fonts-noto-cjk
 Description: Wayland and X11 screenshot, annotation and offline OCR tool
 CONTROL

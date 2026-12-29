@@ -3,9 +3,7 @@
 
 use iris_core::frame::{HdrDisplayInfo, MonitorInfo};
 use iris_core::geometry::RectI;
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_output::{self, Mode, Transform, WlOutput};
-use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::color_management::v1::client::wp_color_management_output_v1::WpColorManagementOutputV1;
 use wayland_protocols::wp::color_management::v1::client::wp_color_manager_v1::{
@@ -56,18 +54,6 @@ struct OutputEntry {
 
 struct State {
     outputs: Vec<OutputEntry>,
-}
-
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
-    fn event(
-        _state: &mut Self,
-        _proxy: &wl_registry::WlRegistry,
-        _event: wl_registry::Event,
-        _data: &GlobalListContents,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-    ) {
-    }
 }
 
 impl Dispatch<WlOutput, u32> for State {
@@ -180,6 +166,23 @@ impl Dispatch<WpImageDescriptionInfoV1, u32> for State {
             } => {
                 entry.color.primaries_named = Some(primaries);
             }
+            wp_image_description_info_v1::Event::Primaries {
+                r_x,
+                r_y,
+                g_x,
+                g_y,
+                b_x,
+                b_y,
+                w_x,
+                w_y,
+            } => {
+                // Named primaries are optional. Accept an exact standard
+                // chromaticity set when the compositor only sends xy values.
+                if entry.color.primaries_named.is_none() {
+                    entry.color.primaries_named =
+                        known_primaries([r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y]);
+                }
+            }
             wp_image_description_info_v1::Event::Luminances {
                 min_lum,
                 max_lum,
@@ -269,6 +272,21 @@ fn read_drm_hdr_luminance(connector: &str) -> Option<(f32, f32)> {
     None
 }
 
+fn known_primaries(xy: [i32; 8]) -> Option<Primaries> {
+    // wp_image_description_info_v1 expresses CIE xy in millionths.
+    const SRGB: [i32; 8] = [
+        640000, 330000, 300000, 600000, 150000, 60000, 312700, 329000,
+    ];
+    const BT2020: [i32; 8] = [
+        708000, 292000, 170000, 797000, 131000, 46000, 312700, 329000,
+    ];
+    match xy {
+        SRGB => Some(Primaries::Srgb),
+        BT2020 => Some(Primaries::Bt2020),
+        _ => None,
+    }
+}
+
 fn hdr_info_from_color_description(
     tf: Option<TransferFunction>,
     primaries: Option<Primaries>,
@@ -291,7 +309,7 @@ fn hdr_info_from_color_description(
     let pq_bt2020 = matches!(tf, Some(TransferFunction::St2084Pq))
         && matches!(primaries, Some(Primaries::Bt2020));
     let linear_srgb = matches!(tf, Some(TransferFunction::ExtLinear))
-        && matches!(primaries, None | Some(Primaries::Srgb));
+        && matches!(primaries, Some(Primaries::Srgb));
     if !pq_bt2020 && !linear_srgb {
         if matches!(tf, Some(TransferFunction::St2084Pq | TransferFunction::Hlg)) {
             log::debug!(
@@ -391,8 +409,13 @@ impl OutputEntry {
 }
 
 fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
-    let conn = Connection::connect_to_env().ok()?;
-    let (globals, mut queue) = registry_queue_init::<State>(&conn).ok()?;
+    let deadline = crate::wayland::setup_deadline();
+    let conn = crate::wayland::connect()
+        .inspect_err(|err| log::warn!("Wayland display connection: {err}"))
+        .ok()?;
+    let (globals, mut queue) = crate::wayland::registry_queue_init::<State>(&conn, deadline)
+        .inspect_err(|err| log::warn!("Wayland registry: {err}"))
+        .ok()?;
     let qh = queue.handle();
     let mut state = State {
         outputs: Vec::new(),
@@ -400,48 +423,43 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
 
     let xdg_mgr: Option<ZxdgOutputManagerV1> = globals.bind(&qh, 1..=3, ()).ok();
     let color_mgr: Option<WpColorManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
-    globals.contents().with_list(|list| {
-        for global in list {
-            if global.interface == "wl_output" {
-                let version = global.version.min(4);
-                let wl_output: WlOutput =
-                    globals
-                        .registry()
-                        .bind(global.name, version, &qh, global.name);
-                let xdg_output = xdg_mgr
-                    .as_ref()
-                    .map(|mgr| mgr.get_xdg_output(&wl_output, &qh, global.name));
-                let cm_output = color_mgr
-                    .as_ref()
-                    .map(|mgr| mgr.get_output(&wl_output, &qh, ()));
-                let img_desc = cm_output
-                    .as_ref()
-                    .map(|out| out.get_image_description(&qh, global.name));
-                state.outputs.push(OutputEntry {
-                    global_name: global.name,
-                    wl_output: Some(wl_output),
-                    xdg_output,
-                    cm_output,
-                    img_desc,
-                    wl_scale: 1,
-                    ..Default::default()
-                });
-            }
+    for global in globals.list() {
+        if global.interface == "wl_output" {
+            let version = global.version.min(4);
+            let wl_output: WlOutput =
+                globals
+                    .registry()
+                    .bind(global.name, version, &qh, global.name);
+            let xdg_output = xdg_mgr
+                .as_ref()
+                .map(|mgr| mgr.get_xdg_output(&wl_output, &qh, global.name));
+            let cm_output = color_mgr
+                .as_ref()
+                .map(|mgr| mgr.get_output(&wl_output, &qh, ()));
+            let img_desc = cm_output
+                .as_ref()
+                .map(|out| out.get_image_description(&qh, global.name));
+            state.outputs.push(OutputEntry {
+                global_name: global.name,
+                wl_output: Some(wl_output),
+                xdg_output,
+                cm_output,
+                img_desc,
+                wl_scale: 1,
+                ..Default::default()
+            });
         }
-    });
-
-    if state.outputs.is_empty() {
-        return None;
     }
 
-    queue.roundtrip(&mut state).ok()?;
-    queue.roundtrip(&mut state).ok()?;
-    if color_mgr.is_some() {
-        // Extra roundtrip delivers wp_image_description_info_v1 events requested
-        // when wp_image_description_v1.ready arrived.
-        queue.roundtrip(&mut state).ok()?;
-    }
-
+    // The color description's ready event requests additional information.
+    // Clean up all bound objects even if a sync times out on a reused display.
+    let rounds = if color_mgr.is_some() { 3 } else { 2 };
+    let ready = !state.outputs.is_empty()
+        && (0..rounds).all(|_| {
+            crate::wayland::roundtrip(&conn, &mut queue, &mut state, deadline)
+                .inspect_err(|err| log::warn!("Wayland outputs: {err}"))
+                .is_ok()
+        });
     let mut outputs = Vec::with_capacity(state.outputs.len());
     for entry in state.outputs {
         let geometry = entry.geometry();
@@ -459,7 +477,7 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
         {
             wl.release();
         }
-        let Some((logical, bounds, scale)) = geometry else {
+        let Some((logical, bounds, scale)) = geometry.filter(|_| ready) else {
             continue;
         };
         let edid_hdr = if matches!(entry.color.tf_named, Some(TransferFunction::St2084Pq))
@@ -516,7 +534,8 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
     if let Some(mgr) = xdg_mgr {
         mgr.destroy();
     }
-    Some(layout::publish(outputs))
+    let _ = conn.flush();
+    ready.then(|| layout::publish(outputs))
 }
 
 /// Logical (compositor-coordinate) size of the first Wayland output, or
@@ -545,6 +564,9 @@ pub fn monitors() -> Vec<MonitorInfo> {
 /// or compositor focused-output IPC (Niri, Hyprland, Sway/i3).
 pub fn monitor_at_pointer() -> Option<MonitorInfo> {
     let list = monitors();
+    if list.is_empty() {
+        return None;
+    }
     if let Some((cx, cy)) = crate::wm::cursor_position_for_monitors(&list)
         && let Some(hit) = list
             .iter()
@@ -594,17 +616,9 @@ fn query_focused_output_name() -> Option<String> {
     None
 }
 
-fn connect_ipc(path: &std::path::Path) -> Option<std::os::unix::net::UnixStream> {
-    let stream = std::os::unix::net::UnixStream::connect(path).ok()?;
-    let timeout = Some(std::time::Duration::from_millis(150));
-    let _ = stream.set_read_timeout(timeout);
-    let _ = stream.set_write_timeout(timeout);
-    Some(stream)
-}
-
 fn query_niri_focused_output(socket: &std::path::Path) -> Option<String> {
     use std::io::{BufRead, BufReader, Write};
-    let mut stream = connect_ipc(socket)?;
+    let mut stream = crate::wm::connect_ipc(socket)?;
     stream.write_all(b"\"FocusedOutput\"\n").ok()?;
     stream.flush().ok()?;
     let mut line = String::new();
@@ -625,7 +639,7 @@ fn parse_niri_focused_output(json: &str) -> Option<String> {
 
 fn query_hyprland_focused_output(socket: &std::path::Path) -> Option<String> {
     use std::io::{Read, Write};
-    let mut stream = connect_ipc(socket)?;
+    let mut stream = crate::wm::connect_ipc(socket)?;
     stream.write_all(b"j/monitors").ok()?;
     stream.flush().ok()?;
     let mut body = String::new();
@@ -637,7 +651,7 @@ fn query_sway_focused_output(socket: &std::path::Path) -> Option<String> {
     use std::io::{Read, Write};
     const MAGIC: &[u8; 6] = b"i3-ipc";
     const GET_OUTPUTS: u32 = 3;
-    let mut stream = connect_ipc(socket)?;
+    let mut stream = crate::wm::connect_ipc(socket)?;
     let mut header = [0u8; 14];
     header[..6].copy_from_slice(MAGIC);
     header[6..10].copy_from_slice(&0u32.to_ne_bytes());
@@ -759,6 +773,39 @@ mod tests {
         assert!((max - 455.515).abs() < 0.1, "max={max}");
         assert!((full - 455.515).abs() < 0.1, "full={full}");
         assert!(parse_edid_hdr_luminance(&edid[..64]).is_none());
+    }
+
+    #[test]
+    fn only_identified_srgb_primaries_allow_linear_scrgb() {
+        let linear = |xy| {
+            hdr_info_from_color_description(
+                Some(TransferFunction::ExtLinear),
+                known_primaries(xy),
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        assert!(
+            linear([
+                640000, 330000, 300000, 600000, 150000, 60000, 312700, 329000
+            ])
+            .is_some()
+        );
+        assert!(
+            linear([
+                680000, 320000, 265000, 690000, 150000, 60000, 312700, 329000
+            ])
+            .is_none()
+        );
+        assert!(linear([0; 8]).is_none());
+        assert_eq!(
+            known_primaries([
+                708000, 292000, 170000, 797000, 131000, 46000, 312700, 329000
+            ]),
+            Some(Primaries::Bt2020)
+        );
     }
 
     #[test]

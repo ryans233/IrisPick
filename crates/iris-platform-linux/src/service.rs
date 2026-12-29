@@ -1,16 +1,14 @@
 //! Resident Linux service:
 //!
-//! - Single-instance `flock` lock and Unix domain socket IPC
-//!   (`$XDG_RUNTIME_DIR/irispick.{lock,sock}`)
+//! - A lock and Unix command socket for each graphical display
 //! - `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` tray icon
 //! - `org.freedesktop.portal.GlobalShortcuts` listener (degrades cleanly when
 //!   unavailable or declined)
 
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,7 +26,7 @@ pub const APP_ID: &str = "io.github.irispick.IrisPick";
 
 type Callback = Arc<dyn Fn(AppEvent) + Send + Sync + 'static>;
 
-static INSTANCE_LOCK: OnceLock<File> = OnceLock::new();
+static INSTANCE_LOCK: OnceLock<(File, PathBuf)> = OnceLock::new();
 
 #[derive(Default)]
 struct RuntimeStatus {
@@ -97,18 +95,18 @@ fn local_report() -> Vec<CapabilityItem> {
     .collect()
 }
 
-pub fn resident_running() -> bool {
-    runtime_report().is_some()
+/// The lock is held during renderer and font startup, before IPC can respond.
+/// A caller that sees a lock owner will use the normal activation retry loop.
+pub fn resident_running() -> Result<bool, String> {
+    let (lock, _) = runtime_ipc_paths()?;
+    Ok(try_instance_lock(&lock)?.is_none())
 }
 
 /// CLI diagnostics run in a different process. Only report observed state
 /// from a live daemon, never infer grants from the installed interfaces.
 pub(crate) fn runtime_report() -> Option<Vec<CapabilityItem>> {
-    let (_, path) = runtime_ipc_paths()?;
-    let mut stream = UnixStream::connect(path).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(350)))
-        .ok()?;
+    let path = ipc_path().ok()?;
+    let mut stream = crate::connect_unix(&path, Some(Duration::from_millis(350))).ok()?;
     stream.write_all(b"diagnostics\n").ok()?;
     let mut line = String::new();
     BufReader::new(stream.take(65536))
@@ -163,44 +161,91 @@ fn ensure_private_ipc_dir(dir: &Path, uid: u32) -> Result<(), String> {
     Ok(())
 }
 
-fn runtime_ipc_paths_from(runtime_dir: Option<&str>, uid: u32) -> (PathBuf, PathBuf, bool) {
-    if let Some(dir) = runtime_dir.filter(|dir| !dir.is_empty()) {
-        let base = PathBuf::from(dir);
-        return (
-            base.join("irispick.lock"),
-            base.join("irispick.sock"),
-            false,
-        );
+fn display_key(backend: &str, display: &[u8]) -> String {
+    if display.len() <= 48
+        && display
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric() || b":.-_".contains(c))
+    {
+        return format!("{backend}-{}", String::from_utf8_lossy(display));
     }
-    let private_dir = std::env::temp_dir().join(format!("irispick-{uid}"));
+    // Absolute socket paths and non-UTF-8 names must remain one short filename.
+    // '~' is reserved so a literal display name cannot alias an encoded name.
+    let hash = display.iter().fold(0xcbf29ce484222325_u64, |h, &byte| {
+        (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    format!("{backend}-~{hash:016x}")
+}
+
+fn wayland_key(display: &Path, runtime: Option<&Path>, private: bool) -> String {
+    if let Some(dir) = runtime {
+        if !private {
+            // Two untrusted runtime directories can contain different sockets
+            // with the same basename while sharing the private IPC fallback.
+            return display_key("wl", dir.join(display).as_os_str().as_bytes());
+        }
+        // A compositor may advertise the same socket by absolute path or name.
+        if let Ok(relative) = display.strip_prefix(dir) {
+            return display_key("wl", relative.as_os_str().as_bytes());
+        }
+    }
+    display_key("wl", display.as_os_str().as_bytes())
+}
+
+fn session_key(runtime: Option<&Path>, private: bool) -> Result<String, String> {
+    // An inherited descriptor takes precedence over a named display.
+    if let Some(id) = crate::wayland::socket_session_id() {
+        return Ok(display_key("fd", id.as_bytes()));
+    }
+    if let Some(name) = std::env::var_os("WAYLAND_DISPLAY").filter(|s| !s.is_empty()) {
+        return Ok(wayland_key(Path::new(&name), runtime, private));
+    }
+    if crate::is_x11()
+        && let Some(name) = std::env::var_os("DISPLAY")
+    {
+        return Ok(display_key("x11", name.as_bytes()));
+    }
+    Err("cannot identify a graphical display for resident IPC".into())
+}
+
+fn runtime_ipc_paths_from(
+    runtime_dir: Option<&Path>,
+    uid: u32,
+    key: &str,
+) -> (PathBuf, PathBuf, bool) {
+    let base = runtime_dir
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join(format!("irispick-{uid}")));
     (
-        private_dir.join("irispick.lock"),
-        private_dir.join("irispick.sock"),
-        true,
+        base.join(format!("irispick-{key}.lock")),
+        base.join(format!("irispick-{key}.sock")),
+        runtime_dir.is_none(),
     )
 }
 
-fn runtime_ipc_paths() -> Option<(PathBuf, PathBuf)> {
-    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+fn runtime_ipc_paths() -> Result<(PathBuf, PathBuf), String> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|val| !val.is_empty())
+        .map(PathBuf::from);
     let uid = unsafe { libc::getuid() };
     // Pin commands can contain private text or local file paths. An invalid
     // XDG_RUNTIME_DIR must not expose the socket in a shared directory.
-    let private = runtime.as_deref().filter(|dir| {
-        let path = Path::new(dir);
+    let private = runtime.as_deref().filter(|path| {
         path.is_absolute()
             && path
                 .metadata()
                 .is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0)
     });
-    let (lock, sock, needs_private_dir) = runtime_ipc_paths_from(private, uid);
-    if needs_private_dir
-        && let Some(parent) = lock.parent()
-        && let Err(err) = ensure_private_ipc_dir(parent, uid)
-    {
-        log::warn!("refusing insecure fallback IPC directory: {err}");
-        return None;
+    let key = session_key(runtime.as_deref(), private.is_some())?;
+    let (lock, sock, needs_private_dir) = runtime_ipc_paths_from(private, uid, &key);
+    if needs_private_dir && let Some(parent) = lock.parent() {
+        ensure_private_ipc_dir(parent, uid)?;
     }
-    Some((lock, sock))
+    Ok((lock, sock))
+}
+
+pub fn ipc_path() -> Result<PathBuf, String> {
+    runtime_ipc_paths().map(|(_, path)| path)
 }
 
 fn parse_ipc_command(raw: &str) -> Option<AppEvent> {
@@ -345,29 +390,40 @@ fn sync_gnome_stored_shortcuts(hotkeys: &HotkeySettings) {
     }
 }
 
-/// Acquire the per-user single-instance `flock` lock. Returns `false` when
-/// another resident IrisPick instance is already running.
-pub fn acquire_single_instance() -> bool {
-    let Some((lock_path, _)) = runtime_ipc_paths() else {
-        return true;
-    };
-    if let Some(parent) = lock_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let Ok(file) = OpenOptions::new()
+fn try_instance_lock(lock_path: &Path) -> Result<Option<File>, String> {
+    let file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(&lock_path)
-    else {
-        return true;
-    };
-    let ok = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-    if ok {
-        let _ = INSTANCE_LOCK.set(file);
+        .open(lock_path)
+        .map_err(|e| format!("open resident lock {}: {e}", lock_path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(format!("lock {}: {e}", lock_path.display())),
     }
-    ok
+}
+
+/// Return `false` only when another resident owns this display.
+pub fn acquire_single_instance() -> Result<bool, String> {
+    let (lock, socket) = runtime_ipc_paths()?;
+    let file = match try_instance_lock(&lock)? {
+        Some(file) => file,
+        None => {
+            // A simultaneous standalone settings/about probe holds the file
+            // briefly. Confirm contention before treating it as a resident.
+            std::thread::sleep(Duration::from_millis(20));
+            let Some(file) = try_instance_lock(&lock)? else {
+                return Ok(false);
+            };
+            file
+        }
+    };
+    INSTANCE_LOCK
+        .set((file, socket))
+        .map_err(|_| "resident lock already initialized")?;
+    Ok(true)
 }
 
 const MAX_COMMAND: u64 = 4 * 1024 * 1024;
@@ -417,7 +473,7 @@ pub fn signal_existing_instance() {
 }
 
 pub fn activate_resident(events: &[AppEvent]) -> Result<(), String> {
-    let (_, path) = runtime_ipc_paths().ok_or("no IPC directory")?;
+    let path = ipc_path()?;
     for event in events {
         let command = wire_command(event)?;
         if command.len() as u64 >= MAX_COMMAND {
@@ -425,7 +481,7 @@ pub fn activate_resident(events: &[AppEvent]) -> Result<(), String> {
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut stream = loop {
-            match UnixStream::connect(&path) {
+            match crate::connect_unix(&path, Some(Duration::from_secs(2))) {
                 Ok(s) => break s,
                 Err(_) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(40))
@@ -433,13 +489,6 @@ pub fn activate_resident(events: &[AppEvent]) -> Result<(), String> {
                 Err(err) => return Err(format!("{}: {err}", path.display())),
             }
         };
-        let timeout = Some(Duration::from_secs(2));
-        stream
-            .set_write_timeout(timeout)
-            .map_err(|e| e.to_string())?;
-        stream
-            .set_read_timeout(timeout)
-            .map_err(|e| e.to_string())?;
         writeln!(stream, "{command}").map_err(|e| e.to_string())?;
         let mut response = String::new();
         BufReader::new(stream.take(128))
@@ -476,26 +525,18 @@ fn handle_ipc(mut stream: UnixStream, callback: &Callback) -> std::io::Result<()
 }
 
 fn spawn_ipc_listener(
-    socket_path: PathBuf,
+    socket_path: &Path,
     stop: Arc<AtomicBool>,
     callback: Callback,
-) -> Option<JoinHandle<()>> {
-    if INSTANCE_LOCK.get().is_none() {
-        log::error!("cannot serve IPC without a resident lock");
-        return None;
+) -> std::io::Result<JoinHandle<()>> {
+    if socket_path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_socket())
+    {
+        std::fs::remove_file(socket_path)?;
     }
-    let _ = std::fs::remove_file(&socket_path);
-    if let Some(parent) = socket_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let listener = match UnixListener::bind(&socket_path) {
-        Ok(listener) => listener,
-        Err(err) => {
-            log::warn!("IPC socket bind failed ({}): {err}", socket_path.display());
-            return None;
-        }
-    };
-    let _ = listener.set_nonblocking(true);
+    let listener = UnixListener::bind(socket_path)?;
+    listener.set_nonblocking(true)?;
     std::thread::Builder::new()
         .name("iris-ipc-linux".into())
         .spawn(move || {
@@ -516,7 +557,6 @@ fn spawn_ipc_listener(
                 }
             }
         })
-        .ok()
 }
 
 fn shortcut_id(action: HotkeyAction) -> &'static str {
@@ -608,6 +648,7 @@ async fn run_global_shortcuts(
         return;
     }
     sync_gnome_stored_shortcuts(&hotkeys);
+    let mut retry_delay = Duration::from_secs(1);
     loop {
         waiting_for_shortcuts();
         let stop = async {
@@ -620,10 +661,23 @@ async fn run_global_shortcuts(
             // Both CreateSession and BindShortcuts wait for a separate Response
             // signal which the old owner cannot send after a portal restart.
             let owners = portal.receive_owner_changed().await?;
-            watch_shortcut_owner(owners, shortcut_session(&portal, &callback, &defs, &ids)).await
+            let mut active = None;
+            let result = watch_shortcut_owner(owners, async {
+                let session = active.insert(portal.create_session().await?);
+                shortcut_session(&portal, session, &callback, &defs, &ids).await
+            })
+            .await;
+            // Resolve permission errors before awaiting cleanup. A restart
+            // during Close must not convert an explicit refusal into a retry.
+            if result.is_err()
+                && let Some(session) = active
+            {
+                let _ = session.close().await;
+            }
+            result
         };
         match futures_lite::future::or(stop, run).await {
-            Ok(true) => continue,
+            Ok(true) => retry_delay = Duration::from_secs(1),
             Ok(false) => {
                 shortcut_status(
                     CapabilityState::Unavailable,
@@ -637,10 +691,59 @@ async fn run_global_shortcuts(
                     CapabilityState::Unavailable,
                     format!("GlobalShortcuts · {err}"),
                 );
-                break;
+                if !shortcut_error_is_transient(&err) {
+                    break;
+                }
+                // The portal can start after the login service. Stop promptly
+                // at shutdown even while waiting for the next attempt.
+                let retry = async {
+                    async_io::Timer::after(retry_delay).await;
+                    true
+                };
+                let stopped = async {
+                    let _ = stop_rx.recv().await;
+                    false
+                };
+                if !futures_lite::future::or(stopped, retry).await {
+                    break;
+                }
+                retry_delay = (retry_delay * 2).min(Duration::from_secs(60));
             }
         }
     }
+}
+
+/// Only retry transport and service discovery failures. A response from a
+/// permission dialog, including cancellation, is final.
+fn shortcut_error_is_transient(err: &ashpd::Error) -> bool {
+    use zbus::DBusError;
+    let dbus = match err {
+        ashpd::Error::PortalNotFound(_) | ashpd::Error::NoResponse | ashpd::Error::IO(_) => {
+            return true;
+        }
+        ashpd::Error::Zbus(e) | ashpd::Error::Portal(ashpd::PortalError::ZBus(e)) => e,
+        _ => return false,
+    };
+    let name = match dbus {
+        zbus::Error::InputOutput(_)
+        | zbus::Error::Connection(..)
+        | zbus::Error::InterfaceNotFound => return true,
+        zbus::Error::MethodError(name, ..) => name.as_ref(),
+        zbus::Error::FDO(e) => e.name(),
+        _ => return false,
+    };
+    matches!(
+        name.as_str(),
+        "org.freedesktop.DBus.Error.ServiceUnknown"
+            | "org.freedesktop.DBus.Error.NameHasNoOwner"
+            | "org.freedesktop.DBus.Error.NoReply"
+            | "org.freedesktop.DBus.Error.Disconnected"
+            | "org.freedesktop.DBus.Error.NoServer"
+            | "org.freedesktop.DBus.Error.Timeout"
+            | "org.freedesktop.DBus.Error.TimedOut"
+            | "org.freedesktop.DBus.Error.UnknownInterface"
+            | "org.freedesktop.DBus.Error.UnknownMethod"
+    )
 }
 
 fn waiting_for_shortcuts() {
@@ -650,14 +753,16 @@ fn waiting_for_shortcuts() {
     );
 }
 
-/// Drop the old request as soon as its owner disappears. Retry only when
-/// the bus reports a replacement. A closed session or refusal is final.
+/// Drop the old request as soon as its owner disappears. Wait for the bus
+/// to report a replacement before registering with the new owner.
 async fn watch_shortcut_owner<O>(
     mut owners: impl futures_util::Stream<Item = Option<O>> + Unpin,
     session: impl Future<Output = Result<(), ashpd::Error>>,
 ) -> Result<bool, ashpd::Error> {
-    let change = futures_lite::future::or(async { Ok(owners.next().await) }, async {
-        session.await.map(|()| None)
+    // A completed refusal or Closed signal wins even if a replacement
+    // owner is already waiting in the D-Bus queue.
+    let change = futures_lite::future::or(async { session.await.map(|()| None) }, async {
+        Ok(owners.next().await)
     })
     .await?;
     match change {
@@ -675,31 +780,39 @@ async fn watch_shortcut_owner<O>(
     }
 }
 
-async fn shortcut_session(
-    portal: &ashpd::desktop::global_shortcuts::GlobalShortcuts<'_>,
+async fn shortcut_session<'a>(
+    portal: &ashpd::desktop::global_shortcuts::GlobalShortcuts<'a>,
+    session: &ashpd::desktop::Session<'a, ashpd::desktop::global_shortcuts::GlobalShortcuts<'a>>,
     callback: &Callback,
     defs: &[ashpd::desktop::global_shortcuts::NewShortcut],
     ids: &[&str],
 ) -> Result<(), ashpd::Error> {
     use futures_lite::future::or;
 
-    let session = portal.create_session().await?;
-    let mut closed = session.receive_closed().await?;
+    let path = crate::portal::session_path(session)?;
+    let mut closed = crate::portal::session_closed(portal, session).await?;
     let ended = async {
-        let _ = closed.next().await;
-        Ok(())
+        // A lost stream without a Closed signal is a transport failure.
+        closed
+            .next()
+            .await
+            .map(|_| ())
+            .ok_or(ashpd::Error::NoResponse)
     };
     let bind_and_listen = async {
         let mut activated = portal.receive_activated().await?;
         let mut changed = portal.receive_shortcuts_changed().await?;
         let bound = portal
-            .bind_shortcuts(&session, defs, None)
+            .bind_shortcuts(session, defs, None)
             .await?
             .response()?;
         report_shortcuts(bound.shortcuts(), ids);
         let mut last_fire: [Option<Instant>; 3] = [None, None, None];
         let listen = async {
             while let Some(signal) = activated.next().await {
+                if signal.session_handle() != path.as_ref() {
+                    continue;
+                }
                 let id = signal.shortcut_id();
                 let Some(slot) = ids.iter().position(|&key| key == id) else {
                     continue;
@@ -718,15 +831,15 @@ async fn shortcut_session(
         };
         let changes = async {
             while let Some(update) = changed.next().await {
-                report_shortcuts(update.shortcuts(), ids);
+                if update.session_handle() == path.as_ref() {
+                    report_shortcuts(update.shortcuts(), ids);
+                }
             }
         };
         or(listen, changes).await;
-        Ok(())
+        Err(ashpd::Error::NoResponse)
     };
-    let result = or(ended, bind_and_listen).await;
-    let _ = session.close().await;
-    result
+    or(ended, bind_and_listen).await
 }
 
 impl PlatformService {
@@ -734,29 +847,26 @@ impl PlatformService {
         on_event: impl Fn(AppEvent) + Send + Sync + 'static,
         hotkeys: HotkeySettings,
     ) -> Result<Self, String> {
-        crate::clipboard::RESIDENT_ACTIVE.store(true, Ordering::Release);
         let callback: Callback = Arc::new(on_event);
         let stop = Arc::new(AtomicBool::new(false));
-        let socket_path = runtime_ipc_paths().map(|(_, sock)| sock);
-
-        let ipc_thread = socket_path
-            .as_ref()
-            .and_then(|path| spawn_ipc_listener(path.clone(), stop.clone(), callback.clone()));
-
-        if ipc_thread.is_none() {
-            crate::clipboard::RESIDENT_ACTIVE.store(false, Ordering::Release);
-            return Err("cannot start resident IPC listener".into());
-        }
+        let (_, socket_path) = INSTANCE_LOCK
+            .get()
+            .ok_or("cannot serve IPC without a resident lock")?;
+        let ipc_thread = spawn_ipc_listener(socket_path, stop.clone(), callback.clone())
+            .map_err(|e| format!("start resident IPC listener {}: {e}", socket_path.display()))?;
+        crate::clipboard::RESIDENT_ACTIVE.store(true, Ordering::Release);
         let (tray_tx, tray_rx) = async_channel::bounded::<TrayCommand>(8);
+        let tray_shutdown = tray_tx.clone();
         let tray_cb = callback.clone();
         let tray_hotkeys = hotkeys.clone();
         let tray_thread = std::thread::Builder::new()
             .name("iris-tray-linux".into())
             .spawn(move || {
-                futures_lite::future::block_on(crate::tray::run_tray(
-                    tray_cb,
-                    tray_hotkeys,
-                    tray_rx,
+                // Allow shutdown to cancel a pending D-Bus operation as well
+                // as a wait for the next command.
+                futures_lite::future::block_on(futures_lite::future::or(
+                    tray_shutdown.closed(),
+                    crate::tray::run_tray(tray_cb, tray_hotkeys, tray_rx),
                 ));
             })
             .ok();
@@ -791,10 +901,10 @@ impl PlatformService {
             stop,
             tray_tx,
             shortcut_stop_tx,
-            ipc_thread,
+            ipc_thread: Some(ipc_thread),
             tray_thread,
             shortcut_thread,
-            socket_path,
+            socket_path: Some(socket_path.clone()),
         })
     }
 }
@@ -812,7 +922,8 @@ impl AppService for PlatformService {
 impl Drop for PlatformService {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        let _ = self.tray_tx.try_send(TrayCommand::Shutdown);
+        // Closing cannot be lost when the refresh queue is full.
+        self.tray_tx.close();
         if let Some(tx) = self.shortcut_stop_tx.take() {
             let _ = tx.try_send(());
         }
@@ -876,20 +987,147 @@ mod tests {
                 result,
                 Err(ashpd::Error::Portal(ashpd::PortalError::NotAllowed(_)))
             ));
+            let replaced = || futures_util::stream::iter([Some(":1.55")]);
+            assert!(
+                !watch_shortcut_owner(replaced(), ready(Ok(())))
+                    .await
+                    .unwrap()
+            );
+            let denied = ashpd::desktop::ResponseError::Cancelled;
+            let result = watch_shortcut_owner(replaced(), ready(Err(denied.into()))).await;
+            assert!(!shortcut_error_is_transient(&result.unwrap_err()));
         });
     }
 
     #[test]
-    fn resolves_runtime_ipc_paths() {
-        let (lock, sock, needs_private) = runtime_ipc_paths_from(Some("/run/user/1000"), 1000);
-        assert_eq!(lock, PathBuf::from("/run/user/1000/irispick.lock"));
-        assert_eq!(sock, PathBuf::from("/run/user/1000/irispick.sock"));
-        assert!(!needs_private);
+    fn shortcut_retries_are_limited_to_service_and_transport_errors() {
+        use ashpd::{Error, PortalError};
+        assert!(shortcut_error_is_transient(&Error::NoResponse));
+        assert!(shortcut_error_is_transient(&Error::PortalNotFound(
+            "org.freedesktop.portal.GlobalShortcuts".try_into().unwrap()
+        )));
+        assert!(shortcut_error_is_transient(
+            &zbus::fdo::Error::ServiceUnknown("starting".into()).into()
+        ));
+        assert!(shortcut_error_is_transient(
+            &PortalError::ZBus(zbus::fdo::Error::NoReply("restarting".into()).into()).into()
+        ));
+        assert!(!shortcut_error_is_transient(
+            &zbus::fdo::Error::AccessDenied("denied".into()).into()
+        ));
+        assert!(!shortcut_error_is_transient(
+            &PortalError::NotAllowed("declined".into()).into()
+        ));
+        assert!(!shortcut_error_is_transient(
+            &PortalError::Cancelled("cancelled".into()).into()
+        ));
+    }
 
-        let (fallback_lock, fallback_sock, needs_private) = runtime_ipc_paths_from(None, 42);
-        assert!(fallback_lock.ends_with("irispick-42/irispick.lock"));
-        assert!(fallback_sock.ends_with("irispick-42/irispick.sock"));
+    #[test]
+    fn resolves_runtime_ipc_paths() {
+        let runtime = Some(Path::new("/run/user/1000"));
+        let desktop = display_key("wl", b"wayland-0");
+        assert_eq!(
+            wayland_key(Path::new("/run/user/1000/wayland-0"), runtime, true),
+            desktop
+        );
+        let fallback = |dir: &str| wayland_key(Path::new("wayland-0"), Some(Path::new(dir)), false);
+        assert_ne!(fallback("/tmp/session-a"), fallback("/tmp/session-b"));
+        let (lock, sock, needs_private) = runtime_ipc_paths_from(runtime, 1000, &desktop);
+        assert_eq!(
+            lock,
+            PathBuf::from("/run/user/1000/irispick-wl-wayland-0.lock")
+        );
+        assert_eq!(
+            sock,
+            PathBuf::from("/run/user/1000/irispick-wl-wayland-0.sock")
+        );
+        assert!(!needs_private);
+        for remote in [
+            display_key("x11", b":0"),
+            display_key("wl", b"wayland-1"),
+            display_key("fd", b"0"),
+        ] {
+            let (other_lock, other_sock, _) = runtime_ipc_paths_from(runtime, 1000, &remote);
+            assert_ne!(lock, other_lock);
+            assert_ne!(sock, other_sock);
+        }
+        let x11 = display_key("x11", b":0.0");
+        let (fallback_lock, fallback_sock, needs_private) = runtime_ipc_paths_from(None, 42, &x11);
+        assert!(fallback_lock.ends_with("irispick-42/irispick-x11-:0.0.lock"));
+        assert!(fallback_sock.ends_with("irispick-42/irispick-x11-:0.0.sock"));
         assert!(needs_private);
+        let unusual = display_key("wl", b"/tmp/session/../name\xff");
+        assert!(!unusual.contains('/'));
+        assert_eq!(unusual, display_key("wl", b"/tmp/session/../name\xff"));
+        assert_ne!(unusual, display_key("wl", b"/tmp/session/../name\xfe"));
+        assert!(display_key("wl", &[b'x'; 200]).len() < 48);
+    }
+
+    #[test]
+    fn full_listen_backlog_does_not_block_a_client() {
+        let path = std::env::temp_dir().join(format!("iris-busy-{}.sock", std::process::id()));
+        let listener = UnixListener::bind(&path).unwrap();
+        rustix::net::listen(&listener, 1).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let target = path.clone();
+        let worker = std::thread::spawn(move || {
+            let mut pending = Vec::new();
+            for _ in 0..8 {
+                match crate::connect_unix(&target, Some(Duration::from_millis(100))) {
+                    Ok(client) => pending.push(client),
+                    Err(err) => {
+                        let _ = tx.send((pending.len(), err.kind()));
+                        break;
+                    }
+                }
+            }
+        });
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        drop(listener);
+        std::fs::remove_file(path).unwrap();
+        worker.join().unwrap();
+        let (queued, error) = result.unwrap();
+        assert!(queued > 0);
+        assert_eq!(error, std::io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn lock_detects_startup_before_ipc_and_reports_actual_failures() {
+        let dir = std::env::temp_dir().join(format!("iris-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.lock");
+        let owner = try_instance_lock(&path).unwrap().unwrap();
+        assert!(try_instance_lock(&path).unwrap().is_none());
+        assert!(try_instance_lock(&dir).is_err());
+        let stop = Arc::new(AtomicBool::new(false));
+        assert!(spawn_ipc_listener(&path, stop, Arc::new(|_| {})).is_err());
+        assert!(path.is_file());
+        drop(owner);
+        assert!(try_instance_lock(&path).unwrap().is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shutdown_closes_even_a_full_tray_queue() {
+        let (tray_tx, tray_rx) = async_channel::bounded(1);
+        assert!(tray_tx.try_send(TrayCommand::RefreshLanguage).is_ok());
+        let observer = tray_tx.clone();
+        drop(PlatformService {
+            stop: Arc::new(AtomicBool::new(false)),
+            tray_tx,
+            shortcut_stop_tx: None,
+            ipc_thread: None,
+            tray_thread: None,
+            shortcut_thread: None,
+            socket_path: None,
+        });
+        assert!(observer.is_closed());
+        assert!(tray_rx.try_recv().is_ok());
+        assert!(matches!(
+            tray_rx.try_recv(),
+            Err(async_channel::TryRecvError::Closed)
+        ));
     }
 
     #[test]

@@ -25,7 +25,7 @@ fn clipboard_outlives_capture_backend() {
     // A resident uses a process-owned selection. Closing the last overlay can
     // drop every reference to the platform when the park duration is zero.
     std::env::var("DISPLAY").expect("a private X11 display");
-    assert!(iris_platform_linux::acquire_single_instance());
+    assert!(iris_platform_linux::acquire_single_instance().unwrap());
     let _resident =
         iris_platform_linux::service::PlatformService::start(|_| {}, Default::default()).unwrap();
     let text = "IrisPick selection test";

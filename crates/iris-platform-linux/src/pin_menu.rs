@@ -248,12 +248,11 @@ mod wayland {
     use std::time::{Duration, Instant};
 
     use iris_platform::{PinMenuAction, PinMenuResult};
-    use wayland_client::globals::{GlobalListContents, registry_queue_init};
     use wayland_client::protocol::{
-        wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
-        wl_shm_pool, wl_surface,
+        wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_shm_pool,
+        wl_surface,
     };
-    use wayland_client::{Connection, Dispatch, QueueHandle, WEnum, delegate_noop};
+    use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
     use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
         Layer, ZwlrLayerShellV1,
     };
@@ -294,14 +293,15 @@ mod wayland {
     }
 
     struct State {
+        conn: Connection,
         layout: MenuLayout,
         scale: u32,
         logical_size: (u32, u32),
         configured: bool,
-        _compositor: Option<wl_compositor::WlCompositor>,
-        _shm: Option<wl_shm::WlShm>,
-        _layer_shell: Option<ZwlrLayerShellV1>,
-        _seat: Option<wl_seat::WlSeat>,
+        compositor: wl_compositor::WlCompositor,
+        shm: wl_shm::WlShm,
+        layer_shell: Option<ZwlrLayerShellV1>,
+        seat: Option<wl_seat::WlSeat>,
         pointer: Option<wl_pointer::WlPointer>,
         keyboard: Option<wl_keyboard::WlKeyboard>,
         outputs: Vec<(u32, wl_output::WlOutput, Option<String>)>,
@@ -373,18 +373,6 @@ mod wayland {
                 _ => None,
             };
             self.hover = hover;
-        }
-    }
-
-    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
-        fn event(
-            _state: &mut Self,
-            _proxy: &wl_registry::WlRegistry,
-            _event: wl_registry::Event,
-            _data: &GlobalListContents,
-            _conn: &Connection,
-            _qh: &QueueHandle<Self>,
-        ) {
         }
     }
 
@@ -644,57 +632,55 @@ mod wayland {
         ))
     }
 
-    fn wait_events(
-        queue: &mut wayland_client::EventQueue<State>,
-        state: &mut State,
-        deadline: Instant,
-    ) -> Result<bool, String> {
-        queue
-            .dispatch_pending(state)
-            .map_err(|err| format!("dispatch: {err}"))?;
-        queue.flush().map_err(|err| format!("flush: {err}"))?;
-        if Instant::now() >= deadline {
-            return Ok(false);
+    // An inherited display outlives this popup. Release input and unmap the
+    // layer even if dispatch fails or setup returns early.
+    impl Drop for State {
+        fn drop(&mut self) {
+            if let Some(buffer) = self.buffer.take() {
+                buffer.destroy();
+            }
+            if let Some(pool) = self.pool.take() {
+                pool.destroy();
+            }
+            if let Some(layer_surface) = self.layer_surface.take() {
+                layer_surface.destroy();
+            }
+            if let Some(surface) = self.surface.take() {
+                surface.destroy();
+            }
+            if let Some(pointer) = self.pointer.take()
+                && pointer.version() >= 3
+            {
+                pointer.release();
+            }
+            if let Some(keyboard) = self.keyboard.take()
+                && keyboard.version() >= 3
+            {
+                keyboard.release();
+            }
+            if let Some(seat) = self.seat.take()
+                && seat.version() >= 5
+            {
+                seat.release();
+            }
+            for (_, output, _) in self.outputs.drain(..) {
+                if output.version() >= 3 {
+                    output.release();
+                }
+            }
+            if let Some(shell) = self.layer_shell.take()
+                && shell.version() >= 3
+            {
+                shell.destroy();
+            }
+            if self.shm.version() >= 2 {
+                self.shm.release();
+            }
+            if self.compositor.version() >= 7 {
+                self.compositor.release();
+            }
+            let _ = self.conn.flush();
         }
-        let Some(guard) = queue.prepare_read() else {
-            return Ok(true);
-        };
-        let fd = queue.as_fd().as_raw_fd();
-        let mut poll_fd = libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let wait_ms = remaining.as_millis().min(50) as i32;
-        // SAFETY: single valid pollfd; timeout bounded.
-        let ready = unsafe { libc::poll(&mut poll_fd, 1, wait_ms) };
-        if ready > 0 {
-            guard.read().map_err(|err| format!("read: {err}"))?;
-            queue
-                .dispatch_pending(state)
-                .map_err(|err| format!("dispatch: {err}"))?;
-        } else {
-            drop(guard);
-        }
-        Ok(true)
-    }
-
-    fn cleanup(state: &mut State, conn: &Connection) {
-        if let Some(buffer) = state.buffer.take() {
-            buffer.destroy();
-        }
-        if let Some(pool) = state.pool.take() {
-            pool.destroy();
-        }
-        state.mapping = None;
-        if let Some(layer_surface) = state.layer_surface.take() {
-            layer_surface.destroy();
-        }
-        if let Some(surface) = state.surface.take() {
-            surface.destroy();
-        }
-        let _ = conn.flush();
     }
 
     pub(super) fn show_menu(window: &Window, items: &[PinMenuAction]) -> Option<PinMenuResult> {
@@ -711,22 +697,25 @@ mod wayland {
             })
             .unwrap_or((1920, 1080));
         let layout = MenuLayout::new(items, scale);
-        let conn = Connection::connect_to_env().ok()?;
-        let (globals, mut queue) = registry_queue_init::<State>(&conn).ok()?;
+        let deadline = crate::wayland::setup_deadline();
+        let conn = crate::wayland::connect().ok()?;
+        let (globals, mut queue) =
+            crate::wayland::registry_queue_init::<State>(&conn, deadline).ok()?;
         let qh = queue.handle();
-        let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 1..=6, ()).ok()?;
-        let shm: wl_shm::WlShm = globals.bind(&qh, 1..=1, ()).ok()?;
         let layer_shell: ZwlrLayerShellV1 = globals.bind(&qh, 1..=4, ()).ok()?;
+        let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 1..=7, ()).ok()?;
+        let shm: wl_shm::WlShm = globals.bind(&qh, 1..=2, ()).ok()?;
         let seat: Option<wl_seat::WlSeat> = globals.bind(&qh, 1..=7, ()).ok();
         let mut state = State {
+            conn: conn.clone(),
             layout,
             scale,
             logical_size: fallback,
             configured: false,
-            _compositor: Some(compositor.clone()),
-            _shm: Some(shm.clone()),
-            _layer_shell: Some(layer_shell.clone()),
-            _seat: seat.clone(),
+            compositor: compositor.clone(),
+            shm: shm.clone(),
+            layer_shell: Some(layer_shell.clone()),
+            seat,
             pointer: None,
             keyboard: None,
             outputs: Vec::new(),
@@ -742,21 +731,19 @@ mod wayland {
             selected: None,
             cancelled: false,
         };
-        globals.contents().with_list(|list| {
-            for global in list {
-                if global.interface == "wl_output" {
-                    let version = global.version.min(4);
-                    let output: wl_output::WlOutput =
-                        globals
-                            .registry()
-                            .bind(global.name, version, &qh, global.name);
-                    state.outputs.push((global.name, output, None));
-                }
+        for global in globals.list() {
+            if global.interface == "wl_output" {
+                let version = global.version.min(4);
+                let output: wl_output::WlOutput =
+                    globals
+                        .registry()
+                        .bind(global.name, version, &qh, global.name);
+                state.outputs.push((global.name, output, None));
             }
-        });
+        }
         // First roundtrip delivers seat capabilities, pointer/keyboard objects
         // and output names before the menu surface maps.
-        if queue.roundtrip(&mut state).is_err() {
+        if crate::wayland::roundtrip(&conn, &mut queue, &mut state, deadline).is_err() {
             return None;
         }
         state.pointer.as_ref()?;
@@ -788,18 +775,14 @@ mod wayland {
 
         let deadline = Instant::now() + Duration::from_millis(2500);
         while !state.configured && !state.cancelled && Instant::now() < deadline {
-            if !wait_events(&mut queue, &mut state, deadline).ok()? {
-                break;
-            }
+            crate::wayland::dispatch_before(&mut queue, &mut state, deadline).ok()?;
         }
         if !state.configured || state.cancelled {
-            cleanup(&mut state, &conn);
             return None;
         }
         let buf_w = state.logical_size.0 * state.scale;
         let buf_h = state.logical_size.1 * state.scale;
         let Ok((pool, buffer, mapping)) = create_shm_buffer(&shm, &qh, buf_w, buf_h) else {
-            cleanup(&mut state, &conn);
             return Some(PinMenuResult::Cancelled);
         };
         state.pool = Some(pool);
@@ -811,9 +794,7 @@ mod wayland {
 
         let pointer_deadline = Instant::now() + Duration::from_millis(500);
         while state.pointer_pos.is_none() && !state.cancelled && Instant::now() < pointer_deadline {
-            if !wait_events(&mut queue, &mut state, pointer_deadline).ok()? {
-                break;
-            }
+            crate::wayland::dispatch_before(&mut queue, &mut state, pointer_deadline).ok()?;
         }
         let pointer = state.pointer_pos.unwrap_or((
             state.logical_size.0 as f32 * 0.5,
@@ -839,15 +820,12 @@ mod wayland {
         while state.selected.is_none() && !state.cancelled && Instant::now() < menu_deadline {
             let before_hover = state.hover;
             let before_pressed = state.pressed;
-            if !wait_events(&mut queue, &mut state, menu_deadline).ok()? {
-                break;
-            }
+            crate::wayland::dispatch_before(&mut queue, &mut state, menu_deadline).ok()?;
             if state.hover != before_hover || state.pressed != before_pressed {
                 state.draw(&qh);
             }
         }
         let result = state.selected.and_then(|index| items.get(index).copied());
-        cleanup(&mut state, &conn);
         Some(match result {
             Some(action) => PinMenuResult::Selected(action),
             None => PinMenuResult::Cancelled,
@@ -864,8 +842,7 @@ mod x11 {
     use x11rb::connection::Connection;
     use x11rb::protocol::Event;
     use x11rb::protocol::xproto::{
-        self, ConnectionExt, CreateGCAux, CreateWindowAux, EventMask, GrabMode, ImageFormat,
-        InputFocus, WindowClass,
+        self, ConnectionExt, CreateGCAux, CreateWindowAux, EventMask, GrabMode, WindowClass,
     };
     use x11rb::rust_connection::RustConnection;
 
@@ -922,26 +899,24 @@ mod x11 {
         depth: u8,
         hover: Option<usize>,
         pressed: Option<usize>,
-    ) {
+    ) -> Option<()> {
+        use x11rb::image::{BitsPerPixel, Image, ImageOrder, ScanlinePad};
         let image = layout.render(hover, pressed, true);
         let width = (layout.width * scale as f32).ceil().max(1.0) as u16;
         let height = (layout.height * scale as f32).ceil().max(1.0) as u16;
-        if image.len() != usize::from(width) * usize::from(height) * 4 {
-            return;
-        }
-        let _ = conn.put_image(
-            ImageFormat::Z_PIXMAP,
-            window,
-            gc,
+        // Image::put splits large HiDPI menus at the server's request limit.
+        let image = Image::new(
             width,
             height,
-            0,
-            0,
-            0,
+            ScanlinePad::Pad32,
             depth,
-            &image,
-        );
-        let _ = conn.flush();
+            BitsPerPixel::B32,
+            ImageOrder::LsbFirst,
+            image.into(),
+        )
+        .ok()?;
+        image.put(conn, window, gc, 0, 0).ok()?;
+        conn.flush().ok()
     }
 
     pub(super) fn show_menu(
@@ -1001,6 +976,20 @@ mod x11 {
         conn.create_gc(gc, win, &CreateGCAux::new().foreground(screen.black_pixel))
             .ok()?;
 
+        // GrabPointer and GrabKeyboard require a viewable window. Checking
+        // MapWindow also ensures the popup exists before any grab is tried.
+        x11rb::wrapper::ConnectionExt::change_property8(
+            &conn,
+            xproto::PropMode::REPLACE,
+            win,
+            xproto::AtomEnum::WM_NAME,
+            xproto::AtomEnum::STRING,
+            b"IrisPick Pin Menu",
+        )
+        .ok()?
+        .check()
+        .ok()?;
+        conn.map_window(win).ok()?.check().ok()?;
         let pointer_grab = conn
             .grab_pointer(
                 false,
@@ -1037,9 +1026,11 @@ mod x11 {
             pointer: true,
             keyboard: keyboard_grab,
         };
-        let _ = conn.map_window(win);
-        let _ = conn.set_input_focus(InputFocus::POINTER_ROOT, win, x11rb::CURRENT_TIME);
-        put_menu(&conn, win, gc, &layout, scale, depth, None, None);
+        // Leave focus on the pin. An active keyboard grab routes keys here.
+        if !keyboard_grab {
+            return None;
+        }
+        put_menu(&conn, win, gc, &layout, scale, depth, None, None)?;
 
         let setup = conn.setup();
         let min_key = setup.min_keycode;
@@ -1152,7 +1143,7 @@ mod x11 {
                 }
             }
             if dirty && selected.is_none() && !cancelled {
-                put_menu(&conn, win, gc, &layout, scale, depth, hover, pressed);
+                put_menu(&conn, win, gc, &layout, scale, depth, hover, pressed)?;
                 dirty = false;
             }
             if selected.is_none() && !cancelled {

@@ -1945,6 +1945,7 @@ dependencies = [
  "iris-platform-linux",
  "iris-platform-mac",
  "iris-platform-win",
+ "winit",
 ]
 
 [[package]]
@@ -1995,6 +1996,7 @@ dependencies = [
  "percent-encoding",
  "pipewire",
  "rfd",
+ "rustix 1.1.6",
  "serde_json",
  "thiserror 2.0.21",
  "tiny-skia 0.12.0",

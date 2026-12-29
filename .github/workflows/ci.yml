@@ -108,6 +108,8 @@ jobs:
         run: |
           scripts/package-linux.sh 0.0.0-ci target/debug/irispick
           scripts/test-linux-packages.sh 0.0.0-ci
+      - name: Install and remove native Linux packages in clean containers
+        run: scripts/test-linux-install.sh 0.0.0-ci
       - uses: actions/upload-artifact@v7
         with:
           name: irispick-Linux-x86_64-debug

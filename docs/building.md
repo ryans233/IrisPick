@@ -9,6 +9,8 @@
    `pipewire` crate's bindgen step (`libpipewire-0.3-dev` + `libclang-dev` on
    Debian/Ubuntu, `pipewire-devel` + `clang` on Fedora, `pipewire` + `clang` on
    Arch and Nix).
+- Install `zenity` for GNOME setup and long-text pin confirmations. The
+  native Linux packages declare it as a runtime dependency.
 - Linux element detection defaults to windows. Optional control detection
   uses AT-SPI (`at-spi2-core`) and is off by default. X11 reads the EWMH
   stacking order with a QueryTree fallback. Only GNOME Wayland asks to
@@ -122,7 +124,7 @@ shows logs.
 The Linux x86_64 release job runs on Ubuntu 24.04 and produces a `.tar.gz`,
 `.deb` and `.rpm`. Each contains the default wgpu build, pinned OCR models,
 license files, desktop entry, icons and a systemd user unit. The host provides
-PipeWire, Vulkan drivers, fonts and a Wayland or X11 desktop session. The
+PipeWire, Vulkan drivers, Zenity, fonts and a Wayland or X11 desktop session. The
 archive uses the same system libraries as the native packages.
 
 For a user install, extract the archive and run `./install-linux.sh` in the
@@ -141,20 +143,29 @@ python3 scripts/fetch-ocr-models.py
 cargo test --locked -p iris-ocr --test service -- --ignored --nocapture
 scripts/package-linux.sh v1.0.0
 scripts/test-linux-packages.sh v1.0.0
+scripts/test-linux-install.sh v1.0.0
 ```
 
 The packages land in `target/linux-dist/`. Verification extracts all three
 formats, installs the archive into a temporary home, validates desktop files and
 the installed user unit, and recognizes the test image from outside the source
 tree. It checks the exact model path to catch accidental use of the development
-cache. Headless Sway exercises repeated Wayland capture, renderer readback,
-annotations and daemon IPC. It checks that hiding and restoring a pin removes
-and recreates its window. Xvfb with Openbox exercises X11 capture, window
-detection, global shortcuts with lock keys active, overlay visibility, shortcut
-conflicts and registration after restart. A separate Ubuntu CI test uses a
-private Xvfb display to check that the resident app still owns the clipboard
-after releasing the capture backend. Portal permissions, mixed-DPI monitors
-and HDR still need testing on real desktops.
+cache. The desktop checks use Sway with `swaybg` and `wtype`, and Xvfb
+with Openbox. Both compare known pixels before and after editing, hiding
+and restoring a pin. Sway additionally checks an inherited Wayland socket.
+X11 exercises window detection, lock keys, shortcut conflicts, menu
+selection, startup failures and two displays sharing a runtime directory.
+The separate Xvfb clipboard test checks ownership after overlay cleanup.
+
+The [installation test](../scripts/test-linux-install.sh) needs Docker
+BuildKit. It installs the deb on the Ubuntu builder's release and the rpm
+on Fedora 44 using the distribution package managers. The containers
+check desktop launch and offline OCR, enable and disable the user unit
+globally inside the container, then remove the package. A real graphical
+login, portal permissions, mixed-DPI displays and HDR require desktop tests.
+
+The [Linux development plan](linux-roadmap.md) lists the remaining work and
+the checks for each milestone.
 
 ### Additional Linux install options
 

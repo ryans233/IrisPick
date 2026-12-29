@@ -39,15 +39,16 @@ fn systemd_user_unit_installed() -> bool {
 }
 
 fn escape_desktop_exec_arg(raw: &str) -> String {
-    // Per XDG Desktop Entry Spec: field code '%' must be doubled first, then
-    // reserved characters inside double quotes are backslash-escaped.
-    let field_safe = raw.replace('%', "%%");
-    let mut quoted = String::with_capacity(field_safe.len() + 2);
+    // Desktop entries unescape the key's value before parsing Exec quotes.
+    // A literal backslash therefore needs four backslashes in the file.
+    let mut quoted = String::with_capacity(raw.len() + 2);
     quoted.push('"');
-    for ch in field_safe.chars() {
+    for ch in raw.chars() {
         match ch {
-            '\\' | '"' | '$' | '`' => {
-                quoted.push('\\');
+            '%' => quoted.push_str("%%"),
+            '\\' => quoted.push_str(r"\\\\"),
+            '"' | '$' | '`' => {
+                quoted.push_str(r"\\");
                 quoted.push(ch);
             }
             _ => quoted.push(ch),
@@ -57,19 +58,36 @@ fn escape_desktop_exec_arg(raw: &str) -> String {
     quoted
 }
 
-fn desktop_entry(exec: &Path) -> String {
-    let exec_line = escape_desktop_exec_arg(&exec.display().to_string());
-    format!(
-        "[Desktop Entry]\nType=Application\nName=IrisPick\nIcon=io.github.irispick.IrisPick\nExec={exec_line} --daemon\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-systemd-skip=true\n"
-    )
+fn desktop_entry(exec: &Path) -> Result<String, String> {
+    let path = exec.to_str().ok_or("autostart path is not UTF-8")?;
+    if !exec.is_absolute() || path.chars().any(char::is_control) {
+        return Err("invalid autostart executable path".to_owned());
+    }
+    let quoted = escape_desktop_exec_arg(path);
+    let exec_line = if path
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"_./ -".contains(&c))
+    {
+        format!("{quoted} --daemon")
+    } else {
+        // Some desktops validate argv[0] before expanding %% and the Exec
+        // program name cannot contain '='. Keep the script constant and pass
+        // the executable path as a positional argument.
+        let script = escape_desktop_exec_arg(r#"exec "$1" --daemon"#);
+        format!("/bin/sh -c {script} -- {quoted}")
+    };
+    Ok(format!(
+        "[Desktop Entry]\nType=Application\nName=IrisPick\nIcon=io.github.irispick.IrisPick\nExec={exec_line}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    ))
 }
 
 fn set_enabled_at(path: &Path, exec: &Path, enabled: bool) -> Result<(), String> {
     if enabled {
+        let entry = desktop_entry(exec)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
-        std::fs::write(path, desktop_entry(exec)).map_err(|err| err.to_string())?;
+        std::fs::write(path, entry).map_err(|err| err.to_string())?;
     } else if path.exists() {
         std::fs::remove_file(path).map_err(|err| err.to_string())?;
     }
@@ -128,18 +146,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn autostart_entry_escapes_special_chars_and_skips_systemd() {
+    fn fallback_entry_escapes_special_chars_and_allows_systemd_xdg_generator() {
         let dir = std::env::temp_dir().join(format!("irispick-autostart-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("autostart").join("irispick.desktop");
-        let exec = Path::new("/opt/Iris Pick/$app`1`%U/irispick");
+        let exec = Path::new(r#"/opt/Iris Pick/$app`1`%U/"test"\a=b/irispick"#);
 
         set_enabled_at(&path, exec, true).unwrap();
         let contents = std::fs::read_to_string(&path).unwrap();
         assert!(contents.contains("Type=Application"));
         assert!(contents.contains("Icon=io.github.irispick.IrisPick"));
-        assert!(contents.contains(r#"Exec="/opt/Iris Pick/\$app\`1\`%%U/irispick" --daemon"#));
-        assert!(contents.contains("X-systemd-skip=true"));
+        assert!(contents.lines().any(|line| line == r#"Exec=/bin/sh -c "exec \\"\\$1\\" --daemon" -- "/opt/Iris Pick/\\$app\\`1\\`%%U/\\"test\\"\\\\a=b/irispick""#));
+        assert!(!contents.contains("X-systemd-skip=true"));
+        assert!(
+            desktop_entry(Path::new("/opt/Iris Pick/irispick"))
+                .unwrap()
+                .contains(r#"Exec="/opt/Iris Pick/irispick" --daemon"#)
+        );
+        assert!(set_enabled_at(&path, Path::new("/opt/app\nExec=other"), true).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), contents);
 
         set_enabled_at(&path, exec, false).unwrap();
         assert!(!path.exists());

@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc='Screenshot, annotation, OCR and floating pin tool for Wayland and X11'
 arch=('x86_64' 'aarch64')
 url='https://github.com/ryans233/IrisPick'
-license=('MIT')
+license=('MIT' 'Apache-2.0')
 depends=(
   'gcc-libs'
   'glibc'
@@ -21,6 +21,7 @@ depends=(
   'libxrandr'
   'hicolor-icon-theme'
   'pipewire'
+  'zenity'
 )
 makedepends=(
   'git'
@@ -28,6 +29,7 @@ makedepends=(
   'python'
   'clang'
 )
+checkdepends=('noto-fonts-cjk')
 optdepends=(
   'xdg-desktop-portal: Portal capture fallback and global shortcuts'
   'gst-plugin-pipewire: PipeWire ScreenCast portal capture fallback'

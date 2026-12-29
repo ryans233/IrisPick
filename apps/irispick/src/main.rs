@@ -15,9 +15,7 @@ use iris_render::{ABOUT_WINDOW_SIZE, RendererKind, SimpleWindowOptions};
 use winit::application::ApplicationHandler;
 #[cfg(feature = "wgpu-backend")]
 use winit::event::WindowEvent;
-use winit::event_loop::ActiveEventLoop;
-#[cfg(feature = "wgpu-backend")]
-use winit::event_loop::EventLoop;
+use winit::event_loop::{ActiveEventLoop, EventLoop};
 #[cfg(feature = "wgpu-backend")]
 use winit::window::{Window, WindowId};
 
@@ -104,6 +102,9 @@ struct Args {
     /// Report detected platform, session and active enhancements, then exit.
     #[arg(long)]
     diagnostics_probe: bool,
+    /// Print the resident IPC socket path for this Linux display and exit.
+    #[arg(long)]
+    ipc_path: bool,
     /// Capture the monitor under the cursor and report the frame, then exit.
     #[arg(long)]
     capture_probe: bool,
@@ -257,12 +258,26 @@ fn log_effective_config(
             .flatten()
             .collect::<Vec<_>>(),
     );
-    let mut env: Vec<String> = std::env::vars()
-        .filter(|(key, _)| key.starts_with("IRISPICK_"))
-        .map(|(key, value)| format!("{key}={value}"))
+    let mut env: Vec<String> = std::env::vars_os()
+        .filter_map(|(key, value)| {
+            let key = key.to_str()?;
+            key.starts_with("IRISPICK_")
+                .then(|| format!("{key}={}", value.to_string_lossy()))
+        })
         .collect();
     env.sort();
     log::info!("config env ({}): {}", env.len(), env.join(" "));
+}
+
+fn display_event_loop() -> anyhow::Result<EventLoop<()>> {
+    let event_loop = EventLoop::new()?;
+    iris_native::bind_display(event_loop.owned_display_handle());
+    log_display_diagnostics();
+    Ok(event_loop)
+}
+
+// Probe only after winit has claimed any inherited display connection.
+fn log_display_diagnostics() {
     if !log::log_enabled!(log::Level::Debug) {
         return;
     }
@@ -308,8 +323,16 @@ fn default_renderer_kind() -> RendererKind {
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    iris_native::run_process_helper();
+    iris_native::run_process_helper().map_err(anyhow::Error::msg)?;
     let args = Args::parse();
+    if args.ipc_path {
+        use std::io::Write;
+        let path = iris_native::ipc_path().map_err(anyhow::Error::msg)?;
+        let mut out = std::io::stdout().lock();
+        out.write_all(path.as_os_str().as_encoded_bytes())?;
+        out.write_all(b"\n")?;
+        return Ok(());
+    }
 
     if args.ocr_probe {
         return probes::ocr_probe(
@@ -507,7 +530,7 @@ fn ui_element_probe(
 #[cfg(feature = "wgpu-backend")]
 fn zero_copy_probe() -> anyhow::Result<()> {
     iris_native::init_process();
-    let event_loop = EventLoop::new()?;
+    let event_loop = display_event_loop()?;
     let mut app = ZeroCopyProbeApp::default();
     event_loop.run_app(&mut app)?;
     for line in &app.report {
@@ -661,6 +684,7 @@ fn run_synthetic_overlay(
     kind: RendererKind,
 ) -> anyhow::Result<()> {
     iris_native::init_process();
+    let event_loop = display_event_loop()?;
     let platform = make_platform()?;
     ensure_app_curve(&platform);
     let monitor = platform
@@ -678,13 +702,22 @@ fn run_synthetic_overlay(
         iris_native::importer(),
     );
     let ocr = iris_native::ocr_service();
-    iris_ui::overlay::run(frame, demo, platform, ocr, host.as_mut(), settings)
-        .map_err(|e| anyhow!("overlay: {e}"))?;
+    iris_ui::overlay::run(
+        event_loop,
+        frame,
+        demo,
+        platform,
+        ocr,
+        host.as_mut(),
+        settings,
+    )
+    .map_err(|e| anyhow!("overlay: {e}"))?;
     Ok(())
 }
 
 fn run_overlay(demo: bool, settings: RuntimeSettings, kind: RendererKind) -> anyhow::Result<()> {
     iris_native::init_process();
+    let event_loop = display_event_loop()?;
     let platform = make_platform()?;
     ensure_app_curve(&platform);
     let target = platform
@@ -716,8 +749,16 @@ fn run_overlay(demo: bool, settings: RuntimeSettings, kind: RendererKind) -> any
         iris_native::importer(),
     );
     let ocr = iris_native::ocr_service();
-    iris_ui::overlay::run(frame, demo, platform, ocr, host.as_mut(), settings)
-        .map_err(|e| anyhow!("overlay: {e}"))?;
+    iris_ui::overlay::run(
+        event_loop,
+        frame,
+        demo,
+        platform,
+        ocr,
+        host.as_mut(),
+        settings,
+    )
+    .map_err(|e| anyhow!("overlay: {e}"))?;
     Ok(())
 }
 

@@ -36,6 +36,7 @@ libc = "0.2"
 percent-encoding = "2"
 pipewire = { version = "0.10", features = ["v0_3_33"] }
 rfd = { workspace = true }
+rustix = { version = "1", features = ["net"] }
 serde_json = { workspace = true }
 tiny-skia = { workspace = true }
 url = "2"

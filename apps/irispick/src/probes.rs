@@ -12,14 +12,14 @@ use iris_render::{AboutUi, RendererKind, SimpleWindow, SimpleWindowHost};
 use iris_ui::overlay::OverlaySession;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::WindowId;
 
 use super::{about_window_options, make_platform};
 
 pub(super) fn run_about(kind: RendererKind) -> anyhow::Result<()> {
     iris_native::init_process();
-    let event_loop = EventLoop::new()?;
+    let event_loop = super::display_event_loop()?;
     let mut app = AboutProbe {
         host: iris_render::window_host(kind),
         about: None,
@@ -174,9 +174,9 @@ pub(super) fn run_settings(
     hotkeys: HotkeySettings,
 ) -> anyhow::Result<()> {
     iris_native::init_process();
+    let event_loop = super::display_event_loop()?;
     let platform = make_platform()?;
     let color = super::current_color_state(&platform);
-    let event_loop = EventLoop::new()?;
     let mut app = SettingsProbe {
         host: iris_render::window_host(kind),
         settings: None,
@@ -258,7 +258,7 @@ impl ApplicationHandler for SettingsProbe {
 /// without any GUI interaction. The synthetic frame makes it reproducible.
 pub(super) fn pin_crop_probe(kind: RendererKind) -> anyhow::Result<()> {
     iris_native::init_process();
-    let event_loop = EventLoop::new()?;
+    let event_loop = super::display_event_loop()?;
     let mut app = PinCropProbe {
         kind,
         host: None,
@@ -410,7 +410,7 @@ pub(super) fn annotation_probe() -> anyhow::Result<()> {
 
 fn run_renderer_compare(annotations: bool) -> anyhow::Result<()> {
     iris_native::init_process();
-    let event_loop = EventLoop::new()?;
+    let event_loop = super::display_event_loop()?;
     let mut app = RendererDiffProbe {
         report: Vec::new(),
         done: false,
@@ -989,7 +989,7 @@ fn compare_rgba(a: &[u8], b: &[u8]) -> (usize, u8, f64) {
 
 #[cfg(feature = "wgpu-backend")]
 pub(super) fn hdr_probe() -> anyhow::Result<()> {
-    let event_loop = EventLoop::new()?;
+    let event_loop = super::display_event_loop()?;
     let mut app = ProbeApp::default();
     event_loop.run_app(&mut app)?;
     for line in &app.report {

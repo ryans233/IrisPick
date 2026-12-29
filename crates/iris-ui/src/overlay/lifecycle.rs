@@ -471,11 +471,33 @@ impl OverlaySession {
             event_loop,
             frame.monitor.clone(),
             owner,
-            platform,
-            ocr,
+            platform.clone(),
+            ocr.clone(),
             host,
         )?;
-        state.attach(&mut frame)?;
+        let shared = frame.shared.is_some();
+        if let Err(error) = state.attach(&mut frame) {
+            // Import consumes the shared handle. Other failures (e.g. window
+            // placement or size) must not start another capture or picker.
+            if !shared || frame.shared.is_some() || !frame.bytes.is_empty() {
+                return Err(error);
+            }
+            log::warn!("shared frame import failed ({error}), retrying with CPU pixels");
+            drop(state);
+            host.expire();
+            let result = platform.capture.capture(&frame.monitor, false);
+            platform.capture.end_capture();
+            frame = result.map_err(|e| format!("CPU recapture after import failure: {e}"))?;
+            state = Self::prepare(
+                event_loop,
+                frame.monitor.clone(),
+                owner,
+                platform,
+                ocr,
+                host,
+            )?;
+            state.attach(&mut frame)?;
+        }
         if demo {
             state.selection = Some(RectF::new(
                 0.0,

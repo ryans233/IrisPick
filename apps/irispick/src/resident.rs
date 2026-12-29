@@ -197,7 +197,7 @@ pub(super) fn run_resident(
     iris_native::init_process();
 
     let standalone_probe = bench.is_some() || pin_auto_exit.is_some();
-    if !standalone_probe && !iris_native::acquire_single_instance() {
+    if !standalone_probe && !iris_native::acquire_single_instance().map_err(anyhow::Error::msg)? {
         if daemon {
             log::info!("IrisPick daemon is already running; exiting");
         } else {
@@ -209,17 +209,6 @@ pub(super) fn run_resident(
     // Font enumeration is ~400 ms on macOS; do it once here instead of on the
     // first overlay show.
     iris_core::mask::prewarm_fonts();
-    let backend = make_platform()?;
-    ensure_app_curve(&backend);
-    // Launch-at-login is applied only when the settings panel's apply button is
-    // pressed, never on startup: development and release builds share the OS
-    // startup entry, and re-registering on launch would overwrite it.
-    // ScreenCaptureKit's `SCShareableContent` enumeration costs hundreds of
-    // milliseconds once; prefetch it on the capture worker now instead of at
-    // the first HDR shot. Benchmarks keep the cold path measurable.
-    if bench.is_none() {
-        backend.capture.warm_up();
-    }
     let mut event_loop_builder = EventLoop::<UserEvent>::with_user_event();
     #[cfg(target_os = "macos")]
     {
@@ -230,6 +219,15 @@ pub(super) fn run_resident(
             .with_default_menu(false);
     }
     let event_loop = event_loop_builder.build()?;
+    iris_native::bind_display(event_loop.owned_display_handle());
+    crate::log_display_diagnostics();
+    let backend = make_platform()?;
+    ensure_app_curve(&backend);
+    // ScreenCaptureKit enumeration can take hundreds of milliseconds.
+    // Benchmarks keep the cold path measurable.
+    if bench.is_none() {
+        backend.capture.warm_up();
+    }
     let proxy = event_loop.create_proxy();
     let cache_enabled = settings.park_secs > 0 || settings.wgpu_keep_gpu;
     let ocr = iris_native::ocr_service();
@@ -238,6 +236,7 @@ pub(super) fn run_resident(
         proxy,
         hotkeys,
         platform: None,
+        startup_error: None,
         overlay: None,
         about: None,
         settings_window: None,
@@ -268,6 +267,9 @@ pub(super) fn run_resident(
         pin_auto_exit,
     };
     event_loop.run_app(&mut app)?;
+    if let Some(err) = app.startup_error {
+        anyhow::bail!("platform service: {err}");
+    }
     log::info!("event loop exited");
     Ok(())
 }
@@ -317,74 +319,75 @@ fn show_info_dialog(title: &str, description: &str) {
         .show();
 }
 
-fn disable_linux_element_setup(
-    backend: &Platform,
-    settings: &mut RuntimeSettings,
-    hotkeys: &iris_config::HotkeySettings,
-    show_dialogs: bool,
-    reason: Option<&str>,
-) -> bool {
-    settings.linux_elements = false;
-    let color_state = super::current_color_state(backend);
-    let tone = iris_core::color::load_app_tonemap(&color_state);
-    if let Err(err) = iris_config::save_settings_file(settings, hotkeys, &tone) {
-        log::warn!("persist disabled Linux element detection: {err}");
+/// A failed or dismissed dialog conveys no preference.
+fn confirmation_choice(answer: rfd::MessageDialogResult, subject: &str) -> Option<bool> {
+    match answer {
+        rfd::MessageDialogResult::Yes => Some(true),
+        rfd::MessageDialogResult::No => Some(false),
+        _ => {
+            log::warn!("{subject} confirmation dismissed or unavailable");
+            None
+        }
     }
-    if show_dialogs {
-        let hint = iris_i18n::t(
-            "Element detection was disabled because the GNOME Shell extension was not installed or not enabled. Re-enable it in Settings → Advanced → Element Detection; enabling it will ask for confirmation again.",
-        );
-        let message =
-            reason.map_or_else(|| hint.to_string(), |reason| format!("{reason}\n\n{hint}"));
-        show_info_dialog(iris_i18n::t("Element detection disabled"), &message);
+}
+
+/// Return true only if the user explicitly disabled the preference.
+fn apply_linux_element_setup(settings: &mut RuntimeSettings) -> bool {
+    if !settings.linux_elements || !iris_native::linux_element_setup_required() {
+        return false;
+    }
+    let answer = rfd::MessageDialog::new()
+        .set_title(iris_i18n::t("Install GNOME Shell extension?"))
+        .set_description(iris_i18n::t(
+            "Element detection on GNOME requires the IrisPick Shell extension, which is not installed or not enabled. Install and enable it now in your user's extension directory? Choose No to disable element detection; you can re-enable it later in Settings → Advanced → Element Detection.",
+        ))
+        .set_buttons(rfd::MessageButtons::YesNoCancel)
+        .show();
+    match confirmation_choice(answer, "GNOME extension") {
+        Some(false) => {
+            settings.linux_elements = false;
+            if let Err(err) = iris_config::settings_file::update_runtime_preference(|runtime| {
+                runtime.linux_elements = false;
+            }) {
+                log::warn!("persist disabled Linux element detection: {err}");
+                show_info_dialog(iris_i18n::t("IrisPick"), &err);
+            }
+            return true;
+        }
+        Some(true) => {}
+        None => return false,
+    }
+    match iris_native::ensure_linux_element_detection() {
+        iris_native::LinuxElementSetup::NotApplicable | iris_native::LinuxElementSetup::Ready => {}
+        iris_native::LinuxElementSetup::InstalledNeedsRelogin => show_info_dialog(
+            iris_i18n::t("IrisPick"),
+            iris_i18n::t(
+                "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",
+            ),
+        ),
+        iris_native::LinuxElementSetup::Declined(reason) => {
+            log::warn!("GNOME extension setup declined or failed: {reason}");
+            show_info_dialog(
+                iris_i18n::t("IrisPick"),
+                &iris_i18n::tf("GNOME Shell extension error: {err}", &[("err", &reason)]),
+            );
+        }
     }
     false
 }
 
-/// Ensure the GNOME element-detection helper is installed and enabled when
-/// the Linux preference is on. Returns false when the user declined the
-/// confirmation or the installation failed and the preference was disabled
-/// and persisted.
-fn apply_linux_element_setup(
-    backend: &Platform,
-    settings: &mut RuntimeSettings,
-    hotkeys: &iris_config::HotkeySettings,
-    show_dialogs: bool,
+fn text_pin_approved(
+    text: &str,
+    confirm: bool,
+    prompt: impl FnOnce(usize) -> rfd::MessageDialogResult,
 ) -> bool {
-    if show_dialogs && iris_native::linux_element_setup_required() {
-        let answer = rfd::MessageDialog::new()
-            .set_title(iris_i18n::t("Install GNOME Shell extension?"))
-            .set_description(iris_i18n::t(
-                "Element detection on GNOME requires the IrisPick Shell extension, which is not installed or not enabled. Install and enable it now in your user's extension directory? Choose No to disable element detection; you can re-enable it later in Settings → Advanced → Element Detection.",
-            ))
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show();
-        if answer != rfd::MessageDialogResult::Yes {
-            log::info!("user declined GNOME element detection extension setup");
-            return disable_linux_element_setup(backend, settings, hotkeys, show_dialogs, None);
-        }
+    if !confirm {
+        return true;
     }
-    match iris_native::ensure_linux_element_detection() {
-        iris_native::LinuxElementSetup::NotApplicable | iris_native::LinuxElementSetup::Ready => {
-            true
-        }
-        iris_native::LinuxElementSetup::InstalledNeedsRelogin => {
-            if show_dialogs {
-                show_info_dialog(
-                    iris_i18n::t("IrisPick"),
-                    iris_i18n::t(
-                        "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",
-                    ),
-                );
-            }
-            true
-        }
-        iris_native::LinuxElementSetup::Declined(reason) => {
-            log::warn!("GNOME extension setup declined or failed: {reason}");
-            disable_linux_element_setup(backend, settings, hotkeys, show_dialogs, Some(&reason))
-        }
-    }
+    let count = text.chars().count();
+    count <= 2048 || confirmation_choice(prompt(count), "Long text pin") == Some(true)
 }
+
 /// One floating pin window plus the content needed to restore it with Ctrl+3.
 struct PinWindow {
     id: u64,
@@ -423,6 +426,7 @@ struct Resident {
     capture_in_flight: bool,
     proxy: EventLoopProxy<UserEvent>,
     platform: Option<Box<dyn AppService>>,
+    startup_error: Option<String>,
     overlay: Option<OverlaySession>,
     about: Option<Box<dyn SimpleWindow>>,
     /// Settings window; kept open until the user closes it.
@@ -470,6 +474,9 @@ struct Resident {
 impl ApplicationHandler<UserEvent> for Resident {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.ensure_platform(event_loop);
+        if self.startup_error.is_some() {
+            return;
+        }
         let can_hide_windows = self
             .backend
             .as_ref()
@@ -549,11 +556,7 @@ impl ApplicationHandler<UserEvent> for Resident {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::SetupElements => {
-                if self.settings.linux_elements
-                    && let Some(backend) = self.backend_or_make()
-                {
-                    apply_linux_element_setup(&backend, &mut self.settings, &self.hotkeys, true);
-                }
+                apply_linux_element_setup(&mut self.settings);
             }
             UserEvent::CaptureReady {
                 requested_at,
@@ -622,14 +625,8 @@ impl ApplicationHandler<UserEvent> for Resident {
                 let was_elements_enabled = self.settings.linux_elements;
                 self.settings = *runtime;
                 self.hotkeys = hotkeys;
-                if self.settings.linux_elements
-                    && !was_elements_enabled
-                    && let Some(backend) = self.backend_or_make()
-                {
-                    let hotkeys = self.hotkeys.clone();
-                    if !apply_linux_element_setup(&backend, &mut self.settings, &hotkeys, true) {
-                        self.settings_window = None;
-                    }
+                if !was_elements_enabled && apply_linux_element_setup(&mut self.settings) {
+                    self.settings_window = None;
                 }
                 let system_locale = iris_native::system_locale();
                 iris_i18n::set_language(self.settings.resolve_language(system_locale.as_deref()));
@@ -645,18 +642,17 @@ impl ApplicationHandler<UserEvent> for Resident {
             UserEvent::PinClipboard(anchor) => self.pin_from_clipboard(event_loop, anchor),
             UserEvent::PinFiles(paths, anchor) => self.pin_files(event_loop, paths, anchor),
             UserEvent::PinText(text, anchor) => {
-                if self.settings.pin_long_text_confirm && text.chars().count() > 2048 {
-                    let answer = rfd::MessageDialog::new()
+                if !text_pin_approved(&text, self.settings.pin_long_text_confirm, |count| {
+                    rfd::MessageDialog::new()
                         .set_title("IrisPick")
                         .set_description(iris_i18n::tf(
                             "This text has {count} characters; pinning it may affect responsiveness. Continue?",
-                            &[("count", &text.chars().count().to_string())],
+                            &[("count", &count.to_string())],
                         ))
                         .set_buttons(rfd::MessageButtons::YesNo)
-                        .show();
-                    if answer != rfd::MessageDialogResult::Yes {
-                        return;
-                    }
+                        .show()
+                }) {
+                    return;
                 }
                 self.create_pin(event_loop, PinSource::Text(text), anchor);
             }
@@ -677,11 +673,16 @@ impl ApplicationHandler<UserEvent> for Resident {
                 overlay.handle_event(event_loop, &event)
             };
             if let OverlayAction::ShortcutHintsClosed { hide_forever } = action {
-                self.settings.shortcut_hints_close_asked = true;
-                if hide_forever {
-                    self.settings.show_shortcut_hints = false;
+                let edit = |runtime: &mut RuntimeSettings| {
+                    runtime.shortcut_hints_close_asked = true;
+                    if hide_forever {
+                        runtime.show_shortcut_hints = false;
+                    }
+                };
+                edit(&mut self.settings);
+                if let Err(err) = iris_config::settings_file::update_runtime_preference(edit) {
+                    log::warn!("save shortcut hint preference: {err}");
                 }
-                self.persist_settings();
             }
             if matches!(action, OverlayAction::Pin) {
                 let crop = self.overlay.as_mut().expect("overlay").take_pin_crop();
@@ -884,22 +885,12 @@ impl ApplicationHandler<UserEvent> for Resident {
 }
 
 impl Resident {
-    /// Persist the runtime settings alongside the current hotkeys and HDR
-    /// curve, matching what the settings window writes on Apply.
-    fn persist_settings(&self) {
-        let color_state = self
-            .backend
-            .as_ref()
-            .map(super::current_color_state)
-            .unwrap_or(ColorState::SDR);
-        let tone = iris_core::color::load_app_tonemap(&color_state);
-        if let Err(err) = iris_config::save_settings_file(&self.settings, &self.hotkeys, &tone) {
-            log::warn!("save settings: {err}");
-        }
-    }
-
     fn ensure_platform(&mut self, event_loop: &ActiveEventLoop) {
-        if self.platform.is_some() || self.bench.is_some() || self.pin_auto_exit.is_some() {
+        if self.platform.is_some()
+            || self.startup_error.is_some()
+            || self.bench.is_some()
+            || self.pin_auto_exit.is_some()
+        {
             return;
         }
         let hotkeys = self.hotkeys.clone();
@@ -940,7 +931,7 @@ impl Resident {
                 }
             }
             Err(err) => {
-                log::error!("platform service: {err}");
+                self.startup_error = Some(err);
                 event_loop.exit();
             }
         }
@@ -1548,6 +1539,38 @@ impl Resident {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gnome_setup_requires_an_explicit_choice() {
+        use rfd::MessageDialogResult::{Cancel, No, Ok, Yes};
+        assert_eq!(confirmation_choice(Yes, "GNOME extension"), Some(true));
+        assert_eq!(confirmation_choice(No, "GNOME extension"), Some(false));
+        assert_eq!(confirmation_choice(Cancel, "GNOME extension"), None);
+        assert_eq!(confirmation_choice(Ok, "GNOME extension"), None);
+    }
+
+    #[test]
+    fn only_long_text_needs_positive_confirmation() {
+        use rfd::MessageDialogResult::{Cancel, No, Yes};
+        let mut text = "图".repeat(2048);
+        assert!(text_pin_approved(&text, true, |_| panic!(
+            "unexpected prompt"
+        )));
+        text.push('文');
+        assert!(text_pin_approved(&text, false, |_| panic!(
+            "unexpected prompt"
+        )));
+        for answer in [Yes, No, Cancel] {
+            let expected = answer == Yes;
+            assert_eq!(
+                text_pin_approved(&text, true, |count| {
+                    assert_eq!(count, 2049);
+                    answer
+                }),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn second_launch_preserves_pin_actions_and_order() {

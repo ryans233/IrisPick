@@ -104,6 +104,7 @@
           ++ pkgs.lib.optionals isLinux [
             pkgs.rustPlatform.bindgenHook
             pkgs.patchelf
+            pkgs.makeWrapper
           ];
 
           buildInputs = [
@@ -134,7 +135,11 @@
           '';
 
           postInstall =
-            pkgs.lib.optionalString withOcrModels ''
+            ''
+              install -Dm644 -t "$out/share/licenses/irispick" \
+                LICENSE CREDIT.md crates/iris-fonts/assets/LICENSE-tabler-icons.txt
+            ''
+            + pkgs.lib.optionalString withOcrModels ''
               ocrDir="$out/share/irispick/ocr/${ocrLock.id}"
               install -Dm644 "${ocrDet}" "$ocrDir/${ocrLock.files.det.file}"
               install -Dm644 "${ocrRec}" "$ocrDir/${ocrLock.files."rec".file}"
@@ -165,11 +170,12 @@
           postFixup = pkgs.lib.optionalString isLinux ''
             patchelf --add-rpath "${pkgs.lib.makeLibraryPath (linuxRuntimeLibs ++ [ pkgs.onnxruntime ])}" \
               "$out/bin/irispick"
+            wrapProgram "$out/bin/irispick" --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.zenity ]}"
           '';
 
           meta = with pkgs.lib; {
             description = "HDR screenshot, annotation, OCR and floating pin tool";
-            license = licenses.mit;
+            license = [ licenses.mit ] ++ optional withOcrModels licenses.asl20;
             mainProgram = "irispick";
             platforms = platforms.linux ++ platforms.darwin;
           };
@@ -227,11 +233,12 @@
                 Description = "IrisPick Linux screenshot, annotation, OCR and pin daemon";
                 PartOf = [ cfg.systemdTarget ];
                 After = [ cfg.systemdTarget ];
-                ConditionEnvironment = [ "|WAYLAND_DISPLAY" "|WAYLAND_SOCKET" "|DISPLAY" ];
+                ConditionEnvironment = [ "|WAYLAND_DISPLAY" "|DISPLAY" ];
               };
 
               Service = {
                 Type = "simple";
+                UnsetEnvironment = "WAYLAND_SOCKET";
                 ExecStart = lib.escapeShellArgs (
                   [
                     "${cfg.package}/bin/irispick"
@@ -307,6 +314,7 @@
               ]
               ++ pkgs.lib.optionals isLinux [
                 wayland
+                zenity
                 libxkbcommon
                 vulkan-loader
                 fontconfig

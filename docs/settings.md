@@ -137,7 +137,8 @@ OS. They accept letters, digits and F1–F12 with generic modifiers.
 | `hotkey_restore` | `IRISPICK_HOTKEY_RESTORE` | `Ctrl+3` | `Option+Shift+3` | `Alt+Shift+3` |
 
 On Linux, IrisPick registers hotkeys with X11 `GrabKey` or the Wayland
-`GlobalShortcuts` portal. If the portal is unavailable, configure
+`GlobalShortcuts` portal. IrisPick retries when the portal starts late and
+stops after an explicit refusal. If the portal is unavailable, configure
 [compositor keybindings](linux.md#compositor-keybinding-examples).
 
 Clicking **Clear** in the settings page unbinds an action. Environment values

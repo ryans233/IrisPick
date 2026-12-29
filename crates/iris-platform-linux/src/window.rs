@@ -8,13 +8,11 @@ use iris_core::frame::MonitorInfo;
 use iris_core::geometry::RectI;
 use iris_platform::{PinMenuAction, PinMenuResult, WindowOps};
 use wayland_backend::sys::client::{Backend, ObjectId};
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_region::WlRegion;
-use wayland_client::protocol::wl_registry;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
+use wayland_client::{Connection, Proxy, delegate_noop};
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1;
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
 use winit::platform::wayland::WindowAttributesExtWayland;
@@ -26,18 +24,6 @@ use winit::window::{Fullscreen, Window, WindowAttributes};
 pub struct LinuxWindowOps;
 
 struct SurfaceState;
-
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for SurfaceState {
-    fn event(
-        _state: &mut Self,
-        _proxy: &wl_registry::WlRegistry,
-        _event: wl_registry::Event,
-        _data: &GlobalListContents,
-        _conn: &Connection,
-        _qh: &QueueHandle<Self>,
-    ) {
-    }
-}
 
 delegate_noop!(SurfaceState: ignore WlCompositor);
 delegate_noop!(SurfaceState: ignore WlRegion);
@@ -82,8 +68,12 @@ fn wayland_surface(window: &Window) -> Option<(Connection, WlSurface)> {
 
     // Both handles belong to the same live winit window. Protocol requests
     // borrow its display and surface and never take ownership of either.
-    let backend = unsafe { Backend::from_foreign_display(display_ptr.cast()) };
-    let conn = Connection::from_backend(backend);
+    let conn = crate::wayland::window_connection()
+        .filter(|c| c.backend().display_ptr().cast() == display_ptr)
+        .unwrap_or_else(|| {
+            let backend = unsafe { Backend::from_foreign_display(display_ptr.cast()) };
+            Connection::from_backend(backend)
+        });
     let obj_id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface_ptr.cast()) }.ok()?;
     let surface = WlSurface::from_id(&conn, obj_id).ok()?;
 
@@ -104,27 +94,57 @@ fn restrict_pin_input(window: &Window, rect: RectI) -> Option<()> {
     if rect.is_empty() {
         return None;
     }
-    let (globals, queue) = registry_queue_init::<SurfaceState>(&conn).ok()?;
+    let (globals, queue) = crate::wayland::registry_queue_init::<SurfaceState>(
+        &conn,
+        crate::wayland::setup_deadline(),
+    )
+    .ok()?;
     let qh = queue.handle();
-    let compositor: WlCompositor = globals.bind(&qh, 1..=1, ()).ok()?;
+    let compositor: WlCompositor = globals.bind(&qh, 1..=7, ()).ok()?;
     let region = compositor.create_region(&qh, ());
     region.add(rect.x, rect.y, rect.w, rect.h);
     surface.set_input_region(Some(&region));
     region.destroy();
+    if compositor.version() >= 7 {
+        compositor.release();
+    }
     // The host's next present commits the input region along with the bar.
     window.request_redraw();
     Some(())
+}
+
+fn x11_window(window: &Window) -> Option<u32> {
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok(),
+        RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
+        _ => None,
+    }
+}
+
+fn x11_opacity(window: &Window, opacity: f32) -> Option<()> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+
+    let id = x11_window(window)?;
+    let (conn, _) = x11rb::connect(None).ok()?;
+    let atom = conn
+        .intern_atom(false, b"_NET_WM_WINDOW_OPACITY")
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    let value = (f64::from(opacity.clamp(0.0, 1.0)) * f64::from(u32::MAX)).round() as u32;
+    conn.change_property32(PropMode::REPLACE, id, atom, AtomEnum::CARDINAL, &[value])
+        .ok()?
+        .check()
+        .ok()
 }
 
 fn x11_pin_input(window: &Window, exit: Option<RectI>) -> Option<()> {
     use x11rb::protocol::shape::{ConnectionExt, SK, SO};
     use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
 
-    let id = match window.window_handle().ok()?.as_raw() {
-        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok()?,
-        RawWindowHandle::Xcb(handle) => handle.window.get(),
-        _ => return None,
-    };
+    let id = x11_window(window)?;
     let (conn, _) = x11rb::connect(None).ok()?;
     if let Some(rect) = exit {
         let shape = Rectangle {
@@ -157,7 +177,11 @@ fn x11_pin_input(window: &Window, exit: Option<RectI>) -> Option<()> {
 
 fn install_shortcut_inhibitor(window: &Window) -> Option<OverlayShortcutInhibitor> {
     let (conn, surface) = wayland_surface(window)?;
-    let (globals, queue) = registry_queue_init::<SurfaceState>(&conn).ok()?;
+    let (globals, queue) = crate::wayland::registry_queue_init::<SurfaceState>(
+        &conn,
+        crate::wayland::setup_deadline(),
+    )
+    .ok()?;
     let qh = queue.handle();
     let manager: ZwpKeyboardShortcutsInhibitManagerV1 = globals.bind(&qh, 1..=1, ()).ok()?;
     let seat: WlSeat = globals.bind(&qh, 1..=5, ()).ok()?;
@@ -169,14 +193,6 @@ fn install_shortcut_inhibitor(window: &Window) -> Option<OverlayShortcutInhibito
         manager,
         seat,
     })
-}
-
-fn wayland_session_present() -> bool {
-    // Matches winit's Linux backend selection: Wayland wins whenever a
-    // Wayland display or socket is present, and Wayland cannot keep an
-    // xdg_toplevel hidden at creation time.
-    let non_empty = |key: &str| std::env::var_os(key).is_some_and(|value| !value.is_empty());
-    non_empty("WAYLAND_DISPLAY") || non_empty("WAYLAND_SOCKET")
 }
 
 fn parse_xdg_user_dir(contents: &str, key: &str, home: &Path) -> Option<PathBuf> {
@@ -267,7 +283,22 @@ impl WindowOps for LinuxWindowOps {
     fn place_overlay(&self, window: &Window, monitor: &MonitorInfo) {
         let matched = window
             .available_monitors()
-            .find(|candidate| candidate.name().as_deref() == Some(monitor.device_name.as_str()));
+            .find(|candidate| candidate.name().as_deref() == Some(monitor.device_name.as_str()))
+            .or_else(|| {
+                // A RandR monitor can have a different name from its output.
+                if !crate::is_x11() {
+                    return None;
+                }
+                window.available_monitors().find(|candidate| {
+                    let pos = candidate.position();
+                    let size = candidate.size();
+                    let bounds = monitor.bounds_phys;
+                    pos.x == bounds.x
+                        && pos.y == bounds.y
+                        && size.width == bounds.width_u32()
+                        && size.height == bounds.height_u32()
+                })
+            });
         if matched.is_some() {
             window.set_fullscreen(Some(Fullscreen::Borderless(matched)));
         }
@@ -306,7 +337,14 @@ impl WindowOps for LinuxWindowOps {
     }
 
     fn supports_window_opacity(&self) -> bool {
-        false
+        // The X11 compositor reads the property even if it starts after us.
+        crate::is_x11()
+    }
+
+    fn set_window_opacity(&self, window: &Window, opacity: f32) {
+        if crate::is_x11() && x11_opacity(window, opacity).is_none() {
+            log::warn!("failed to set X11 pin opacity");
+        }
     }
 
     fn can_present_before_show(&self) -> bool {
@@ -318,7 +356,7 @@ impl WindowOps for LinuxWindowOps {
     }
 
     fn supports_hidden_windows(&self) -> bool {
-        !wayland_session_present()
+        !crate::wayland::is_wayland()
     }
 
     fn set_mouse_passthrough(&self, window: &Window, enabled: bool) {

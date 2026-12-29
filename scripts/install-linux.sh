@@ -3,6 +3,16 @@
 set -eu
 cd "$(dirname "$0")"
 desktop_id="io.github.irispick.IrisPick"
+case "$HOME" in
+    /*) ;;
+    *) echo "HOME must be an absolute path" >&2; exit 1 ;;
+esac
+case "$HOME" in
+    *[[:cntrl:]]*) echo "HOME cannot contain control characters" >&2; exit 1 ;;
+esac
+if ! command -v zenity >/dev/null 2>&1; then
+    echo "Install zenity with your distribution's package manager for confirmation dialogs." >&2
+fi
 
 if [ -d usr ]; then
     binary=usr/bin/irispick
@@ -30,7 +40,7 @@ else
     esac
     if [ -z "${IRISPICK_SKIP_BUILD:-}" ]; then
         # shellcheck disable=SC2086
-        cargo build $cargo_args -p irispick
+        cargo build $cargo_args --target-dir target -p irispick
     fi
     binary="target/$profile/irispick"
     desktop="crates/iris-platform-linux/assets/$desktop_id.desktop"
@@ -52,10 +62,36 @@ desktop_path="$data_home/applications/$desktop_id.desktop"
 unit_path="$config_home/systemd/user/irispick.service"
 install -d "$bin_dir" "$data_home/applications" "$config_home/systemd/user"
 install -m755 "$binary" "$bin_dir/irispick"
-# Quote the path for homes containing spaces. Both file formats interpret %.
-exec_path=$(printf '%s' "$bin_dir/irispick" | sed 's/%/%%/g; s/[\\&|]/\\&/g')
-sed "s|^Exec=irispick$|Exec=\"$exec_path\"|" "$desktop" > "$desktop_path"
-sed "s|/usr/bin/irispick|\"$exec_path\"|" "$service" > "$unit_path"
+# GLib checks the executable before expanding %% and systemd rejects quoted
+# punctuation in the program name. In those cases, keep the command constant
+# and expand the quoted HOME only in the launched shell.
+case "$bin_dir" in
+    *[!a-zA-Z0-9_./\ -]*)
+        {
+            IFS= read -r desktop_exec
+            IFS= read -r unit_exec
+        } <<'EXEC'
+Exec=/bin/sh -c "exec \\"\\$HOME/.local/bin/irispick\\""
+ExecStart=:/bin/sh -c "exec \"$HOME/.local/bin/irispick\" \"$1\"" irispick --daemon
+EXEC
+        ;;
+    *)
+        desktop_exec="Exec=\"$bin_dir/irispick\""
+        unit_exec="ExecStart=\"$bin_dir/irispick\" --daemon"
+        ;;
+esac
+while IFS= read -r line; do
+    case "$line" in
+        Exec=irispick) printf '%s\n' "$desktop_exec" ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done < "$desktop" > "$desktop_path"
+while IFS= read -r line; do
+    case "$line" in
+        ExecStart=*) printf '%s\n' "$unit_exec" ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done < "$service" > "$unit_path"
 chmod 644 "$desktop_path" "$unit_path"
 for size in 16 24 32 48 64 128 256 512; do
     apps="${size}x${size}/apps"

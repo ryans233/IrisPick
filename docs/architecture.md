@@ -104,9 +104,14 @@ annotations, swapchain, egui, clipboard and exported images — is 8-bit sRGB.
   use SDR. On an HDR display, one-shot `SCScreenshotManager` is used; the SDR
   fast path uses `CGDisplayCreateImageForRect`.
 - **Linux** uses physical SDR pixels from X11 or direct Wayland protocols.
-  Compatible Wayland DMA-BUF frames can be imported into Vulkan. Interactive
-  capture runs off the event thread, with one request in flight. The resident
-  prepares the overlay on the monitor identified by the frame. Each ScreenCast
+  Vulkan import requires a compatible explicit DMA-BUF modifier. Linear
+  XR24 images use a synchronized CPU read to discard the padding byte.
+  Direct capture and output discovery bound their Wayland sync waits. A
+  windowed process borrows winit's connection for an inherited Wayland
+  descriptor. Headless probes consume the descriptor once and reuse it.
+  The resident runs interactive capture off the event thread, with one
+  request in flight. It prepares the overlay on the monitor identified by
+  the frame. Each ScreenCast
   request closes its session after capture. The PipeWire path converts
   PQ/BT.2020 to linear FP16 scRGB on the CPU and can renegotiate SDR using a
   fresh remote. Cancelled or denied requests end without another prompt.
@@ -208,6 +213,8 @@ contains the menu rectangle table and top-level window filter pipeline.
 - **Linux** uses EWMH or QueryTree on X11. On Wayland, window snapshots come
   from Niri, Hyprland, Sway, KWin or the GNOME Shell extension. The platform
   maps output-local logical coordinates into a shared physical pixel layout.
+  A spanning window has a hit rectangle on each visible output. Each copy
+  keeps the full projected client origin for window-relative AT-SPI extents.
   The Linux element preference gates detection. A control query opens AT-SPI
   lazily when refinement is enabled. GNOME Wayland extension setup requires
   consent and leaves the shell's global extension switch unchanged.

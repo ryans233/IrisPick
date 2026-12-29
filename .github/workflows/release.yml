@@ -104,6 +104,8 @@ jobs:
         run: |
           scripts/package-linux.sh "$GITHUB_REF_NAME"
           scripts/test-linux-packages.sh "$GITHUB_REF_NAME"
+      - name: Install and remove native Linux packages in clean containers
+        run: scripts/test-linux-install.sh "$GITHUB_REF_NAME"
       - uses: actions/upload-artifact@v7
         with:
           name: IrisPick-${{ github.ref_name }}-linux-x86_64

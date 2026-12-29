@@ -8,7 +8,7 @@ ExclusiveArch: x86_64
 Requires: libvulkan.so.1()(64bit), libxkbcommon.so.0()(64bit), libwayland-client.so.0()(64bit)
 Requires: libX11.so.6()(64bit), libX11-xcb.so.1()(64bit), libXcursor.so.1()(64bit)
 Requires: libXi.so.6()(64bit), libXrandr.so.2()(64bit), libxkbcommon-x11.so.0()(64bit)
-Requires: fontconfig, hicolor-icon-theme
+Requires: fontconfig, hicolor-icon-theme, zenity
 Recommends: xdg-desktop-portal
 
 %description

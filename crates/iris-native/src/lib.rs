@@ -203,9 +203,10 @@ pub fn start_service(
 }
 
 /// Run any internal clipboard owner before probing the desktop or opening UI.
-pub fn run_process_helper() {
+pub fn run_process_helper() -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    iris_platform_linux::init_process();
+    iris_platform_linux::init_process()?;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -220,7 +221,7 @@ pub fn init_process() {
 
 #[cfg(target_os = "linux")]
 pub fn init_process() {
-    iris_platform_linux::init_process();
+    // run_process_helper validated the inherited display before argument parsing.
 }
 
 #[cfg(windows)]
@@ -238,19 +239,30 @@ pub fn trim_working_set() {
     iris_platform_linux::trim_working_set();
 }
 
-#[cfg(windows)]
-pub fn acquire_single_instance() -> bool {
-    iris_platform_win::tray::acquire_single_instance()
+/// Share the event loop's display connection with the platform backend.
+pub fn bind_display(display: winit::event_loop::OwnedDisplayHandle) {
+    #[cfg(target_os = "linux")]
+    iris_platform_linux::bind_display(display);
+    #[cfg(not(target_os = "linux"))]
+    let _ = display;
 }
 
-#[cfg(target_os = "macos")]
-pub fn acquire_single_instance() -> bool {
-    iris_platform_mac::acquire_single_instance()
-}
-
-#[cfg(target_os = "linux")]
-pub fn acquire_single_instance() -> bool {
+/// A lock conflict is a normal second launch. Other failures prevent startup.
+pub fn acquire_single_instance() -> Result<bool, String> {
+    #[cfg(windows)]
+    return Ok(iris_platform_win::tray::acquire_single_instance());
+    #[cfg(target_os = "macos")]
+    return Ok(iris_platform_mac::acquire_single_instance());
+    #[cfg(target_os = "linux")]
     iris_platform_linux::acquire_single_instance()
+}
+
+/// Unix command socket for the current graphical session.
+pub fn ipc_path() -> Result<std::path::PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    return iris_platform_linux::service::ipc_path();
+    #[cfg(not(target_os = "linux"))]
+    Err("resident socket paths are only available on Linux".into())
 }
 
 #[cfg(windows)]
@@ -271,7 +283,7 @@ pub fn signal_existing_instance() {
 /// Reuse the resident settings or about window when the platform supports it.
 pub fn forward_to_resident(event: AppEvent) -> Result<bool, String> {
     #[cfg(target_os = "linux")]
-    if iris_platform_linux::service::resident_running() {
+    if iris_platform_linux::service::resident_running()? {
         activate_resident(&[event])?;
         return Ok(true);
     }

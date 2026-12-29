@@ -91,10 +91,15 @@ also triggers the legacy system prompt once on systems where that prompt is
 still honored.
 
 On Linux, the [resident report](linux.md#diagnostics) supplements the session
-probe with actual shortcut registrations and recent capture results. For an
-output to the left of the primary display, use signed screen coordinates such
-as `--ui-element-probe --at-x -100 --at-y 120`. Capture probes take
-non-negative pixel coordinates within the selected frame.
+probe with actual shortcut registrations and recent capture results for this
+display. Run `irispick --ipc-path` in the desktop session to locate its
+resident socket. If a shared texture import fails, the standalone `--overlay`
+probe retries once with CPU pixels. It exits with an error if initialization
+or rendering fails.
+
+For an output to the left of the primary display, use signed screen
+coordinates such as `--ui-element-probe --at-x -100 --at-y 120`. Capture
+probes take non-negative pixel coordinates within the selected frame.
 
 ## Logs and measurements
 

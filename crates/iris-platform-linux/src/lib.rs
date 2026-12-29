@@ -13,25 +13,51 @@ pub mod gnome_extension;
 pub mod gpu;
 mod pin_menu;
 mod pipewire_capture;
+mod portal;
 pub mod service;
 pub mod startup;
 pub mod tray;
 pub mod ui_detect;
+mod wayland;
 pub mod window;
 pub mod wm;
 mod x11;
 mod x11_hotkeys;
 
-pub(crate) fn is_x11() -> bool {
-    let present = |key: &str| std::env::var_os(key).is_some_and(|v| !v.is_empty());
-    !present("WAYLAND_DISPLAY") && !present("WAYLAND_SOCKET") && present("DISPLAY")
-}
+pub use wayland::bind_display;
+pub(crate) use wayland::is_x11;
 
 use std::sync::Arc;
 
 use iris_element::{DetectorHost, UiElementDetector};
 use iris_gpu_api::SharedTextureImporter;
 use iris_platform::{CaptureError, Platform};
+
+/// Connect without blocking on a full Unix listen backlog. Wayland polls
+/// the nonblocking descriptor directly. Request/reply clients switch back
+/// to blocking I/O with bounded reads and writes after connecting.
+fn connect_unix(
+    path: &std::path::Path,
+    timeout: Option<std::time::Duration>,
+) -> std::io::Result<std::os::unix::net::UnixStream> {
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, socket_with};
+
+    let addr = SocketAddrUnix::new(path)?;
+    let fd = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+        None,
+    )?;
+    rustix::net::connect(&fd, &addr)?;
+    let stream = std::os::unix::net::UnixStream::from(fd);
+    if let Some(timeout) = timeout {
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+        stream.set_nonblocking(false)?;
+    }
+    Ok(stream)
+}
 
 /// Assemble the Linux backends behind the shared platform traits.
 pub fn platform() -> Result<Platform, CaptureError> {
@@ -64,10 +90,13 @@ pub fn importer() -> Arc<dyn SharedTextureImporter> {
 /// Process-wide setup. Also intercepts the internal one-shot Wayland clipboard
 /// owner subprocess (`IRISPICK_INTERNAL_CLIPBOARD_SERVE=1`) before acquiring
 /// the single-instance lock.
-pub fn init_process() {
+pub fn init_process() -> Result<(), String> {
+    // winit consumes WAYLAND_SOCKET when it builds its event loop.
+    wayland::remember_session()?;
     if std::env::var_os(clipboard::HELPER_ENV).is_some() {
         clipboard::run_clipboard_helper_and_exit();
     }
+    Ok(())
 }
 
 /// Return unused heap pages to the OS when running under glibc.

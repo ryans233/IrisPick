@@ -51,6 +51,17 @@ verify_install "$binary" "$XDG_DATA_HOME" "$service"
 grep -Fx "Exec=\"$binary\"" "$XDG_DATA_HOME/applications/io.github.irispick.IrisPick.desktop"
 grep -Fx "ExecStart=\"$binary\" --daemon" "$service"
 systemd-analyze --user --man=no verify "$service"
+(
+    # Exercise the key-file, Exec argument and systemd escaping rules separately.
+    export HOME="$work/home & | %U \"name\" \$cash \`tick\` \\test"
+    export XDG_CONFIG_HOME="$work/quoted-config" XDG_DATA_HOME="$work/quoted-data"
+    "./$name/install-linux.sh"
+    unit="$XDG_CONFIG_HOME/systemd/user/irispick.service"
+    verify_install "$HOME/.local/bin/irispick" "$XDG_DATA_HOME" "$unit"
+    systemd-analyze --user --man=no verify "$unit"
+    dbus-run-session -- xvfb-run -a "$root/scripts/test-linux-desktop.sh" \
+        "$HOME/.local/bin/irispick" "$XDG_DATA_HOME/applications/io.github.irispick.IrisPick.desktop"
+)
 dbus-run-session -- "$root/scripts/test-linux-wayland.sh" "$binary"
 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24' \
     "$root/scripts/test-linux-x11.sh" "$binary"

@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use zbus::zvariant::OwnedValue;
@@ -98,13 +98,22 @@ fn gnome_shell_on_bus() -> Option<bool> {
 /// the session bus is reachable `org.gnome.Shell` must actually own its bus
 /// name. Without a bus (containers, early boot) the env tokens are trusted.
 pub fn is_gnome_session() -> bool {
-    static GNOME_SESSION: LazyLock<bool> = LazyLock::new(|| {
-        if !env_names_gnome() {
-            return false;
-        }
-        gnome_shell_on_bus().unwrap_or(true)
-    });
-    *GNOME_SESSION
+    static CANDIDATE: LazyLock<bool> = LazyLock::new(env_names_gnome);
+    static SHELL: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    if !*CANDIDATE {
+        return false;
+    }
+    // At login the bus can precede Shell. Keep a confirmed owner for the
+    // session but let a later query discover a late-starting Shell.
+    let mut cached = SHELL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, found)) = *cached
+        && (found || at.elapsed() < Duration::from_secs(5))
+    {
+        return found;
+    }
+    let found = gnome_shell_on_bus().unwrap_or(true);
+    *cached = Some((Instant::now(), found));
+    found
 }
 
 fn extension_base_dirs() -> Vec<PathBuf> {

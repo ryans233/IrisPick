@@ -495,6 +495,7 @@ enum DragState {
 
 /// Standalone runner used by `--overlay` (development / diagnostics).
 pub fn run(
+    event_loop: EventLoop<()>,
     frame: CapturedFrame,
     demo: bool,
     platform: Platform,
@@ -511,6 +512,7 @@ pub fn run(
         ocr: Arc<OcrService>,
         host: &'a mut dyn RendererHost,
         session: Option<OverlaySession>,
+        error: Option<String>,
     }
     impl ApplicationHandler for Dev<'_> {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -538,7 +540,7 @@ pub fn run(
                     self.session = Some(session);
                 }
                 Err(err) => {
-                    log::error!("overlay init failed: {err}");
+                    self.error = Some(format!("overlay init failed: {err}"));
                     event_loop.exit();
                 }
             }
@@ -556,6 +558,9 @@ pub fn run(
                     OverlayAction::Close
                 )
             {
+                if session.render_failed() {
+                    self.error = Some("overlay rendering failed".into());
+                }
                 event_loop.exit();
             }
         }
@@ -573,7 +578,6 @@ pub fn run(
         }
     }
 
-    let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let mut app = Dev {
         frame: Some(frame),
         demo,
@@ -583,8 +587,10 @@ pub fn run(
         ocr,
         host,
         session: None,
+        error: None,
     };
-    event_loop.run_app(&mut app).map_err(|e| e.to_string())
+    event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
+    app.error.map_or(Ok(()), Err)
 }
 
 pub struct RasterCacheEntry {

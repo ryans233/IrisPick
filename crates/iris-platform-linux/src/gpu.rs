@@ -69,6 +69,12 @@ impl SharedTextureImporter for LinuxImporter {
         width: u32,
         height: u32,
     ) -> Result<wgpu::Texture, String> {
+        if !device
+            .features()
+            .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
+        {
+            return Err("Vulkan DMA-BUF imports unavailable on the renderer device".into());
+        }
         let format = match shared.format() {
             FrameFormat::Rgba16FloatScRgb => wgpu::TextureFormat::Rgba16Float,
             FrameFormat::Bgra8Srgb => wgpu::TextureFormat::Bgra8UnormSrgb,
@@ -171,7 +177,8 @@ impl AllocatedDmabuf {
 
     /// Convert the exported buffer into an owned [`SharedTexture`] and destroy
     /// the allocator-side Vulkan handles.
-    pub fn into_shared_texture(mut self) -> SharedTexture {
+    pub(crate) fn into_shared_texture(mut self) -> SharedTexture {
+        debug_assert_ne!(self.drm_format, DRM_FORMAT_XRGB8888);
         let fd = self.fd.take().expect("DMA-BUF fd still owned");
         wrap_dmabuf_shared_texture(
             fd,
@@ -260,12 +267,10 @@ fn format_mapping(drm_fourcc: u32, want_hdr: bool) -> Option<(u8, vk::Format, Fr
 /// `DRM_FORMAT_MOD_INVALID`.
 pub(crate) fn rank_modifiers(offered: &[u64], supported_single_plane: &[u64]) -> Vec<u64> {
     let mut out = Vec::new();
-    let allow_implicit = offered.is_empty() || offered.contains(&DRM_FORMAT_MOD_INVALID);
+    // The allocator always sends an explicit modifier. An implicit-only
+    // offer cannot authorize an arbitrary explicit layout.
     for &modifier in supported_single_plane {
-        if modifier == DRM_FORMAT_MOD_INVALID {
-            continue;
-        }
-        if allow_implicit || offered.contains(&modifier) {
+        if modifier != DRM_FORMAT_MOD_INVALID && offered.contains(&modifier) {
             out.push(modifier);
         }
     }
@@ -292,7 +297,6 @@ impl DmabufAllocator {
 
             let mut fallback: Option<(vk::PhysicalDevice, u32)> = None;
             let mut chosen: Option<(vk::PhysicalDevice, u32)> = None;
-            let mut matched_exact = false;
 
             for pd in devices {
                 let exts = unsafe { instance.enumerate_device_extension_properties(pd) }
@@ -316,12 +320,14 @@ impl DmabufAllocator {
                     continue;
                 };
 
-                if let Some(dev_t) = target_dev_t
-                    && physical_device_matches_dev_t(&instance, pd, dev_t)
-                {
-                    chosen = Some((pd, queue_family_index));
-                    matched_exact = true;
-                    break;
+                if let Some(dev_t) = target_dev_t {
+                    if cstr_array_contains(&exts, ash::ext::physical_device_drm::NAME)
+                        && physical_device_matches_dev_t(&instance, pd, dev_t)
+                    {
+                        chosen = Some((pd, queue_family_index));
+                        break;
+                    }
+                    continue;
                 }
 
                 let props = unsafe { instance.get_physical_device_properties(pd) };
@@ -363,7 +369,7 @@ impl DmabufAllocator {
                 device,
                 external_memory_fd,
                 drm_modifier_ext,
-                matched_exact.then_some(target_dev_t).flatten(),
+                target_dev_t,
                 mem_props,
             ))
         })();
@@ -521,6 +527,9 @@ impl DmabufAllocator {
         offers: &[DmabufOffer],
         want_hdr: bool,
     ) -> Result<AllocatedDmabuf, String> {
+        if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 {
+            return Err("invalid Wayland DMA-BUF dimensions".into());
+        }
         let mut candidates: Vec<(u8, u32, vk::Format, FrameFormat, &[u64])> = offers
             .iter()
             .filter_map(|offer| {
@@ -547,6 +556,11 @@ impl DmabufAllocator {
             let supported = self.supported_single_plane_modifiers(vk_format, width, height, usage);
             let ranked = rank_modifiers(offered_mods, &supported);
             for modifier in ranked {
+                // XRGB's unused high byte cannot be copied into an alpha
+                // channel. Only a linear buffer can be normalized on the CPU.
+                if drm_format == DRM_FORMAT_XRGB8888 && modifier != DRM_FORMAT_MOD_LINEAR {
+                    continue;
+                }
                 match self.try_allocate_with_modifier(
                     width,
                     height,
@@ -654,6 +668,17 @@ impl DmabufAllocator {
             .mip_level(0)
             .array_layer(0);
         let layout = unsafe { self.device.get_image_subresource_layout(image, subresource) };
+        if mod_props.drm_format_modifier != modifier
+            || layout.offset > u64::from(u32::MAX)
+            || layout.row_pitch > u64::from(u32::MAX)
+            || layout.row_pitch < u64::from(width) * frame_format.bytes_per_pixel() as u64
+        {
+            unsafe {
+                self.device.destroy_image(image, None);
+                self.device.free_memory(memory, None);
+            }
+            return Err("invalid Wayland DMA-BUF plane layout".into());
+        }
 
         let fd_info = vk::MemoryGetFdInfoKHR::default()
             .memory(memory)
@@ -699,9 +724,14 @@ mod tests {
         );
 
         let implicit = [DRM_FORMAT_MOD_INVALID];
+        assert!(rank_modifiers(&implicit, &[0x42, DRM_FORMAT_MOD_LINEAR]).is_empty());
+        assert!(rank_modifiers(&[], &supported).is_empty());
         assert_eq!(
-            rank_modifiers(&implicit, &[0x42u64, DRM_FORMAT_MOD_LINEAR]),
-            vec![DRM_FORMAT_MOD_LINEAR, 0x42u64]
+            rank_modifiers(
+                &[DRM_FORMAT_MOD_INVALID, 0x42],
+                &[0x42, DRM_FORMAT_MOD_LINEAR]
+            ),
+            vec![0x42]
         );
     }
 
