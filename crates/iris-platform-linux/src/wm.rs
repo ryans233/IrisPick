@@ -623,6 +623,7 @@ struct KWinBridge {
 
 #[zbus::interface(name = "io.github.irispick.KWinBridge")]
 impl KWinBridge {
+    #[zbus(name = "report")]
     fn report(&self, payload: String) {
         if let Ok(mut guard) = self.tx.lock()
             && let Some(tx) = guard.take()
@@ -646,7 +647,7 @@ pub(crate) struct KWinWindow {
     pub pid: u64,
 }
 
-fn run_kwin_script(script_body: &str, expect_reply: bool) -> Option<String> {
+fn run_kwin_script(script_body: &str) -> Option<String> {
     let seq = KWIN_SCRIPT_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let plugin_name = format!("irispick_helper_{pid}_{seq}");
@@ -706,11 +707,7 @@ fn run_kwin_script(script_body: &str, expect_reply: bool) -> Option<String> {
         {
             let _: Result<(), _> = script_proxy.call("run", &()).await;
         }
-        let out = if expect_reply {
-            rx.recv_timeout(Duration::from_millis(200)).ok()
-        } else {
-            None
-        };
+        let out = rx.recv_timeout(Duration::from_millis(200)).ok();
         let _: Result<bool, _> = scripting
             .call("unloadScript", &(plugin_name.as_str(),))
             .await;
@@ -719,26 +716,31 @@ fn run_kwin_script(script_body: &str, expect_reply: bool) -> Option<String> {
     })
 }
 
-pub(crate) fn kwin_query_state() -> Option<KWinSnapshot> {
-    const JS: &str = r#"
+const KWIN_QUERY_STATE: &str = r#"
 (function() {
-  var list = (typeof workspace.windowList === "function")
-    ? workspace.windowList()
-    : workspace.clientList();
+  // Qt exposes these lists as indexed sequences, including desktops and activities.
+  function includesCurrent(values, current) {
+    return !values || !values.length || !current ||
+      Array.prototype.indexOf.call(values, current) !== -1;
+  }
+  // KWin stacks bottom to top. windowList() can retain creation order after a raise.
+  var list = workspace.stackingOrder;
+  if (!list || typeof list.length !== "number") {
+    list = (typeof workspace.windowList === "function")
+      ? workspace.windowList()
+      : workspace.clientList();
+  }
   var out = [];
   for (var i = list.length - 1; i >= 0; --i) {
     var w = list[i];
-    if (!w || w.minimized || w.hidden || w.deleted || w.desktopWindow) continue;
+    if (!w || w.minimized || w.hidden || w.deleted || w.desktopWindow ||
+        w.outline || w.dndIcon || w.opacity === 0) continue;
     if (!w.onAllDesktops) {
-      if (Array.isArray(w.desktops) && w.desktops.length > 0 && workspace.currentDesktop) {
-        if (w.desktops.indexOf(workspace.currentDesktop) === -1) continue;
-      } else if (typeof w.desktop === "number" && w.desktop !== -1 && workspace.currentDesktop !== undefined && w.desktop !== workspace.currentDesktop) {
-        continue;
-      }
+      if (!includesCurrent(w.desktops, workspace.currentDesktop)) continue;
+      if (typeof w.desktop === "number" && typeof workspace.currentDesktop === "number" &&
+          w.desktop !== -1 && w.desktop !== workspace.currentDesktop) continue;
     }
-    if (Array.isArray(w.activities) && w.activities.length > 0 && workspace.currentActivity) {
-      if (w.activities.indexOf(workspace.currentActivity) === -1) continue;
-    }
+    if (!includesCurrent(w.activities, workspace.currentActivity)) continue;
     var g = w.frameGeometry;
     if (!g || g.width <= 1 || g.height <= 1) continue;
     var client = w.clientGeometry || g;
@@ -761,7 +763,9 @@ pub(crate) fn kwin_query_state() -> Option<KWinSnapshot> {
   );
 })();
 "#;
-    let payload = run_kwin_script(JS, true)?;
+
+pub(crate) fn kwin_query_state() -> Option<KWinSnapshot> {
+    let payload = run_kwin_script(KWIN_QUERY_STATE)?;
     parse_kwin_snapshot(&payload)
 }
 
@@ -899,7 +903,7 @@ fn kwin_pin_script(title: &str, target: Option<(i32, i32)>, topmost: bool) -> St
 fn configure_pin(title: &str, target: Option<(i32, i32)>, topmost: bool) -> PinUpdate {
     if is_kwin() {
         let script = kwin_pin_script(title, target, topmost);
-        return match run_kwin_script(&script, true).as_deref() {
+        return match run_kwin_script(&script).as_deref() {
             Some("pending") => PinUpdate::NotMapped,
             Some("applied") => PinUpdate::Applied,
             _ => PinUpdate::Unavailable,
@@ -1749,6 +1753,21 @@ mod tests {
         assert_eq!(find_sway_pin_id(&tree, "Pin #1"), Some(1));
         assert_eq!(find_sway_pin_id(&tree, "Pin #2"), Some(3));
         assert_eq!(find_sway_pin_id(&tree, "Pin #3"), None);
+    }
+
+    #[test]
+    fn kwin_scripts_call_the_exported_dbus_method() {
+        use zbus::object_server::Interface;
+
+        let mut xml = String::new();
+        KWinBridge {
+            tx: Mutex::new(None),
+        }
+        .introspect_to_writer(&mut xml, 0);
+        assert!(xml.contains(r#"<method name="report">"#));
+        for js in [KWIN_QUERY_STATE, &kwin_pin_script("Pin", None, true)] {
+            assert!(js.contains(r#""report","#));
+        }
     }
 
     #[test]
