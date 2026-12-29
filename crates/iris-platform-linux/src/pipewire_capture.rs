@@ -506,6 +506,7 @@ fn process_frame(
     let convert =
         |bytes: &[u8]| convert_frame(&bytes[range], 0, stride, width, height, format.format, mode);
     let data_type = data.type_();
+    let convert_started = Instant::now();
     let converted = if data_type == spa::buffer::DataType::DmaBuf {
         if !format.linear_dmabuf {
             return fail(&mut st, "PipeWire DMA-BUF lacks a fixed linear modifier");
@@ -533,6 +534,12 @@ fn process_frame(
         );
     };
     drop(buffer);
+    log::debug!(
+        "PipeWire {} {:?} frame converted in {:?}",
+        mode.label(),
+        data_type,
+        convert_started.elapsed()
+    );
     match converted {
         Ok(output) => {
             let stride = width * if mode == CaptureMode::Hdr { 8 } else { 4 };
@@ -641,13 +648,54 @@ fn convert_hdr_rows(
         .and_then(|px| px.checked_mul(8))
         .ok_or_else(|| "PipeWire HDR frame size overflow".to_string())?;
     let mut out = vec![0u8; out_len];
+    let row_out = width * 8;
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(height.max(1))
+        .min(16);
+    if threads <= 1 || height < 64 {
+        convert_hdr_chunk(
+            bytes, offset, stride, width, height, row_bytes, src_stride, 0, &mut out,
+        );
+    } else {
+        let rows_per_chunk = height.div_ceil(threads);
+        let chunk_bytes = rows_per_chunk * row_out;
+        std::thread::scope(|scope| {
+            for (index, dst) in out.chunks_mut(chunk_bytes).enumerate() {
+                let start_row = index * rows_per_chunk;
+                scope.spawn(move || {
+                    convert_hdr_chunk(
+                        bytes, offset, stride, width, height, row_bytes, src_stride, start_row, dst,
+                    );
+                });
+            }
+        });
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn convert_hdr_chunk(
+    bytes: &[u8],
+    offset: usize,
+    stride: i32,
+    width: usize,
+    height: usize,
+    row_bytes: usize,
+    src_stride: usize,
+    start_row: usize,
+    dst: &mut [u8],
+) {
     let pq_lut = &*PQ_LUT;
     let scale = PQ_MAX_NITS / SCRGB_NITS_PER_UNIT;
-    for y in 0..height {
+    let row_out = width * 8;
+    let alpha = f16::from_f32(1.0).to_le_bytes();
+    for (y, dst_row) in dst.chunks_exact_mut(row_out).enumerate() {
+        let y = start_row + y;
         let src_y = if stride < 0 { height - 1 - y } else { y };
         let src_start = offset + src_y * src_stride;
         let src_row = &bytes[src_start..src_start + row_bytes];
-        let dst_row = &mut out[y * width * 8..(y + 1) * width * 8];
         for (px_in, px_out) in src_row
             .as_chunks::<4>()
             .0
@@ -665,14 +713,12 @@ fn convert_hdr_rows(
             let r = f16::from_f32(r709 * scale).to_le_bytes();
             let g = f16::from_f32(g709 * scale).to_le_bytes();
             let b = f16::from_f32(b709 * scale).to_le_bytes();
-            let a = f16::from_f32(1.0).to_le_bytes();
             px_out[0..2].copy_from_slice(&r);
             px_out[2..4].copy_from_slice(&g);
             px_out[4..6].copy_from_slice(&b);
-            px_out[6..8].copy_from_slice(&a);
+            px_out[6..8].copy_from_slice(&alpha);
         }
     }
-    Ok(out)
 }
 
 /// Convert 8-bit SDR PipeWire rows to packed BGRA8 with opaque alpha.
@@ -921,6 +967,21 @@ mod tests {
         let padded = [vec![0u8; 8], white.to_le_bytes().to_vec()].concat();
         let out = convert_hdr_rows(&padded, 8, 8, 1, 1).unwrap();
         assert!(half_at(&out, 0) > 100.0);
+    }
+
+    #[test]
+    fn converts_hdr_rows_using_parallel_workers() {
+        let white = 0x3FFu32 | (0x3FF << 10) | (0x3FF << 20);
+        let black = 0u32;
+        let raw = [black.to_le_bytes(), white.to_le_bytes()].concat();
+        let rows = raw.repeat(64);
+        let out = convert_hdr_rows(&rows, 0, 8, 2, 64).unwrap();
+        assert_eq!(out.len(), 2 * 64 * 8);
+        let last = (64 - 1) * 2 * 8;
+        assert_eq!(half_at(&out, 0), 0.0);
+        assert_eq!(half_at(&out, last), 0.0);
+        assert!(half_at(&out, last + 8) > 100.0);
+        assert_eq!(half_at(&out, last + 14), 1.0);
     }
 
     #[test]
