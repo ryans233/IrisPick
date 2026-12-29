@@ -94,9 +94,10 @@ you do not need a Rust toolchain to use the release builds.
 ## Linux (Wayland) usage
 
 IrisPick automatically detects the running compositor/WM and enables matching
-enhancements without requiring manual window rules. Open **Settings → Advanced**
-(or run `irispick --wm-probe`) to see the detected WM and which enhancements are
-active or running in fallback mode.
+enhancements without requiring manual window rules. Open **Settings → System →
+Diagnostics** (or run `irispick --diagnostics-probe`) to see the detected
+platform, session, compositor and which enhancements are active or running in
+fallback mode.
 
 | WM | Capture | Zero-copy | Monitor / cursor | Element detection | Pin float & placement |
 | --- | --- | --- | --- | --- | --- |

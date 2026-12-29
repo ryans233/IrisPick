@@ -304,16 +304,52 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
     iris_platform_linux::startup::set_launch_at_login(enabled)
 }
 
-/// Auto-detected compositor/WM and active Linux enhancement paths.
-#[cfg(target_os = "linux")]
-pub fn desktop_diagnostics() -> Option<iris_config::DesktopDiagnostics> {
-    Some(iris_platform_linux::desktop_diagnostics())
+/// Auto-detected platform/session capabilities and active enhancements.
+#[cfg(windows)]
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
+    iris_platform_win::system_diagnostics()
 }
 
-/// Other platforms do not currently expose a WM diagnostics card.
-#[cfg(not(target_os = "linux"))]
-pub fn desktop_diagnostics() -> Option<iris_config::DesktopDiagnostics> {
-    None
+/// Auto-detected platform/session capabilities and active enhancements.
+#[cfg(target_os = "macos")]
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
+    iris_platform_mac::system_diagnostics()
+}
+
+/// Auto-detected platform/session capabilities and active enhancements.
+#[cfg(target_os = "linux")]
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
+    iris_platform_linux::system_diagnostics()
+}
+
+/// Execute an OS remediation action offered by the Diagnostics page.
+#[cfg(target_os = "macos")]
+pub fn handle_system_action(action: iris_config::SystemAction) {
+    match action {
+        iris_config::SystemAction::RequestAccessibility
+        | iris_config::SystemAction::GrantSystemAppProtectionOverride => {
+            iris_platform_mac::request_accessibility_permission();
+            iris_platform_mac::open_accessibility_settings_pane();
+        }
+    }
+}
+
+/// Execute an OS remediation action offered by the Diagnostics page.
+#[cfg(not(target_os = "macos"))]
+pub fn handle_system_action(_action: iris_config::SystemAction) {}
+
+/// Minimal report for targets without a native platform backend.
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
+    iris_config::SystemDiagnostics {
+        version: env!("CARGO_PKG_VERSION").into(),
+        platform: format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
+        session: "Unknown".into(),
+        compositor: "Unknown".into(),
+        detection_source: "std::env::consts".into(),
+        capabilities: Vec::new(),
+        system_action: None,
+    }
 }
 
 /// Other targets have no startup integration yet.

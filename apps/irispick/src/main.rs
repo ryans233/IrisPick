@@ -101,9 +101,9 @@ struct Args {
     /// Report adapters, surface formats and HDR display metadata, then exit.
     #[arg(long)]
     hdr_probe: bool,
-    /// Report detected window manager / compositor and active enhancements, then exit.
+    /// Report detected platform, session and active enhancements, then exit.
     #[arg(long)]
-    wm_probe: bool,
+    diagnostics_probe: bool,
     /// Capture the monitor under the cursor and report the frame, then exit.
     #[arg(long)]
     capture_probe: bool,
@@ -263,14 +263,14 @@ fn log_effective_config(
         .collect();
     env.sort();
     log::info!("config env ({}): {}", env.len(), env.join(" "));
-    if let Some(diag) = iris_native::desktop_diagnostics() {
-        log::info!(
-            "desktop: session={} wm={} source={}",
-            diag.session_protocol,
-            diag.compositor,
-            diag.detection_source
-        );
-    }
+    let diag = iris_native::system_diagnostics();
+    log::info!(
+        "system: platform={} session={} compositor={} source={}",
+        diag.platform,
+        diag.session,
+        diag.compositor,
+        diag.detection_source
+    );
 }
 
 fn renderer_kind(flag: Option<&str>, configured: &str) -> RendererKind {
@@ -329,11 +329,8 @@ fn main() -> anyhow::Result<()> {
             args.element_steps,
         );
     }
-    if args.wm_probe {
-        match iris_native::desktop_diagnostics() {
-            Some(diag) => println!("{}", diag.format_report()),
-            None => println!("desktop diagnostics unavailable on this platform"),
-        }
+    if args.diagnostics_probe {
+        println!("{}", iris_native::system_diagnostics().format_report());
         return Ok(());
     }
     if args.capture_probe {

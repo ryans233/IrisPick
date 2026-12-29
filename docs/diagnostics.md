@@ -7,8 +7,8 @@ resident app unless noted.
 # Adapters, surface formats, colour spaces, HDR display metadata
 cargo run -p irispick -- --hdr-probe
 
-# Detected compositor/WM and active Linux runtime enhancements
-cargo run -p irispick -- --wm-probe
+# Detected platform, session, compositor and active runtime capabilities
+cargo run -p irispick -- --diagnostics-probe
 
 # Capture the cursor monitor and print format/stride/centre pixel + curve
 cargo run -p irispick -- --capture-probe
@@ -73,6 +73,22 @@ cargo run -p irispick -- --overlay --synthetic-frame --demo
 
 `--pin-crop-probe` reads back a synthetic selection crop exactly as the **Pin**
 button does. `--pin-auto-exit SECS` closes pin probes automatically.
+
+`--diagnostics-probe` prints the same report as **Settings → System →
+Diagnostics**: IrisPick version, platform and session summary plus each
+detected capability (screen capture, HDR, zero-copy, element detection,
+hotkeys, tray, launch at login, IPC, permissions) with an
+`active` / `fallback` / `unavailable` badge.
+The Settings page can refresh the report and copy it to the clipboard for bug
+reports on Windows, macOS and Linux. On macOS, when AX control access is
+missing, the Diagnostics page shows a numbered permission guide and an
+**Open Permission Settings** button that opens the right Privacy & Security
+pane (`System & App Protection Override` on macOS 27.3+, `Accessibility` before
+that). On macOS 27.3+, add `/Applications/IrisPick.app` with `+` and choose
+**Override System Protections**; the per-app **Choose Apps** option only
+grants access to the selected apps. Entering element-detection mode with Tab
+also triggers the legacy system prompt once on systems where that prompt is
+still honored.
 
 ## Logs and measurements
 

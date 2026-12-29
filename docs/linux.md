@@ -89,7 +89,7 @@ Common across supported Wayland compositors:
   the resident daemon creates no persistent hidden/taskbar window. Windows appear
   only for an active overlay, pin, Settings or About view, and the dock does not
   keep a leftover IrisPick entry between captures.
-- **Debug panel**: open **Settings → Advanced** (or run `irispick --wm-probe`) to inspect the detected session protocol, WM, detection source, and every active enhancement or fallback.
+- **Diagnostics page**: open **Settings → System → Diagnostics** (or run `irispick --diagnostics-probe`) to inspect the detected platform, session, compositor, detection source, and every active enhancement or fallback.
 
 > **Standalone WM environment note:** `irispick.service` starts after `graphical-session.target` when `WAYLAND_DISPLAY` is set. On compositors that do not import session variables automatically, run `dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP NIRI_SOCKET HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK` (and start `graphical-session.target` if needed) during compositor startup. The unit passes `--daemon`, which exits quietly if another instance already holds the lock.
 

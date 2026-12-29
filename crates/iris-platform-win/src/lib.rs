@@ -5,6 +5,7 @@
 
 pub mod capture;
 pub mod clipboard;
+pub mod diagnostics;
 pub mod display;
 #[cfg(feature = "wgpu-backend")]
 pub mod gpu;
@@ -47,6 +48,11 @@ pub fn init_dpi_awareness() -> bool {
         log::warn!("SetProcessDpiAwarenessContext failed");
     }
     ok
+}
+
+/// Auto-detected platform/session capabilities and active enhancements.
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
+    diagnostics::collect()
 }
 
 /// Return unused pages to the OS after a transient allocation spike (overlay).

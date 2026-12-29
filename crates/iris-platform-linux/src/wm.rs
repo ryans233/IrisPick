@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use iris_config::{CapabilityItem, CapabilityState, DesktopDiagnostics};
+use iris_config::{CapabilityItem, CapabilityState, SystemDiagnostics};
 use iris_core::frame::MonitorInfo;
 use iris_core::geometry::RectI;
 use serde_json::Value;
@@ -1131,8 +1131,23 @@ fn query_niri_version(socket: &Path) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-/// Collect live session/WM diagnostics for Settings and `--wm-probe`.
-pub fn collect_diagnostics() -> DesktopDiagnostics {
+fn platform_label() -> String {
+    let name = std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                let rest = line.strip_prefix("PRETTY_NAME=")?;
+                Some(rest.trim().trim_matches('"').to_string())
+            })
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Linux".to_string());
+    format!("{name} ({})", std::env::consts::ARCH)
+}
+
+/// Collect live platform/session diagnostics for Settings and
+/// `--diagnostics-probe`.
+pub fn collect_diagnostics() -> SystemDiagnostics {
     let (kind, detection_source) = detect_compositor();
     let globals = probe_wayland_globals();
     let session_protocol = if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
@@ -1160,32 +1175,36 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
             CapabilityItem {
                 name: iris_i18n::t("Screen capture").into(),
                 state: CapabilityState::Active,
-                detail: "ext-image-copy-capture-v1".into(),
+                detail: iris_i18n::t("ext-image-copy-capture-v1").into(),
             }
         } else if g.wlr_screencopy_version > 0 {
             CapabilityItem {
                 name: iris_i18n::t("Screen capture").into(),
                 state: CapabilityState::Active,
-                detail: format!("wlr-screencopy-unstable-v1 (v{})", g.wlr_screencopy_version),
+                detail: format!(
+                    "{} (v{})",
+                    iris_i18n::t("wlr-screencopy-unstable-v1"),
+                    g.wlr_screencopy_version
+                ),
             }
         } else if matches!(kind, CompositorKind::KWin) {
             CapabilityItem {
                 name: iris_i18n::t("Screen capture").into(),
                 state: CapabilityState::Fallback,
-                detail: "org.kde.KWin.ScreenShot2 / xdg-desktop-portal".into(),
+                detail: iris_i18n::t("org.kde.KWin.ScreenShot2 / xdg-desktop-portal").into(),
             }
         } else {
             CapabilityItem {
                 name: iris_i18n::t("Screen capture").into(),
                 state: CapabilityState::Fallback,
-                detail: "xdg-desktop-portal (ScreenCast / Screenshot)".into(),
+                detail: iris_i18n::t("xdg-desktop-portal (ScreenCast / Screenshot)").into(),
             }
         }
     } else {
         CapabilityItem {
             name: iris_i18n::t("Screen capture").into(),
             state: CapabilityState::Unavailable,
-            detail: "no Wayland connection".into(),
+            detail: iris_i18n::t("no Wayland connection").into(),
         }
     };
     capabilities.push(capture_item);
@@ -1195,7 +1214,7 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
         None => CapabilityItem {
             name: iris_i18n::t("GPU zero-copy").into(),
             state: CapabilityState::Unavailable,
-            detail: "no Wayland connection".into(),
+            detail: iris_i18n::t("no Wayland connection").into(),
         },
         Some(g)
             if g.linux_dmabuf
@@ -1205,18 +1224,18 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
             CapabilityItem {
                 name: iris_i18n::t("GPU zero-copy").into(),
                 state: CapabilityState::Active,
-                detail: "Vulkan DMA-BUF (zwp_linux_dmabuf_v1)".into(),
+                detail: iris_i18n::t("Vulkan DMA-BUF (zwp_linux_dmabuf_v1)").into(),
             }
         }
         Some(_) if cfg!(feature = "wgpu-backend") => CapabilityItem {
             name: iris_i18n::t("GPU zero-copy").into(),
             state: CapabilityState::Fallback,
-            detail: "CPU wl_shm / portal upload".into(),
+            detail: iris_i18n::t("CPU wl_shm / portal upload").into(),
         },
         Some(_) => CapabilityItem {
             name: iris_i18n::t("GPU zero-copy").into(),
             state: CapabilityState::Unavailable,
-            detail: "built without wgpu-backend".into(),
+            detail: iris_i18n::t("built without wgpu-backend").into(),
         },
     };
     capabilities.push(zero_copy_item);
@@ -1226,18 +1245,20 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
         None => CapabilityItem {
             name: iris_i18n::t("HDR display metadata").into(),
             state: CapabilityState::Unavailable,
-            detail: "no Wayland connection".into(),
+            detail: iris_i18n::t("no Wayland connection").into(),
         },
         Some(g) if g.wp_color_manager => CapabilityItem {
             name: iris_i18n::t("HDR display metadata").into(),
             state: CapabilityState::Active,
-            detail: "wp-color-management-v1 (ExtLinear+sRGB scRGB; PQ/HLG degrades to 8-bit sRGB)"
-                .into(),
+            detail: iris_i18n::t(
+                "wp-color-management-v1 (ExtLinear+sRGB scRGB; PQ/HLG degrades to 8-bit sRGB)",
+            )
+            .into(),
         },
         Some(_) => CapabilityItem {
             name: iris_i18n::t("HDR display metadata").into(),
             state: CapabilityState::Unavailable,
-            detail: "compositor does not advertise wp_color_manager_v1".into(),
+            detail: iris_i18n::t("compositor does not advertise wp_color_manager_v1").into(),
         },
     };
     capabilities.push(hdr_item);
@@ -1247,39 +1268,41 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
         CompositorKind::Hyprland => CapabilityItem {
             name: iris_i18n::t("Active monitor & cursor").into(),
             state: CapabilityState::Active,
-            detail: "Hyprland j/cursorpos + j/monitors".into(),
+            detail: iris_i18n::t("Hyprland j/cursorpos + j/monitors").into(),
         },
         CompositorKind::KWin => CapabilityItem {
             name: iris_i18n::t("Active monitor & cursor").into(),
             state: CapabilityState::Active,
-            detail: "KWin Scripting workspace.cursorPos".into(),
+            detail: iris_i18n::t("KWin Scripting workspace.cursorPos").into(),
         },
         CompositorKind::Niri => CapabilityItem {
             name: iris_i18n::t("Active monitor & cursor").into(),
             state: CapabilityState::Fallback,
-            detail: "Niri FocusedOutput IPC (focused monitor only; no global cursor)".into(),
+            detail: iris_i18n::t("Niri FocusedOutput IPC (focused monitor only; no global cursor)")
+                .into(),
         },
         CompositorKind::Sway => CapabilityItem {
             name: iris_i18n::t("Active monitor & cursor").into(),
             state: CapabilityState::Fallback,
-            detail: "Sway GET_OUTPUTS IPC (focused monitor only; no global cursor)".into(),
+            detail: iris_i18n::t("Sway GET_OUTPUTS IPC (focused monitor only; no global cursor)")
+                .into(),
         },
         CompositorKind::Gnome => match crate::extension_status() {
             crate::GnomeExtensionStatus::Active => CapabilityItem {
                 name: iris_i18n::t("Active monitor & cursor").into(),
                 state: CapabilityState::Active,
-                detail: "GNOME Shell extension pointer position".into(),
+                detail: iris_i18n::t("GNOME Shell extension pointer position").into(),
             },
             _ => CapabilityItem {
                 name: iris_i18n::t("Active monitor & cursor").into(),
                 state: CapabilityState::Fallback,
-                detail: "primary wl_output (GNOME Shell extension inactive)".into(),
+                detail: iris_i18n::t("primary wl_output (GNOME Shell extension inactive)").into(),
             },
         },
         _ => CapabilityItem {
             name: iris_i18n::t("Active monitor & cursor").into(),
             state: CapabilityState::Fallback,
-            detail: "primary wl_output".into(),
+            detail: iris_i18n::t("primary wl_output").into(),
         },
     };
     capabilities.push(monitor_item);
@@ -1294,57 +1317,60 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
                 CapabilityItem {
                     name: iris_i18n::t("Element auto-detection").into(),
                     state: CapabilityState::Fallback,
-                    detail: "Niri floating windows IPC (tiled view positions unavailable on this Niri release)".into(),
+                    detail: iris_i18n::t("Niri floating windows IPC (tiled view positions unavailable on this Niri release)").into(),
                 }
             } else {
                 CapabilityItem {
                     name: iris_i18n::t("Element auto-detection").into(),
                     state: CapabilityState::Active,
-                    detail: "Niri scrolling-layout & floating windows IPC".into(),
+                    detail: iris_i18n::t("Niri scrolling-layout & floating windows IPC").into(),
                 }
             }
         }
         CompositorKind::Hyprland => CapabilityItem {
             name: iris_i18n::t("Element auto-detection").into(),
             state: CapabilityState::Active,
-            detail: "Hyprland j/clients + j/layers IPC".into(),
+            detail: iris_i18n::t("Hyprland j/clients + j/layers IPC").into(),
         },
         CompositorKind::Sway => CapabilityItem {
             name: iris_i18n::t("Element auto-detection").into(),
             state: CapabilityState::Active,
-            detail: "Sway GET_TREE windows + split containers".into(),
+            detail: iris_i18n::t("Sway GET_TREE windows + split containers").into(),
         },
         CompositorKind::KWin => CapabilityItem {
             name: iris_i18n::t("Element auto-detection").into(),
             state: CapabilityState::Active,
-            detail: "KWin Scripting stacking order".into(),
+            detail: iris_i18n::t("KWin Scripting stacking order").into(),
         },
         CompositorKind::Gnome => match crate::extension_status() {
             crate::GnomeExtensionStatus::Active => CapabilityItem {
                 name: iris_i18n::t("Element auto-detection").into(),
                 state: CapabilityState::Active,
-                detail: "GNOME Shell extension + AT-SPI".into(),
+                detail: iris_i18n::t("GNOME Shell extension + AT-SPI").into(),
             },
             crate::GnomeExtensionStatus::Disabled => CapabilityItem {
                 name: iris_i18n::t("Element auto-detection").into(),
                 state: CapabilityState::Fallback,
-                detail: "GNOME Shell extension installed but disabled".into(),
+                detail: iris_i18n::t("GNOME Shell extension installed but disabled").into(),
             },
             crate::GnomeExtensionStatus::Error(err) => CapabilityItem {
                 name: iris_i18n::t("Element auto-detection").into(),
                 state: CapabilityState::Unavailable,
-                detail: format!("GNOME Shell extension error: {err}"),
+                detail: iris_i18n::tf(
+                    "GNOME Shell extension error: {err}",
+                    &[("err", &err)],
+                ),
             },
             crate::GnomeExtensionStatus::Missing => CapabilityItem {
                 name: iris_i18n::t("Element auto-detection").into(),
                 state: CapabilityState::Unavailable,
-                detail: "GNOME Shell extension not installed; enable it in Settings → Advanced → Element Detection".into(),
+                detail: iris_i18n::t("GNOME Shell extension not installed; enable it in Settings → Advanced → Element Detection").into(),
             },
         },
         _ => CapabilityItem {
             name: iris_i18n::t("Element auto-detection").into(),
             state: CapabilityState::Unavailable,
-            detail: "manual selection only".into(),
+            detail: iris_i18n::t("manual selection only").into(),
         },
     };
     capabilities.push(element_item);
@@ -1354,39 +1380,39 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
         CompositorKind::Niri => CapabilityItem {
             name: iris_i18n::t("Pin auto-float & placement").into(),
             state: CapabilityState::Active,
-            detail: "Niri MoveWindowToFloating + MoveFloatingWindow".into(),
+            detail: iris_i18n::t("Niri MoveWindowToFloating + MoveFloatingWindow").into(),
         },
         CompositorKind::Hyprland => CapabilityItem {
             name: iris_i18n::t("Pin auto-float & placement").into(),
             state: CapabilityState::Active,
-            detail: "Hyprland windowrulev2 + movewindowpixel".into(),
+            detail: iris_i18n::t("Hyprland windowrulev2 + movewindowpixel").into(),
         },
         CompositorKind::Sway => CapabilityItem {
             name: iris_i18n::t("Pin auto-float & placement").into(),
             state: CapabilityState::Active,
-            detail: "Sway for_window + move position".into(),
+            detail: iris_i18n::t("Sway for_window + move position").into(),
         },
         CompositorKind::KWin => CapabilityItem {
             name: iris_i18n::t("Pin auto-float & placement").into(),
             state: CapabilityState::Active,
-            detail: "KWin keepAbove / skipTaskbar / frameGeometry".into(),
+            detail: iris_i18n::t("KWin keepAbove / skipTaskbar / frameGeometry").into(),
         },
         CompositorKind::Gnome => match crate::extension_status() {
             crate::GnomeExtensionStatus::Active => CapabilityItem {
                 name: iris_i18n::t("Pin auto-float & placement").into(),
                 state: CapabilityState::Active,
-                detail: "GNOME Shell extension window placement".into(),
+                detail: iris_i18n::t("GNOME Shell extension window placement").into(),
             },
             _ => CapabilityItem {
                 name: iris_i18n::t("Pin auto-float & placement").into(),
                 state: CapabilityState::Fallback,
-                detail: "compositor window rules required".into(),
+                detail: iris_i18n::t("compositor window rules required").into(),
             },
         },
         _ => CapabilityItem {
             name: iris_i18n::t("Pin auto-float & placement").into(),
             state: CapabilityState::Fallback,
-            detail: "compositor window rules required".into(),
+            detail: iris_i18n::t("compositor window rules required").into(),
         },
     };
     capabilities.push(pin_item);
@@ -1396,17 +1422,17 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
         None => CapabilityItem {
             name: iris_i18n::t("Overlay shortcut inhibition").into(),
             state: CapabilityState::Unavailable,
-            detail: "no Wayland connection".into(),
+            detail: iris_i18n::t("no Wayland connection").into(),
         },
         Some(g) if g.keyboard_shortcuts_inhibit => CapabilityItem {
             name: iris_i18n::t("Overlay shortcut inhibition").into(),
             state: CapabilityState::Active,
-            detail: "zwp_keyboard_shortcuts_inhibit_manager_v1".into(),
+            detail: iris_i18n::t("zwp_keyboard_shortcuts_inhibit_manager_v1").into(),
         },
         Some(_) => CapabilityItem {
             name: iris_i18n::t("Overlay shortcut inhibition").into(),
             state: CapabilityState::Unavailable,
-            detail: "not advertised by compositor".into(),
+            detail: iris_i18n::t("not advertised by compositor").into(),
         },
     };
     capabilities.push(inhibit_item);
@@ -1416,17 +1442,17 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
         Some(g) if g.ext_data_control => CapabilityItem {
             name: iris_i18n::t("Persistent clipboard").into(),
             state: CapabilityState::Active,
-            detail: "ext-data-control-v1 (wl-clipboard-rs)".into(),
+            detail: iris_i18n::t("ext-data-control-v1 (wl-clipboard-rs)").into(),
         },
         Some(g) if g.wlr_data_control => CapabilityItem {
             name: iris_i18n::t("Persistent clipboard").into(),
             state: CapabilityState::Active,
-            detail: "wlr-data-control-unstable-v1 (wl-clipboard-rs)".into(),
+            detail: iris_i18n::t("wlr-data-control-unstable-v1 (wl-clipboard-rs)").into(),
         },
         _ => CapabilityItem {
             name: iris_i18n::t("Persistent clipboard").into(),
             state: CapabilityState::Fallback,
-            detail: "arboard seat clipboard".into(),
+            detail: iris_i18n::t("arboard seat clipboard").into(),
         },
     };
     capabilities.push(clip_item);
@@ -1441,17 +1467,20 @@ pub fn collect_diagnostics() -> DesktopDiagnostics {
             CapabilityState::Fallback
         },
         detail: if desktop_ok {
-            "GlobalShortcuts Portal (.desktop installed) + Unix socket IPC".into()
+            iris_i18n::t("GlobalShortcuts Portal (.desktop installed) + Unix socket IPC").into()
         } else {
-            "Unix socket IPC only (.desktop missing for GlobalShortcuts)".into()
+            iris_i18n::t("Unix socket IPC only (.desktop missing for GlobalShortcuts)").into()
         },
     });
 
-    DesktopDiagnostics {
-        session_protocol,
+    SystemDiagnostics {
+        version: env!("CARGO_PKG_VERSION").into(),
+        platform: platform_label(),
+        session: session_protocol,
         compositor,
         detection_source,
         capabilities,
+        system_action: None,
     }
 }
 

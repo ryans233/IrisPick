@@ -79,8 +79,8 @@ pub fn cursor_position() -> Option<(i32, i32)> {
     wm::cursor_position()
 }
 
-/// Auto-detected compositor/WM and active enhancement capabilities.
-pub fn desktop_diagnostics() -> iris_config::DesktopDiagnostics {
+/// Auto-detected platform/session capabilities and active enhancements.
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
     wm::collect_diagnostics()
 }
 

@@ -14,7 +14,7 @@ pub mod settings_file;
 pub mod shot_shortcuts;
 pub mod tool_defaults;
 
-pub use diagnostics::{CapabilityItem, CapabilityState, DesktopDiagnostics};
+pub use diagnostics::{CapabilityItem, CapabilityState, SystemAction, SystemDiagnostics};
 pub use hotkeys::{
     Hotkey, HotkeyAction, HotkeySettings, Modifier, ModifierSide, key_display, parse_binding,
 };
