@@ -429,7 +429,22 @@ impl WindowOps for LinuxWindowOps {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         if is_wayland_window(window) {
-            crate::wm::spawn_pin_placement(window.title(), target_pos, topmost);
+            // Shell can list a 0×0 pin before Mutter has placed it. Its first
+            // layout would overwrite a move sent at that point.
+            let first_frame = if crate::is_gnome_session() {
+                wayland_surface(window)
+                    // Only the retained display can outlive this window on the worker.
+                    .filter(|(conn, _)| crate::wayland::window_connection().as_ref() == Some(conn))
+                    .map(|(conn, surface)| crate::wayland::FrameCallback::request(&conn, &surface))
+            } else {
+                None
+            };
+            crate::wm::spawn_pin_placement_when_ready(
+                window.title(),
+                target_pos,
+                topmost,
+                first_frame,
+            );
         }
     }
 

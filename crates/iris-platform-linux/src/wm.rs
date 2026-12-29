@@ -414,6 +414,15 @@ pub fn ensure_session_pin_rules() {
 /// Asynchronously auto-float, pin, and position a newly mapped pin window
 /// using the active compositor's native IPC.
 pub fn spawn_pin_placement(title: String, target_phys: Option<(f64, f64)>, topmost: bool) {
+    spawn_pin_placement_when_ready(title, target_phys, topmost, None);
+}
+
+pub(crate) fn spawn_pin_placement_when_ready(
+    title: String,
+    target_phys: Option<(f64, f64)>,
+    topmost: bool,
+    first_frame: Option<crate::wayland::FrameCallback>,
+) {
     let _ = std::thread::Builder::new()
         .name("iris-pin-place".into())
         .spawn(move || {
@@ -426,6 +435,13 @@ pub fn spawn_pin_placement(title: String, target_phys: Option<(f64, f64)>, topmo
             } else if let Some(sock) = sway_socket_path() {
                 place_sway_pin(&sock, &title, target);
             } else if is_kwin() || crate::gnome_extension::is_gnome_session() {
+                // Fully obscured surfaces may never receive a frame callback.
+                // Still try to place the pin if the compositor withholds it.
+                if let Some(frame) = first_frame
+                    && let Err(err) = frame.wait(crate::wayland::setup_deadline())
+                {
+                    log::debug!("first frame for {title}: {err}");
+                }
                 for _ in 0..20 {
                     match configure_pin(&title, target, topmost) {
                         PinUpdate::NotMapped => std::thread::sleep(Duration::from_millis(35)),
@@ -902,7 +918,7 @@ fn configure_pin(title: &str, target: Option<(i32, i32)>, topmost: bool) -> PinU
         if let Some((x, y)) = target
             && !crate::gnome_extension::move_pin_from_extension(id, x, y)
         {
-            log::debug!("GNOME could not place {title}");
+            return PinUpdate::NotMapped;
         }
         if crate::gnome_extension::set_pin_topmost_from_extension(id, topmost) {
             return PinUpdate::Applied;

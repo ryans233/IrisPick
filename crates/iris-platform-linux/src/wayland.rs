@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use wayland_backend::sys::client::Backend;
 use wayland_client::backend::WaylandError;
 use wayland_client::globals::{BindError, Global};
-use wayland_client::protocol::{wl_callback, wl_registry};
+use wayland_client::protocol::{wl_callback, wl_registry, wl_surface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use winit::event_loop::OwnedDisplayHandle;
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
@@ -191,6 +191,47 @@ pub(crate) fn dispatch_before<S>(
     Ok(())
 }
 
+/// Register on the window thread, then wait on a separate queue so the host
+/// can submit the buffer that commits the frame request.
+pub(crate) struct FrameCallback {
+    queue: EventQueue<SyncDone>,
+    callback: wl_callback::WlCallback,
+}
+
+impl FrameCallback {
+    pub(crate) fn request(conn: &Connection, surface: &wl_surface::WlSurface) -> Self {
+        let queue = conn.new_event_queue();
+        let callback = surface.frame(&queue.handle(), ());
+        Self { queue, callback }
+    }
+
+    pub(crate) fn wait(mut self, deadline: Instant) -> Result<(), String> {
+        wait_for_callback(&mut self.queue, deadline)
+    }
+}
+
+impl Drop for FrameCallback {
+    fn drop(&mut self) {
+        // A surface closed before its first commit may never send done.
+        if self.callback.is_alive()
+            && let Some(backend) = self.callback.backend().upgrade()
+        {
+            let _ = backend.destroy_object(&self.callback.id());
+        }
+    }
+}
+
+fn wait_for_callback(queue: &mut EventQueue<SyncDone>, deadline: Instant) -> Result<(), String> {
+    let mut done = SyncDone::default();
+    while !done.0 {
+        if Instant::now() >= deadline {
+            return Err("Wayland sync timed out".into());
+        }
+        dispatch_before(queue, &mut done, deadline)?;
+    }
+    Ok(())
+}
+
 /// Implement display.sync on a separate queue so registry setup, output
 /// discovery and capture use the same absolute deadline without a timer thread.
 pub(crate) fn roundtrip<S>(
@@ -199,15 +240,9 @@ pub(crate) fn roundtrip<S>(
     state: &mut S,
     deadline: Instant,
 ) -> Result<(), String> {
-    let mut callbacks = conn.new_event_queue::<SyncDone>();
-    let mut done = SyncDone::default();
+    let mut callbacks = conn.new_event_queue();
     conn.display().sync(&callbacks.handle(), ());
-    while !done.0 {
-        if Instant::now() >= deadline {
-            return Err("Wayland sync timed out".into());
-        }
-        dispatch_before(&mut callbacks, &mut done, deadline)?;
-    }
+    wait_for_callback(&mut callbacks, deadline)?;
     queue
         .dispatch_pending(state)
         .map(|_| ())
@@ -362,6 +397,47 @@ mod tests {
         assert!(inherited_socket_id(OsStr::new(&file.as_raw_fd().to_string())).is_err());
         let (fd, _peer) = UnixStream::pair().unwrap();
         assert!(inherited_socket_id(OsStr::new(&fd.as_raw_fd().to_string())).is_ok());
+    }
+
+    #[test]
+    fn restored_pins_wait_for_their_own_frame_and_drop_timed_out_callbacks() {
+        use std::io::Write;
+        use wayland_client::protocol::wl_compositor;
+
+        struct Surfaces;
+        wayland_client::delegate_noop!(Surfaces: ignore wl_registry::WlRegistry);
+        wayland_client::delegate_noop!(Surfaces: ignore wl_compositor::WlCompositor);
+        wayland_client::delegate_noop!(Surfaces: ignore wl_surface::WlSurface);
+
+        let (socket, mut peer) = UnixStream::pair().unwrap();
+        let conn = Connection::from_socket(socket).unwrap();
+        let queue = conn.new_event_queue::<Surfaces>();
+        let qh = queue.handle();
+        let registry = conn.display().get_registry(&qh, ());
+        let compositor: wl_compositor::WlCompositor = registry.bind(1, 1, &qh, ());
+        let first = compositor.create_surface(&qh, ());
+        let second = compositor.create_surface(&qh, ());
+        let hidden = FrameCallback::request(&conn, &first);
+        let shown = FrameCallback::request(&conn, &second);
+        let pending = hidden.callback.clone();
+        conn.flush().unwrap();
+
+        // Only the second of two restored pins receives wl_callback.done.
+        let done = [shown.callback.id().protocol_id(), 12 << 16, 42];
+        peer.write_all(
+            &done
+                .into_iter()
+                .flat_map(u32::to_ne_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        shown.wait(setup_deadline()).unwrap();
+        assert!(pending.is_alive());
+        assert_eq!(
+            hidden.wait(Instant::now()).unwrap_err(),
+            "Wayland sync timed out"
+        );
+        assert!(!pending.is_alive());
     }
 
     #[test]
