@@ -475,11 +475,11 @@ impl OverlaySession {
             ocr.clone(),
             host,
         )?;
-        let shared = frame.shared.is_some();
+        let can_recapture = frame.shared.as_ref().is_some_and(|s| s.allows_recapture());
         if let Err(error) = state.attach(&mut frame) {
             // Import consumes the shared handle. Other failures (e.g. window
             // placement or size) must not start another capture or picker.
-            if !shared || frame.shared.is_some() || !frame.bytes.is_empty() {
+            if !can_recapture || frame.shared.is_some() || !frame.bytes.is_empty() {
                 return Err(error);
             }
             log::warn!("shared frame import failed ({error}), retrying with CPU pixels");

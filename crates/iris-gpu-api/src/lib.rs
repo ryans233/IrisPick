@@ -5,9 +5,8 @@
 #[cfg(feature = "wgpu")]
 use iris_core::frame::SharedTexture;
 
-/// A producer may still have the original pixels when GPU import fails.
-/// Returning them lets the renderer use its normal upload path without
-/// requesting a second screenshot.
+/// A producer can supply compatible CPU pixels when GPU import fails.
+/// This lets the renderer upload them without starting another capture session.
 #[cfg(feature = "wgpu")]
 pub enum ImportedFrame {
     Texture(wgpu::Texture),

@@ -91,6 +91,7 @@ pub struct SharedTexture {
     /// Pixel layout after import. Platform importers normalize native
     /// formats to BGRA8 sRGB or FP16 scRGB before returning a texture.
     format: FrameFormat,
+    allow_recapture: bool,
 }
 
 impl SharedTexture {
@@ -99,7 +100,23 @@ impl SharedTexture {
     /// `raw` must be a handle owned by the caller and valid for `close`.
     pub unsafe fn from_raw(raw: isize, close: unsafe fn(isize), format: FrameFormat) -> Self {
         debug_assert!(raw != 0);
-        Self { raw, close, format }
+        Self {
+            raw,
+            close,
+            format,
+            allow_recapture: true,
+        }
+    }
+
+    /// Restrict fallback to the producer's current authorization. A failed
+    /// import must end this request if the producer cannot supply CPU pixels.
+    pub fn without_recapture(mut self) -> Self {
+        self.allow_recapture = false;
+        self
+    }
+
+    pub fn allows_recapture(&self) -> bool {
+        self.allow_recapture
     }
 
     pub fn raw(&self) -> isize {
@@ -281,6 +298,9 @@ mod tests {
 
         let shared = unsafe { SharedTexture::from_raw(7, close, FrameFormat::Bgra8Srgb) };
         assert_eq!(shared.raw(), 7);
+        assert!(shared.allows_recapture());
+        let shared = shared.without_recapture();
+        assert!(!shared.allows_recapture());
         drop(shared);
         assert_eq!(CLOSED.load(Ordering::SeqCst), 1);
     }

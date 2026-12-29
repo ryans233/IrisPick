@@ -1249,6 +1249,7 @@ impl Resident {
         target: &MonitorInfo,
         owner: Option<isize>,
     ) -> bool {
+        let can_recapture = frame.shared.as_ref().is_none_or(|s| s.allows_recapture());
         if let Some(session) = prepared.as_mut() {
             match session.attach(&mut frame) {
                 Ok(()) => {
@@ -1265,6 +1266,10 @@ impl Resident {
         drop(prepared);
         // A failed shared import consumes the handle and leaves no CPU pixels.
         if frame.shared.is_none() && frame.bytes.is_empty() {
+            if !can_recapture {
+                log::error!("capture session ended without a usable frame");
+                return false;
+            }
             if backend.capture.interactive_capture() {
                 self.start_interactive_capture(
                     backend.clone(),

@@ -2268,7 +2268,7 @@ fn upload_textures(
         match importer.import(&gpu.device, &gpu.queue, shared, frame.width, frame.height)? {
             iris_gpu_api::ImportedFrame::Texture(texture) => Some(texture),
             iris_gpu_api::ImportedFrame::CpuFallback { bytes, reason } => {
-                log::warn!("Shared import failed ({reason}), uploading the original frame");
+                log::warn!("Shared import failed ({reason}), uploading CPU pixels");
                 frame.bytes = bytes;
                 None
             }
