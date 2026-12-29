@@ -55,7 +55,7 @@ IrisPick 会自动检测当前运行的合成器/WM，并启用对应的原生�
 | **KWin (KDE)** | `ScreenShot2` → Portal | Portal 回退 | KWin 脚本光标 | 当前桌面/活动窗口 | `keepAbove` / 移动 |
 | **其他 Wayland** | `xdg-desktop-portal` | CPU 回退 | 主屏幕 | 手动框选 | 依赖用户窗口规则 |
 
-- **仅支持 Wayland：** 不支持纯 X11 会话。经 portal 抓屏需要带 GStreamer PipeWire 插件的 `gst-launch-1.0`；全局快捷键需要 `GlobalShortcuts` portal 后端（GNOME、KDE Plasma），其他合成器请在合成器配置中绑定按键。详见 [docs/linux.md](docs/linux.md)。
+- **仅支持 Wayland：** 不支持纯 X11 会话。portal ScreenCast 抓屏使用原生 PipeWire（GStreamer `pipewiresrc` 仅作兜底）；全局快捷键需要 `GlobalShortcuts` portal 后端（GNOME、KDE Plasma），其他合成器请在合成器配置中绑定按键。详见 [docs/linux.md](docs/linux.md)。
 - **NixOS（Home Manager）：** 引入 `inputs.irispick.homeManagerModules.default` 并设置 `services.irispick.enable = true;`，即可安装自包含包（内置 PP-OCRv6 模型、`.desktop` 和图标）并在 `graphical-session.target` 下常驻用户态 `systemd` 服务。
 - **Arch Linux（AUR / `makepkg`）：** 执行 `cd packaging/aur && makepkg -si`，然后启用用户服务 `systemctl --user enable --now irispick.service`。
 - **快捷键触发：** 在 WM 配置中绑定 `irispick`（通过 `$XDG_RUNTIME_DIR/irispick.sock` 热唤醒守护进程），或向 socket 发送 `pin-clipboard` / `restore-pin` / `toggle-pins` / `settings`。各 WM 配置片段见 [docs/linux.md](docs/linux.md)。

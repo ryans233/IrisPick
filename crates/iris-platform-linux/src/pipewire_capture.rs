@@ -1,32 +1,62 @@
-//! Native PipeWire consumer for HDR `xdg-desktop-portal` ScreenCast streams.
+//! Native PipeWire consumer for `xdg-desktop-portal` ScreenCast streams.
 //!
 //! GStreamer's `pipewiresrc` only negotiates SDR BGRx/BGRA buffers, so GNOME's
 //! PQ/BT.2020 formats (`xBGR_210LE`) are unreachable through `gst-launch`.
-//! This module connects directly to the portal's PipeWire remote, requests
-//! `xBGR_210LE` DMA-BUF frames (linear modifier) with BT.2020 primaries + PQ
-//! transfer, and converts the first frame into linear scRGB FP16 for the
-//! shared tone-map pipeline. Mutter's shared-memory ScreenCast path ignores
-//! the negotiated format and writes 8-bit ARGB32, so DMA-BUF is required.
+//! This module connects directly to the portal's PipeWire remote:
+//! - HDR requests `xBGR_210LE` DMA-BUF frames (linear modifier) with BT.2020
+//!   primaries + PQ transfer, converting the first frame into linear scRGB
+//!   FP16 for the shared tone-map pipeline. Mutter's shared-memory ScreenCast
+//!   path ignores the negotiated format and writes 8-bit ARGB32, so DMA-BUF is
+//!   required for HDR.
+//! - SDR requests 8-bit `BGRx`/`BGRA`/`RGBx`/`RGBA` frames and converts the
+//!   first frame directly into packed BGRA8 without `gst-launch`, PNG encode
+//!   or a second whole-frame copy.
 
 use std::cell::RefCell;
 use std::io::Cursor;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use half::f16;
 use iris_core::frame::{CapturedFrame, FrameFormat, MonitorInfo};
 use pipewire as pw;
 use pw::spa;
+use spa::param::video::VideoFormat;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 const SCRGB_NITS_PER_UNIT: f32 = 80.0;
 const PQ_MAX_NITS: f32 = 10_000.0;
 
+static PQ_LUT: LazyLock<[f32; 1024]> = LazyLock::new(|| {
+    let mut lut = [0f32; 1024];
+    for (code, slot) in lut.iter_mut().enumerate() {
+        *slot = pq_eotf(code as f32 / 1023.0);
+    }
+    lut
+});
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaptureMode {
+    Hdr,
+    Sdr,
+}
+
+impl CaptureMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Hdr => "HDR",
+            Self::Sdr => "SDR",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct FormatInfo {
     width: u32,
     height: u32,
+    format: VideoFormat,
 }
 
 struct RawFrame {
@@ -50,27 +80,50 @@ pub(crate) fn capture_hdr_frame(
     node_id: u32,
     monitor: &MonitorInfo,
 ) -> Result<CapturedFrame, String> {
-    let format = capture_raw_frame(fd, node_id, CAPTURE_TIMEOUT)?;
-    let bytes = pq_xbgr210_to_scrgb_f16(&format.data, format.width, format.height, format.stride)?;
-    let stride = format.width as usize * 8;
+    let raw = capture_raw_frame(fd, node_id, CAPTURE_TIMEOUT, CaptureMode::Hdr)?;
     let color_state = monitor
         .hdr
         .filter(|h| h.pq_bt2020)
         .map(|h| h.color_state())
         .unwrap_or_else(|| FrameFormat::Rgba16FloatScRgb.default_color_state());
     Ok(CapturedFrame {
-        width: format.width,
-        height: format.height,
-        stride,
+        width: raw.width,
+        height: raw.height,
+        stride: raw.stride,
         format: FrameFormat::Rgba16FloatScRgb,
-        bytes: bytes.into(),
+        bytes: raw.data.into(),
         shared: None,
         monitor: monitor.clone(),
         color_state,
     })
 }
 
-fn capture_raw_frame(fd: OwnedFd, node_id: u32, timeout: Duration) -> Result<RawFrame, String> {
+/// Capture one SDR frame from a portal ScreenCast PipeWire node, converting
+/// directly into packed BGRA8 without `gst-launch` or PNG round-trips.
+pub(crate) fn capture_sdr_frame(
+    fd: OwnedFd,
+    node_id: u32,
+    monitor: &MonitorInfo,
+) -> Result<CapturedFrame, String> {
+    let raw = capture_raw_frame(fd, node_id, CAPTURE_TIMEOUT, CaptureMode::Sdr)?;
+    Ok(CapturedFrame {
+        width: raw.width,
+        height: raw.height,
+        stride: raw.stride,
+        format: FrameFormat::Bgra8Srgb,
+        bytes: raw.data.into(),
+        shared: None,
+        monitor: monitor.clone(),
+        color_state: FrameFormat::Bgra8Srgb.default_color_state(),
+    })
+}
+
+fn capture_raw_frame(
+    fd: OwnedFd,
+    node_id: u32,
+    timeout: Duration,
+    mode: CaptureMode,
+) -> Result<RawFrame, String> {
     pw::init();
     let mainloop =
         pw::main_loop::MainLoopRc::new(None).map_err(|e| format!("PipeWire loop: {e}"))?;
@@ -79,9 +132,13 @@ fn capture_raw_frame(fd: OwnedFd, node_id: u32, timeout: Duration) -> Result<Raw
     let core = context
         .connect_fd_rc(fd, None)
         .map_err(|e| format!("PipeWire connect_fd: {e}"))?;
+    let stream_name = match mode {
+        CaptureMode::Hdr => "irispick-hdr-capture",
+        CaptureMode::Sdr => "irispick-sdr-capture",
+    };
     let stream = pw::stream::StreamRc::new(
         core,
-        "irispick-hdr-capture",
+        stream_name,
         pw::properties::properties! {
             *pw::keys::MEDIA_TYPE => "Video",
             *pw::keys::MEDIA_CATEGORY => "Capture",
@@ -143,24 +200,35 @@ fn capture_raw_frame(fd: OwnedFd, node_id: u32, timeout: Duration) -> Result<Raw
                 let transfer = info.transfer_function();
                 let modifier = info.modifier();
                 log::debug!(
-                    "PipeWire HDR negotiated format={:?} {}x{} primaries={} transfer={} modifier=0x{modifier:016x}",
+                    "PipeWire {} negotiated format={:?} {}x{} primaries={} transfer={} modifier=0x{modifier:016x}",
+                    mode.label(),
                     format,
                     size.width,
                     size.height,
                     primaries,
                     transfer
                 );
-                let expected_primaries = pw::spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020;
-                let expected_transfer = pw::spa::sys::SPA_VIDEO_TRANSFER_SMPTE2084;
-                if format != spa::param::video::VideoFormat::xBGR_210LE
-                    || primaries != expected_primaries
-                    || transfer != expected_transfer
-                    || modifier != 0
-                {
+                let accepted = match mode {
+                    CaptureMode::Hdr => {
+                        format == VideoFormat::xBGR_210LE
+                            && primaries == pw::spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020
+                            && transfer == pw::spa::sys::SPA_VIDEO_TRANSFER_SMPTE2084
+                            && modifier == 0
+                    }
+                    CaptureMode::Sdr => {
+                        (format == VideoFormat::BGRx
+                            || format == VideoFormat::BGRA
+                            || format == VideoFormat::RGBx
+                            || format == VideoFormat::RGBA)
+                            && modifier == 0
+                    }
+                };
+                if !accepted {
                     let mut st = state_param.borrow_mut();
                     if !st.done {
                         st.error = Some(format!(
-                            "unexpected PipeWire HDR format {format:?} primaries={primaries} transfer={transfer} modifier=0x{modifier:016x}"
+                            "unexpected PipeWire {} format {format:?} primaries={primaries} transfer={transfer} modifier=0x{modifier:016x}",
+                            mode.label()
                         ));
                         st.done = true;
                         drop(st);
@@ -171,7 +239,10 @@ fn capture_raw_frame(fd: OwnedFd, node_id: u32, timeout: Duration) -> Result<Raw
                 if size.width == 0 || size.height == 0 {
                     let mut st = state_param.borrow_mut();
                     if !st.done {
-                        st.error = Some("PipeWire HDR format has zero size".into());
+                        st.error = Some(format!(
+                            "PipeWire {} format has zero size",
+                            mode.label()
+                        ));
                         st.done = true;
                         drop(st);
                         ml_param.quit();
@@ -183,11 +254,12 @@ fn capture_raw_frame(fd: OwnedFd, node_id: u32, timeout: Duration) -> Result<Raw
                     st.format = Some(FormatInfo {
                         width: size.width,
                         height: size.height,
+                        format,
                     });
                 }
             })
             .process(move |stream, _| {
-                let quit = process_frame(stream, &state_process);
+                let quit = process_frame(stream, &state_process, mode);
                 if quit {
                     ml_process.quit();
                 }
@@ -201,7 +273,10 @@ fn capture_raw_frame(fd: OwnedFd, node_id: u32, timeout: Duration) -> Result<Raw
     let timer = mainloop.loop_().add_timer(move |_| {
         let mut st = timer_state.borrow_mut();
         if !st.done {
-            st.error = Some(format!("PipeWire HDR capture timed out after {timeout:?}"));
+            st.error = Some(format!(
+                "PipeWire {} capture timed out after {timeout:?}",
+                mode.label()
+            ));
             st.done = true;
             drop(st);
             timer_ml.quit();
@@ -212,15 +287,22 @@ fn capture_raw_frame(fd: OwnedFd, node_id: u32, timeout: Duration) -> Result<Raw
         .into_result()
         .map_err(|e| format!("PipeWire capture timer: {e:?}"))?;
 
-    let params_obj = format_object();
-    let values: Vec<u8> =
-        pw::spa::pod::serialize::PodSerializer::serialize(Cursor::new(Vec::new()), &params_obj)
-            .map_err(|e| format!("serialize PipeWire format: {e}"))?
-            .0
-            .into_inner();
-    let pod = spa::pod::Pod::from_bytes(&values)
-        .ok_or_else(|| "invalid serialized PipeWire format".to_string())?;
-    let mut params = [pod];
+    let mut serialized = Vec::new();
+    for params_obj in format_objects(mode) {
+        let values =
+            pw::spa::pod::serialize::PodSerializer::serialize(Cursor::new(Vec::new()), &params_obj)
+                .map_err(|e| format!("serialize PipeWire format: {e}"))?
+                .0
+                .into_inner();
+        serialized.push(values);
+    }
+    let mut params: Vec<&spa::pod::Pod> = serialized
+        .iter()
+        .map(|values| {
+            spa::pod::Pod::from_bytes(values)
+                .ok_or_else(|| "invalid serialized PipeWire format".to_string())
+        })
+        .collect::<Result<_, _>>()?;
 
     stream
         .connect(
@@ -240,18 +322,13 @@ fn capture_raw_frame(fd: OwnedFd, node_id: u32, timeout: Duration) -> Result<Raw
     let raw = st
         .frame
         .take()
-        .ok_or_else(|| "PipeWire HDR stream produced no frame".to_string())?;
+        .ok_or_else(|| format!("PipeWire {} stream produced no frame", mode.label()))?;
     drop(st);
     Ok(raw)
 }
 
-fn format_object() -> pw::spa::pod::Value {
-    let primaries = pw::spa::pod::Value::Id(spa::utils::Id(
-        pw::spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020,
-    ));
-    let transfer =
-        pw::spa::pod::Value::Id(spa::utils::Id(pw::spa::sys::SPA_VIDEO_TRANSFER_SMPTE2084));
-    let modifier = spa::pod::Property {
+fn linear_modifier_property() -> spa::pod::Property {
+    spa::pod::Property {
         key: spa::param::format::FormatProperties::VideoModifier.as_raw(),
         flags: spa::pod::PropertyFlags::MANDATORY | spa::pod::PropertyFlags::DONT_FIXATE,
         value: spa::pod::Value::Choice(spa::pod::ChoiceValue::Long(spa::utils::Choice(
@@ -261,39 +338,110 @@ fn format_object() -> pw::spa::pod::Value {
                 alternatives: vec![0],
             },
         ))),
-    };
-    let obj = spa::pod::object!(
-        spa::utils::SpaTypes::ObjectParamFormat,
-        spa::param::ParamType::EnumFormat,
-        spa::pod::property!(
-            spa::param::format::FormatProperties::MediaType,
-            Id,
-            spa::param::format::MediaType::Video
-        ),
-        spa::pod::property!(
-            spa::param::format::FormatProperties::MediaSubtype,
-            Id,
-            spa::param::format::MediaSubtype::Raw
-        ),
-        spa::pod::property!(
-            spa::param::format::FormatProperties::VideoFormat,
-            Id,
-            spa::param::video::VideoFormat::xBGR_210LE
-        ),
-        spa::pod::property!(
-            spa::param::format::FormatProperties::VideoColorPrimaries,
-            primaries
-        ),
-        spa::pod::property!(
-            spa::param::format::FormatProperties::VideoTransferFunction,
-            transfer
-        ),
-        modifier,
-    );
-    spa::pod::Value::Object(obj)
+    }
 }
 
-fn process_frame(stream: &pw::stream::Stream, state: &Rc<RefCell<CaptureState>>) -> bool {
+fn format_objects(mode: CaptureMode) -> Vec<pw::spa::pod::Value> {
+    match mode {
+        CaptureMode::Hdr => {
+            let primaries = pw::spa::pod::Value::Id(spa::utils::Id(
+                pw::spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020,
+            ));
+            let transfer =
+                pw::spa::pod::Value::Id(spa::utils::Id(pw::spa::sys::SPA_VIDEO_TRANSFER_SMPTE2084));
+            let obj = spa::pod::object!(
+                spa::utils::SpaTypes::ObjectParamFormat,
+                spa::param::ParamType::EnumFormat,
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::MediaType,
+                    Id,
+                    spa::param::format::MediaType::Video
+                ),
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::MediaSubtype,
+                    Id,
+                    spa::param::format::MediaSubtype::Raw
+                ),
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::VideoFormat,
+                    Id,
+                    VideoFormat::xBGR_210LE
+                ),
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::VideoColorPrimaries,
+                    primaries
+                ),
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::VideoTransferFunction,
+                    transfer
+                ),
+                linear_modifier_property(),
+            );
+            vec![spa::pod::Value::Object(obj)]
+        }
+        CaptureMode::Sdr => {
+            let shm = spa::pod::object!(
+                spa::utils::SpaTypes::ObjectParamFormat,
+                spa::param::ParamType::EnumFormat,
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::MediaType,
+                    Id,
+                    spa::param::format::MediaType::Video
+                ),
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::MediaSubtype,
+                    Id,
+                    spa::param::format::MediaSubtype::Raw
+                ),
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::VideoFormat,
+                    Choice,
+                    Enum,
+                    Id,
+                    VideoFormat::BGRx,
+                    VideoFormat::BGRA,
+                    VideoFormat::RGBx,
+                    VideoFormat::RGBA
+                ),
+            );
+            let dmabuf = spa::pod::object!(
+                spa::utils::SpaTypes::ObjectParamFormat,
+                spa::param::ParamType::EnumFormat,
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::MediaType,
+                    Id,
+                    spa::param::format::MediaType::Video
+                ),
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::MediaSubtype,
+                    Id,
+                    spa::param::format::MediaSubtype::Raw
+                ),
+                spa::pod::property!(
+                    spa::param::format::FormatProperties::VideoFormat,
+                    Choice,
+                    Enum,
+                    Id,
+                    VideoFormat::BGRx,
+                    VideoFormat::BGRA,
+                    VideoFormat::RGBx,
+                    VideoFormat::RGBA
+                ),
+                linear_modifier_property(),
+            );
+            vec![
+                spa::pod::Value::Object(shm),
+                spa::pod::Value::Object(dmabuf),
+            ]
+        }
+    }
+}
+
+fn process_frame(
+    stream: &pw::stream::Stream,
+    state: &Rc<RefCell<CaptureState>>,
+    mode: CaptureMode,
+) -> bool {
     let mut st = state.borrow_mut();
     if st.done {
         return false;
@@ -306,20 +454,21 @@ fn process_frame(stream: &pw::stream::Stream, state: &Rc<RefCell<CaptureState>>)
     };
     let datas = buffer.datas_mut();
     let Some(data) = datas.first_mut() else {
-        let _ = format;
         return false;
     };
     let offset = data.chunk().offset() as usize;
     let stride = data.chunk().stride();
     let width = format.width as usize;
     let height = format.height as usize;
-    let row_bytes = width * 4;
     let data_type = data.type_();
-    let packed = if data_type == spa::buffer::DataType::DmaBuf {
+    let converted = if data_type == spa::buffer::DataType::DmaBuf {
         let fd = data.fd();
         let maxsize = data.as_raw().maxsize as usize;
         if maxsize == 0 {
-            return fail(&mut st, "PipeWire HDR DMA-BUF has zero size");
+            return fail(
+                &mut st,
+                &format!("PipeWire {} DMA-BUF has zero size", mode.label()),
+            );
         }
         let mapped = unsafe {
             libc::mmap(
@@ -332,51 +481,78 @@ fn process_frame(stream: &pw::stream::Stream, state: &Rc<RefCell<CaptureState>>)
             )
         };
         if mapped == libc::MAP_FAILED {
-            return fail(&mut st, "PipeWire HDR DMA-BUF mmap failed");
+            return fail(
+                &mut st,
+                &format!("PipeWire {} DMA-BUF mmap failed", mode.label()),
+            );
         }
         let bytes = unsafe { std::slice::from_raw_parts(mapped.cast::<u8>(), maxsize) };
-        let result = pack_rows(bytes, offset, stride, width, height);
+        let result = convert_frame(bytes, offset, stride, width, height, format.format, mode);
         unsafe {
             libc::munmap(mapped, maxsize);
         }
-        match result {
-            Ok(packed) => packed,
-            Err(err) => return fail(&mut st, &err),
-        }
+        result
     } else if data_type == spa::buffer::DataType::MemFd
         || data_type == spa::buffer::DataType::MemPtr
     {
         let Some(bytes) = data.data() else {
-            return fail(&mut st, "PipeWire HDR buffer has no mapped data");
+            return fail(
+                &mut st,
+                &format!("PipeWire {} buffer has no mapped data", mode.label()),
+            );
         };
-        match pack_rows(bytes, offset, stride, width, height) {
-            Ok(packed) => packed,
-            Err(err) => return fail(&mut st, &err),
-        }
+        convert_frame(bytes, offset, stride, width, height, format.format, mode)
     } else {
-        return fail(&mut st, "unsupported PipeWire HDR buffer type");
+        return fail(
+            &mut st,
+            &format!("unsupported PipeWire {} buffer type", mode.label()),
+        );
     };
     drop(buffer);
-    st.frame = Some(RawFrame {
-        width: format.width,
-        height: format.height,
-        stride: row_bytes,
-        data: packed,
-    });
-    st.done = true;
-    true
+    match converted {
+        Ok(output) => {
+            let stride = width * if mode == CaptureMode::Hdr { 8 } else { 4 };
+            st.frame = Some(RawFrame {
+                width: format.width,
+                height: format.height,
+                stride,
+                data: output,
+            });
+            st.done = true;
+            true
+        }
+        Err(err) => fail(&mut st, &err),
+    }
 }
 
-fn pack_rows(
+fn convert_frame(
     bytes: &[u8],
     offset: usize,
     stride: i32,
     width: usize,
     height: usize,
+    format: VideoFormat,
+    mode: CaptureMode,
 ) -> Result<Vec<u8>, String> {
-    let Some(row_bytes) = width.checked_mul(4) else {
-        return Err("PipeWire HDR row size overflow".into());
-    };
+    match mode {
+        CaptureMode::Hdr => convert_hdr_rows(bytes, offset, stride, width, height),
+        CaptureMode::Sdr => convert_sdr_rows(bytes, offset, stride, width, height, format),
+    }
+}
+
+fn row_layout(
+    bytes_len: usize,
+    offset: usize,
+    stride: i32,
+    width: usize,
+    height: usize,
+) -> Result<(usize, usize), String> {
+    if width == 0 || height == 0 {
+        return Err("PipeWire frame has zero size".into());
+    }
+    let row_bytes = width
+        .checked_mul(4)
+        .ok_or_else(|| "PipeWire row size overflow".to_string())?;
     let src_stride = if stride == 0 {
         row_bytes
     } else {
@@ -384,33 +560,22 @@ fn pack_rows(
     };
     if src_stride < row_bytes {
         return Err(format!(
-            "PipeWire HDR stride {stride} shorter than row {row_bytes}"
+            "PipeWire stride {stride} shorter than row {row_bytes}"
         ));
     }
-    let Some(plen) = row_bytes.checked_mul(height) else {
-        return Err("PipeWire HDR frame size overflow".into());
-    };
-    let Some(last_row_end) = offset
+    if offset > bytes_len {
+        return Err("PipeWire buffer offset past end".into());
+    }
+    let last_row_end = offset
         .checked_add(src_stride.saturating_mul(height.saturating_sub(1)))
         .and_then(|v| v.checked_add(row_bytes))
-    else {
-        return Err("PipeWire HDR buffer offset overflow".into());
-    };
-    if last_row_end > bytes.len() {
+        .ok_or_else(|| "PipeWire buffer offset overflow".to_string())?;
+    if last_row_end > bytes_len {
         return Err(format!(
-            "PipeWire HDR buffer too small: need {last_row_end}, have {}",
-            bytes.len()
+            "PipeWire buffer too small: need {last_row_end}, have {bytes_len}"
         ));
     }
-    let mut packed = vec![0u8; plen];
-    for y in 0..height {
-        let src_y = if stride < 0 { height - 1 - y } else { y };
-        let src_start = offset + src_y * src_stride;
-        let dst_start = y * row_bytes;
-        packed[dst_start..dst_start + row_bytes]
-            .copy_from_slice(&bytes[src_start..src_start + row_bytes]);
-    }
-    Ok(packed)
+    Ok((row_bytes, src_stride))
 }
 
 fn fail(st: &mut CaptureState, err: &str) -> bool {
@@ -437,43 +602,28 @@ fn pq_eotf(signal: f32) -> f32 {
     (num / den).powf(1.0 / M1)
 }
 
-/// Convert packed BT.2020/PQ `xBGR_210LE` pixels into linear scRGB RGBA16F.
-fn pq_xbgr210_to_scrgb_f16(
-    raw: &[u8],
-    width: u32,
-    height: u32,
-    stride: usize,
+/// Convert packed BT.2020/PQ `xBGR_210LE` rows into linear scRGB RGBA16F in a
+/// single pass from the source buffer with signed stride support.
+fn convert_hdr_rows(
+    bytes: &[u8],
+    offset: usize,
+    stride: i32,
+    width: usize,
+    height: usize,
 ) -> Result<Vec<u8>, String> {
-    let row_bytes = width as usize * 4;
-    if width == 0 || height == 0 {
-        return Err("PipeWire HDR frame has zero size".into());
-    }
-    if stride < row_bytes {
-        return Err(format!(
-            "PipeWire HDR stride {stride} shorter than row {row_bytes}"
-        ));
-    }
-    let needed = stride
-        .checked_mul((height as usize).saturating_sub(1))
-        .and_then(|v| v.checked_add(row_bytes))
+    let (row_bytes, src_stride) = row_layout(bytes.len(), offset, stride, width, height)?;
+    let out_len = width
+        .checked_mul(height)
+        .and_then(|px| px.checked_mul(8))
         .ok_or_else(|| "PipeWire HDR frame size overflow".to_string())?;
-    if raw.len() < needed {
-        return Err(format!(
-            "PipeWire HDR frame too small: need {needed}, have {}",
-            raw.len()
-        ));
-    }
-
-    let mut pq_lut = [0f32; 1024];
-    for (code, slot) in pq_lut.iter_mut().enumerate() {
-        *slot = pq_eotf(code as f32 / 1023.0);
-    }
-
-    let mut out = vec![0u8; width as usize * height as usize * 8];
+    let mut out = vec![0u8; out_len];
+    let pq_lut = &*PQ_LUT;
     let scale = PQ_MAX_NITS / SCRGB_NITS_PER_UNIT;
-    for y in 0..height as usize {
-        let src_row = &raw[y * stride..y * stride + row_bytes];
-        let dst_row = &mut out[y * width as usize * 8..(y + 1) * width as usize * 8];
+    for y in 0..height {
+        let src_y = if stride < 0 { height - 1 - y } else { y };
+        let src_start = offset + src_y * src_stride;
+        let src_row = &bytes[src_start..src_start + row_bytes];
+        let dst_row = &mut out[y * width * 8..(y + 1) * width * 8];
         for (px_in, px_out) in src_row
             .as_chunks::<4>()
             .0
@@ -499,6 +649,63 @@ fn pq_xbgr210_to_scrgb_f16(
         }
     }
     Ok(out)
+}
+
+/// Convert 8-bit SDR PipeWire rows to packed BGRA8 with opaque alpha.
+fn convert_sdr_rows(
+    bytes: &[u8],
+    offset: usize,
+    stride: i32,
+    width: usize,
+    height: usize,
+    format: VideoFormat,
+) -> Result<Vec<u8>, String> {
+    let is_rgba = format == VideoFormat::RGBx || format == VideoFormat::RGBA;
+    let is_bgra = format == VideoFormat::BGRx || format == VideoFormat::BGRA;
+    if !is_rgba && !is_bgra {
+        return Err(format!("unsupported PipeWire SDR format {format:?}"));
+    }
+    let (row_bytes, src_stride) = row_layout(bytes.len(), offset, stride, width, height)?;
+    let out_len = row_bytes
+        .checked_mul(height)
+        .ok_or_else(|| "PipeWire SDR frame size overflow".to_string())?;
+    let mut out = vec![0u8; out_len];
+    for y in 0..height {
+        let src_y = if stride < 0 { height - 1 - y } else { y };
+        let src_start = offset + src_y * src_stride;
+        let src_row = &bytes[src_start..src_start + row_bytes];
+        let dst_row = &mut out[y * row_bytes..(y + 1) * row_bytes];
+        if is_rgba {
+            for (src, dst) in src_row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+            {
+                dst[0] = src[2];
+                dst[1] = src[1];
+                dst[2] = src[0];
+                dst[3] = 0xFF;
+            }
+        } else {
+            dst_row.copy_from_slice(src_row);
+            for px in dst_row.as_chunks_mut::<4>().0 {
+                px[3] = 0xFF;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Convert packed BT.2020/PQ `xBGR_210LE` pixels into linear scRGB RGBA16F.
+#[cfg(test)]
+fn pq_xbgr210_to_scrgb_f16(
+    raw: &[u8],
+    width: u32,
+    height: u32,
+    stride: usize,
+) -> Result<Vec<u8>, String> {
+    convert_hdr_rows(raw, 0, stride as i32, width as usize, height as usize)
 }
 
 #[cfg(test)]
@@ -552,5 +759,42 @@ mod tests {
         let out = pq_xbgr210_to_scrgb_f16(&raw, 1, 1, 12).unwrap();
         assert!(half_at(&out, 0) > 100.0);
         assert!(pq_xbgr210_to_scrgb_f16(&raw, 1, 2, 12).is_err());
+    }
+
+    #[test]
+    fn converts_hdr_with_offset() {
+        let white = 0x3FFu32 | (0x3FF << 10) | (0x3FF << 20);
+        let black = 0u32;
+        // Two rows with 8-byte stride: row 0 black, row 1 white.
+        let raw = [
+            black.to_le_bytes().as_slice(),
+            white.to_le_bytes().as_slice(),
+        ]
+        .concat();
+        let out = convert_hdr_rows(&raw, 0, 4, 1, 2).unwrap();
+        assert_eq!(half_at(&out, 0), 0.0);
+        assert!(half_at(&out, 8) > 100.0);
+        // Offset skips the first padded row.
+        let padded = [vec![0u8; 8], white.to_le_bytes().to_vec()].concat();
+        let out = convert_hdr_rows(&padded, 8, 8, 1, 1).unwrap();
+        assert!(half_at(&out, 0) > 100.0);
+    }
+
+    #[test]
+    fn converts_sdr_bgra_rgba_and_stride_to_packed_bgra() {
+        let bgra = [10u8, 20, 30, 0, 40, 50, 60, 99];
+        let out = convert_sdr_rows(&bgra, 0, 8, 2, 1, VideoFormat::BGRx).unwrap();
+        assert_eq!(out, [10, 20, 30, 255, 40, 50, 60, 255]);
+
+        let rgba = [30u8, 20, 10, 0, 60, 50, 40, 1];
+        let out = convert_sdr_rows(&rgba, 0, 8, 2, 1, VideoFormat::RGBA).unwrap();
+        assert_eq!(out, [10, 20, 30, 255, 40, 50, 60, 255]);
+
+        // Padded row stride is compacted without allocating an extra frame.
+        let mut padded = vec![0u8; 16];
+        padded[0..8].copy_from_slice(&[10, 20, 30, 0, 40, 50, 60, 0]);
+        let out = convert_sdr_rows(&padded, 0, 16, 2, 1, VideoFormat::BGRx).unwrap();
+        assert_eq!(out.len(), 8);
+        assert_eq!(out, [10, 20, 30, 255, 40, 50, 60, 255]);
     }
 }

@@ -1901,8 +1901,11 @@ fn capture_wlr_screencopy(
 // Tier 2.5: org.kde.KWin.ScreenShot2 (KDE Plasma Wayland)
 // ---------------------------------------------------------------------------
 
+/// Normalize a KWin ScreenShot2 QImage buffer to packed BGRA8 in place:
+/// rows are compacted forward when stride has padding, then alpha/red-blue
+/// channels are fixed without allocating a second whole-frame buffer.
 fn qimage_to_bgra8(
-    raw: &[u8],
+    mut raw: Vec<u8>,
     width: u32,
     height: u32,
     stride: usize,
@@ -1911,7 +1914,17 @@ fn qimage_to_bgra8(
     let row_bytes = (width as usize)
         .checked_mul(4)
         .ok_or_else(|| "KWin screenshot row overflow".to_string())?;
-    if stride < row_bytes || raw.len() < stride * height as usize {
+    let height = height as usize;
+    if width == 0 || height == 0 {
+        return Err("KWin screenshot has zero size".into());
+    }
+    let packed_len = row_bytes
+        .checked_mul(height)
+        .ok_or_else(|| "KWin screenshot size overflow".to_string())?;
+    let required = stride
+        .checked_mul(height)
+        .ok_or_else(|| "KWin screenshot stride overflow".to_string())?;
+    if stride < row_bytes || raw.len() < required {
         return Err("KWin screenshot buffer truncated".into());
     }
     let is_rgba = matches!(qformat, 17 | 18); // Format_RGBX8888 / Format_RGBA8888
@@ -1919,30 +1932,27 @@ fn qimage_to_bgra8(
     if !is_rgba && !is_bgra {
         return Err(format!("unsupported KWin QImage format {qformat}"));
     }
-    let mut out = vec![0u8; row_bytes * height as usize];
-    for y in 0..height as usize {
-        let src_row = &raw[y * stride..y * stride + row_bytes];
-        let dst_row = &mut out[y * row_bytes..(y + 1) * row_bytes];
+    if stride != row_bytes {
+        for y in 0..height {
+            let src_start = y * stride;
+            let dst_start = y * row_bytes;
+            raw.copy_within(src_start..src_start + row_bytes, dst_start);
+        }
+    }
+    raw.truncate(packed_len);
+    for row in raw.chunks_exact_mut(row_bytes) {
         if is_bgra {
-            dst_row.copy_from_slice(src_row);
-            for px in dst_row.as_chunks_mut::<4>().0 {
+            for px in row.as_chunks_mut::<4>().0 {
                 px[3] = 0xFF;
             }
         } else {
-            for (src, dst) in src_row
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
-            {
-                dst[0] = src[2];
-                dst[1] = src[1];
-                dst[2] = src[0];
-                dst[3] = 0xFF;
+            for px in row.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+                px[3] = 0xFF;
             }
         }
     }
-    Ok(out)
+    Ok(raw)
 }
 
 fn try_capture_kwin_screenshot2(monitor: &MonitorInfo) -> Result<CapturedFrame, CaptureError> {
@@ -2009,7 +2019,7 @@ fn try_capture_kwin_screenshot2(monitor: &MonitorInfo) -> Result<CapturedFrame, 
     let stride = get_u32("stride").unwrap_or(width * 4) as usize;
     let qformat = get_u32("format").unwrap_or(4);
     let bgra =
-        qimage_to_bgra8(&raw, width, height, stride, qformat).map_err(CaptureError::Backend)?;
+        qimage_to_bgra8(raw, width, height, stride, qformat).map_err(CaptureError::Backend)?;
     Ok(bgra_frame(bgra, width, height, monitor))
 }
 
@@ -2061,15 +2071,14 @@ fn has_gst_launch() -> bool {
 }
 
 fn capture_portal(monitor: &MonitorInfo) -> Result<CapturedFrame, CaptureError> {
-    let wants_hdr = monitor.hdr.is_some_and(|h| h.pq_bt2020) && !env_truthy("IRISPICK_FORCE_SDR");
-    if wants_hdr || has_gst_launch() {
-        match block_on_timeout(PORTAL_TIMEOUT, capture_portal_screencast(monitor)) {
-            Ok(frame) => return Ok(frame),
-            Err(err) => {
-                log::debug!(
-                    "ScreenCast portal capture unavailable ({err}); falling back to Screenshot portal"
-                );
-            }
+    // Native PipeWire capture handles both HDR and SDR without gst-launch;
+    // only fall back to the Screenshot portal when ScreenCast itself fails.
+    match block_on_timeout(PORTAL_TIMEOUT, capture_portal_screencast(monitor)) {
+        Ok(frame) => return Ok(frame),
+        Err(err) => {
+            log::debug!(
+                "ScreenCast portal capture unavailable ({err}); falling back to Screenshot portal"
+            );
         }
     }
     block_on_timeout(PORTAL_TIMEOUT, capture_portal_screenshot(monitor))
@@ -2132,21 +2141,25 @@ async fn capture_portal_screencast(monitor: &MonitorInfo) -> Result<CapturedFram
         use std::os::fd::AsRawFd;
         let wants_hdr =
             monitor.hdr.is_some_and(|h| h.pq_bt2020) && !env_truthy("IRISPICK_FORCE_SDR");
-        if wants_hdr {
-            let native_fd = dup_owned_fd(pw_fd.as_raw_fd())
-                .map_err(|err| CaptureError::Backend(format!("dup PipeWire HDR fd: {err}")))?;
-            match crate::pipewire_capture::capture_hdr_frame(native_fd, node_id, monitor) {
-                Ok(frame) => return Ok(frame),
-                Err(err) => {
-                    log::debug!(
-                        "native PipeWire HDR capture failed ({err}); falling back to gst-launch"
-                    );
-                }
+        let native_fd = dup_owned_fd(pw_fd.as_raw_fd())
+            .map_err(|err| CaptureError::Backend(format!("dup PipeWire fd: {err}")))?;
+        let native_result = if wants_hdr {
+            crate::pipewire_capture::capture_hdr_frame(native_fd, node_id, monitor)
+        } else {
+            crate::pipewire_capture::capture_sdr_frame(native_fd, node_id, monitor)
+        };
+        match native_result {
+            Ok(frame) => return Ok(frame),
+            Err(err) => {
+                log::debug!(
+                    "native PipeWire {} capture failed ({err}); falling back to gst-launch",
+                    if wants_hdr { "HDR" } else { "SDR" }
+                );
             }
         }
         if !has_gst_launch() {
             return Err(CaptureError::Backend(
-                "HDR PipeWire capture failed and gst-launch-1.0 is unavailable".into(),
+                "native PipeWire capture failed and gst-launch-1.0 is unavailable".into(),
             ));
         }
 
@@ -2370,6 +2383,29 @@ mod tests {
         assert!(
             crop_rgba_to_monitor(&img, 2, 4, iris_core::geometry::RectI::new(0, 0, 2, 4)).is_none()
         );
+    }
+
+    #[test]
+    fn normalizes_kwin_qimage_in_place() {
+        // BGRA with padded stride 16 for a 2-pixel row.
+        let mut raw = vec![0u8; 32];
+        raw[0..8].copy_from_slice(&[10, 20, 30, 0, 40, 50, 60, 1]);
+        raw[16..24].copy_from_slice(&[70, 80, 90, 2, 100, 110, 120, 3]);
+        let out = qimage_to_bgra8(raw, 2, 2, 16, 4).unwrap();
+        assert_eq!(
+            out,
+            vec![
+                10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255
+            ]
+        );
+
+        // RGBA is swapped in place without changing compact rows.
+        let rgba = vec![30, 20, 10, 0, 60, 50, 40, 1];
+        let out = qimage_to_bgra8(rgba, 2, 1, 8, 17).unwrap();
+        assert_eq!(out, vec![10, 20, 30, 255, 40, 50, 60, 255]);
+
+        assert!(qimage_to_bgra8(vec![0u8; 7], 2, 1, 8, 4).is_err());
+        assert!(qimage_to_bgra8(vec![0u8; 8], 2, 1, 8, 99).is_err());
     }
 
     #[test]

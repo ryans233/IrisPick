@@ -528,7 +528,7 @@ pub fn monitors() -> Vec<MonitorInfo> {
 /// or compositor focused-output IPC (Niri, Hyprland, Sway/i3).
 pub fn monitor_at_pointer() -> Option<MonitorInfo> {
     let list = monitors();
-    if let Some((cx, cy)) = crate::wm::cursor_position()
+    if let Some((cx, cy)) = crate::wm::cursor_position_for_monitors(&list)
         && let Some(hit) = list
             .iter()
             .find(|monitor| monitor.bounds_phys.contains(cx, cy))

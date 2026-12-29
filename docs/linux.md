@@ -18,7 +18,7 @@ systemd daemon backed by Unix socket IPC.
 | **Hyprland** | `wlr-screencopy-unstable-v1` | Vulkan DMA-BUF (v3) | `j/cursorpos` + `j/monitors` | `j/clients` + `j/layers` (Top/Overlay/Bottom) | `windowrulev2` + `movewindowpixel` |
 | **Sway** | `ext-image-copy-capture-v1` / `wlr-screencopy` | Vulkan DMA-BUF | `GET_OUTPUTS` IPC (focused monitor; no global cursor) | `GET_TREE` windows + split containers | `for_window` + logical `move position` |
 | **KDE Plasma (KWin)** | `org.kde.KWin.ScreenShot2` → `xdg-desktop-portal` | Portal fallback | KWin Scripting `workspace.cursorPos` | KWin Scripting stacking order (current desktop/activity) | KWin Scripting `keepAbove` / `skipTaskbar` / `frameGeometry` |
-| **GNOME** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`; native PipeWire HDR) | CPU fallback | GNOME Shell extension pointer position | IrisPick GNOME Shell helper extension + AT-SPI controls | GNOME Shell extension window placement |
+| **GNOME** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`; native PipeWire SDR + HDR) | CPU fallback | GNOME Shell extension pointer position | IrisPick GNOME Shell helper extension + AT-SPI controls | GNOME Shell extension window placement |
 | **Other Wayland** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`) | CPU fallback | Primary `wl_output` | Manual selection | Manual compositor window rules |
 
 On GNOME, the first capture prompts through the `ScreenCast` portal (keep
@@ -80,13 +80,15 @@ Common across supported Wayland compositors:
 - **HDR default curve**: peak and full-frame luminance come from the connector's CTA-861 HDR Static Metadata in EDID (matching Windows DXGI defaults), falling back to 1000 nits when absent.
 - **Keyboard shortcut inhibition**: `zwp_keyboard_shortcuts_inhibit_manager_v1` keeps `Esc`, `Tab`, and modifier chords routed to the overlay while active.
 - **Persistent clipboard**: `ext-data-control-v1` / `wlr-data-control-unstable-v1` via `wl-clipboard-rs` (with a one-shot helper subprocess when not running as a daemon), falling back to `arboard`.
-- **Portal capture dependencies**: when capture falls through to
-  `xdg-desktop-portal` `ScreenCast` (GNOME and compositors without a native
-  screencopy protocol), IrisPick spawns `gst-launch-1.0` with `pipewiresrc`
-  to read PipeWire frames. Install GStreamer with the PipeWire plugin
-  (`gstreamer1-plugins-good` on Fedora, `gstreamer1.0-pipewire` on
-  Debian/Ubuntu, `gst-plugins-good` on Arch); without it the portal falls back
-  to a one-shot `Screenshot` request.
+- **Portal capture**: when capture falls through to `xdg-desktop-portal`
+  `ScreenCast` (GNOME and compositors without a native screencopy protocol),
+  IrisPick reads PipeWire frames natively for both SDR (`BGRx`/`BGRA`/`RGBx`/
+  `RGBA`) and HDR (`xBGR_210LE`), converting directly into packed BGRA8 or
+  linear scRGB FP16. GStreamer (`gst-launch-1.0` with the PipeWire plugin:
+  `gstreamer1-plugins-good` on Fedora, `gstreamer1.0-pipewire` on
+  Debian/Ubuntu, `gst-plugins-good` on Arch) is only a fallback when native
+  PipeWire negotiation fails; without it the portal falls back to a one-shot
+  `Screenshot` request.
 - **System tray**: `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`,
   shown only when a `StatusNotifierWatcher` host is running (built into KDE
   Plasma and most standalone bars; GNOME needs an AppIndicator extension).

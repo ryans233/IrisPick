@@ -370,6 +370,16 @@ fn sway_ipc_request(socket: &Path, msg_type: u32, payload: &[u8]) -> Option<Stri
 /// Query global physical cursor position on compositors that expose it
 /// (Hyprland `j/cursorpos`, KWin scripting bridge, GNOME Shell extension).
 pub fn cursor_position() -> Option<(i32, i32)> {
+    cursor_position_reusing_monitors(None)
+}
+
+/// Cursor position reusing monitors already enumerated by the caller, avoiding
+/// a second Wayland connection and roundtrips on KWin/GNOME hotkey paths.
+pub(crate) fn cursor_position_for_monitors(monitors: &[MonitorInfo]) -> Option<(i32, i32)> {
+    cursor_position_reusing_monitors(Some(monitors))
+}
+
+fn cursor_position_reusing_monitors(monitors: Option<&[MonitorInfo]>) -> Option<(i32, i32)> {
     if let Some(sock) = hyprland_socket_path()
         && let Some(pos) = hyprland_cursor_physical(&sock)
     {
@@ -379,16 +389,25 @@ pub fn cursor_position() -> Option<(i32, i32)> {
         && let Some(snap) = kwin_query_state()
         && let Some((cx, cy)) = snap.cursor_logical
     {
-        let monitors = crate::display::monitors();
-        return Some(scale_logical_cursor(&monitors, cx, cy));
+        return Some(scale_cursor_with_optional_monitors(monitors, cx, cy));
     }
     if crate::gnome_extension::is_gnome_session()
         && let Some((cx, cy)) = crate::gnome_extension::cursor_position_from_extension()
     {
-        let monitors = crate::display::monitors();
-        return Some(scale_logical_cursor(&monitors, cx, cy));
+        return Some(scale_cursor_with_optional_monitors(monitors, cx, cy));
     }
     None
+}
+
+fn scale_cursor_with_optional_monitors(
+    monitors: Option<&[MonitorInfo]>,
+    cx: f64,
+    cy: f64,
+) -> (i32, i32) {
+    match monitors {
+        Some(monitors) => scale_logical_cursor(monitors, cx, cy),
+        None => scale_logical_cursor(&crate::display::monitors(), cx, cy),
+    }
 }
 
 fn hyprland_cursor_physical(socket: &Path) -> Option<(i32, i32)> {
