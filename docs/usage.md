@@ -1,18 +1,18 @@
 # Usage
 
-IrisPick runs as a resident system-tray (Windows) or menu-bar (macOS) app.
-Starting it opens no main window: the app waits for a capture hotkey or tray
-action and then opens an overlay over the monitor under the cursor.
+IrisPick runs in the system tray (Windows and Linux) or menu bar (macOS).
+It starts without a main window and waits for a hotkey or menu action.
+On Linux without a tray icon, use the [resident commands](linux.md#resident-commands).
 
-| Start / action | Windows | macOS 26+ |
-| --- | --- | --- |
-| Take a screenshot | `F1` or tray **Screenshot** | `⌥⇧1` or menu-bar **Screenshot** |
-| Pin clipboard content | `Ctrl+2` or tray **Pin Clipboard** | `⌥⇧2` or menu-bar **Pin Clipboard** |
-| Restore last closed pin | `Ctrl+3` or tray **Restore Last Pin** | `⌥⇧3` or menu-bar **Restore Last Pin** |
-| Hide/show all pins | tray/status menu → **Hide/Show All Pins** | status menu → **Hide/Show All Pins** |
-| Settings | tray/status menu → **Settings** | status menu → **Settings…** |
-| About / Quit | tray/status menu | status menu |
-| Close the overlay | `Esc` | `Esc` |
+| Action | Windows | macOS 26+ | Linux |
+| --- | --- | --- | --- |
+| **Screenshot** | `F1` | `⌥⇧1` | `Alt+Shift+1` or run `irispick` again |
+| **Pin Clipboard** | `Ctrl+2` | `⌥⇧2` | `Alt+Shift+2` |
+| **Restore Last Pin** | `Ctrl+3` | `⌥⇧3` | `Alt+Shift+3` |
+| **Hide/Show All Pins** | tray menu | status menu | tray menu or `toggle-pins` |
+| **Settings** | tray menu | status menu | tray menu or `irispick --settings` |
+| **About** / **Quit** | tray menu | status menu | tray menu or `irispick --about` / `quit` over IPC |
+| Close the overlay | `Esc` | `Esc` | `Esc` |
 
 The three global hotkeys are editable in **Settings → Hotkeys**. Overlay
 shortcuts are separate and apply only while the overlay is focused; see
@@ -20,9 +20,11 @@ shortcuts are separate and apply only while the overlay is focused; see
 
 ## The overlay
 
-The overlay is an owned tool window with no taskbar or Alt+Tab entry. It
-covers the captured monitor at 1:1 physical pixels and stays hidden until the
-frame and GPU pipeline are ready. `Esc` removes it with no fade-out.
+The overlay covers the captured monitor at 1:1 physical pixels. IrisPick
+targets the display under the cursor. Wayland desktops that lack a global
+pointer query use the focused display when available, then the first detected
+display. The desktop portal may ask you to choose a display. The compositor
+controls how the window appears in the task switcher. Press `Esc` to close it.
 
 ### Selecting a region
 
@@ -116,9 +118,10 @@ operation hints, smooth sampling and guide color are also configurable there.
 On an HDR display, IrisPick captures the full HDR range and converts it to SDR
 while displaying the overlay. All exported and copied images are 8-bit sRGB.
 Default curve settings leave SDR content unchanged — desktop white stays
-`#FFFFFF`. HDR capture is available on Windows, on Apple Silicon Macs, and on
-Linux GNOME sessions using the ScreenCast portal (PQ/BT.2020 displays); Intel
-Macs and other Linux compositors use SDR capture.
+`#FFFFFF`. HDR capture is available on Windows, Apple Silicon Macs and
+[compatible Wayland desktops](linux.md#capture-and-color). On Wayland, it
+requires linear scRGB via direct capture or PQ/BT.2020 via GNOME ScreenCast.
+Intel Macs and X11 use SDR capture.
 
 Press `H` (configurable) or click the sliders button to open the live
 `HDR → SDR curve` panel. Every slider re-runs the same tone-map pass on the
@@ -138,10 +141,9 @@ The math is shared by both renderers and the CPU reference:
 `n = scRGB × (80 / paper_white) × exposure`, then the highlight shoulder, sRGB
 encoding, shadow toe, and contrast.
 
-Curve files live in the app-data `tonemap` directory
-(`%APPDATA%\IrisPick\tonemap` on Windows,
-`~/Library/Application Support/IrisPick/tonemap` on macOS; override with
-`IRISPICK_CONFIG_DIR`). `app.json` is the default curve created on first launch
+Curve files live in the `tonemap` subdirectory of the
+[app-data directory](settings.md#where-settings-live). On Linux the default is
+`~/.config/irispick/tonemap`. `app.json` is the default curve created on first launch
 and used at the start of every screenshot. `Save` writes `<name>.json`, `Load`
 lists `*.json`, and `Reset` restores the app curve. Missing fields fall back to
 display defaults. `paper_white_nits` and `peak_nits` are omitted when they
@@ -157,8 +159,9 @@ built-in preview scene and named presets. `IRISPICK_FORCE_SDR=1` forces the
 
 OCR runs locally with PP-OCRv6 small on ONNX Runtime (CPU). Nothing is
 uploaded and no account or network connection is required. Release packages
-include the pinned models under `ocr/ppocrv6-small/`; source builds fetch them
-with `python scripts/fetch-ocr-models.py`.
+include the pinned models under `ocr/ppocrv6-small/`. Linux packages use
+`<prefix>/share/irispick/ocr/ppocrv6-small/`. Source builds fetch them with
+`python scripts/fetch-ocr-models.py`.
 
 ### Running OCR
 
@@ -203,17 +206,12 @@ selection.
   refinement**.
 - **macOS:** `CGWindowListCopyWindowInfo` plus `AXUIElement` traversal.
   Accessibility permission is required; see [Platform permissions](#platform-permissions).
-- **Linux:** compositor window geometry (Niri / Hyprland / Sway / KWin IPC, or
-  the IrisPick GNOME Shell helper extension on GNOME), optionally refined with
-  the AT-SPI2 accessibility tree for individual controls. Window detection is
-  enabled by default and AT-SPI refinement is opt-in via **Settings → Advanced
-  → Element Detection** (Linux-only); `Shift+Tab` toggles window-only per
-  capture. On GNOME the first launch with element detection enabled asks
-  whether to install and enable the helper extension in the user's extension
-  directory (`~/.local/share/gnome-shell/extensions/`); administrator
-  authentication is requested only if that directory is not writable.
-  Declining or a failed install turns element detection off until re-enabled in
-  Settings. See the [Linux guide](linux.md#window-manager-support-matrix).
+- **Linux** starts with window-only detection. X11 uses the EWMH window list
+  or `QueryTree`. Wayland uses Niri, Hyprland, Sway or KWin interfaces,
+  or the optional IrisPick Shell extension on GNOME Wayland. To select
+  individual controls, enable **Settings → Advanced → Element Detection →
+  Use AT-SPI controls** or press `Shift+Tab` for this capture. See the
+  [Linux guide](linux.md#window-and-control-detection) for setup.
 - By default detection starts as soon as the overlay opens. `Tab` toggles
   detection when there is no selection; `Shift+Tab` toggles window-only mode
   (no MSAA/child/menu refinement). With a selection active and the Rectangle or
@@ -224,9 +222,10 @@ Detection only previews an element until a click confirms it.
 
 ## Pins
 
-Pins are borderless, always-on-top tool windows holding an image or text
-snippet. They are created hidden, styled and primed before showing, so they
-appear without a white flash.
+Pins are borderless windows holding an image or text snippet. They stay on top
+where supported. On Linux, the [window manager](linux.md#window-manager-support-matrix)
+controls placement and stacking. When the pointer position is unavailable,
+cursor-based actions use the monitor centre.
 
 ### Creating pins
 
@@ -240,7 +239,8 @@ appear without a white flash.
   the cursor (hotkey) or monitor centre (tray/menu). It is not persisted across
   app restarts.
 - `--pin-file PATH`, `--pin-text TEXT` and `--pin-clipboard` start pins from
-  the command line (diagnostics and automation; see [Diagnostics](diagnostics.md)).
+  the command line. On Linux these options forward requests to the
+  [resident app](linux.md#resident-commands) if it is running.
 
 ### Pin controls
 
@@ -251,9 +251,9 @@ appear without a white flash.
 | Mouse wheel | Zoom by 10%; hold `Alt`/`Option` for 1% steps |
 | Middle click | Reset zoom to 100% |
 | `Ctrl` + wheel | Adjust opacity by 5% |
-| `T` | Toggle always-on-top |
+| `T` | Toggle always-on-top where supported. On Wayland, GNOME with the extension and KWin can confirm the change |
 | `L` | Lock/unlock (locked pins ignore close, drag, resize and shortcuts) |
-| `P` | Toggle mouse passthrough. A small bar remains visible so you can exit; passthrough uses its own opacity setting |
+| `P` | Toggle mouse passthrough with its own opacity setting. Click the exit bar or compact **×** button to restore input |
 | `R` (image) | Thumbnail mode: right-drag selects the visible region; `Shift` + left-drag moves the thumbnail |
 | `F` (text) | Toggle ignore-formatting (monospace plain text) |
 | `1`–`8`, `0` (image) | Rotate right, rotate left, flip horizontal, flip vertical, grayscale, invert, brightness +10%, brightness −10%, restore original |
@@ -341,5 +341,8 @@ matching.
 - **Windows:** no extra permission is needed for normal capture or element
   detection. `IRISPICK_FORCE_SDR=1` forces the 8-bit capture path; see
   [Settings](settings.md#ocr-and-diagnostic-environment-variables).
+- **Linux** uses native X11 capture and hotkeys in an X11 session. On Wayland
+  the desktop may ask for screen access and global shortcut approval.
+  See [Linux permissions and shortcuts](linux.md#permissions-and-shortcuts).
 - If a global hotkey does not respond, another app may already own the
   combination; choose a different one in **Settings → Hotkeys** and restart.

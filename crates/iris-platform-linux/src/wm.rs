@@ -1,7 +1,6 @@
 //! Linux compositor/window-manager detection, per-WM runtime enhancements
 //! (Niri, Hyprland, Sway, KWin), Wayland global probing, and diagnostics.
 
-use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -19,13 +18,8 @@ use wayland_client::{Connection, Dispatch, QueueHandle};
 
 pub const PIN_APP_ID: &str = "io.github.irispick.IrisPick.pin";
 
-static PIN_IDS_SEEN: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
 static RULES_APPLIED: OnceLock<()> = OnceLock::new();
 static KWIN_SCRIPT_SEQ: AtomicU64 = AtomicU64::new(1);
-
-fn seen_pin_ids() -> &'static Mutex<HashSet<u64>> {
-    PIN_IDS_SEEN.get_or_init(|| Mutex::new(HashSet::new()))
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompositorKind {
@@ -123,6 +117,13 @@ pub fn detect_compositor_from(
     wayland_display: Option<&str>,
     x11_display: Option<&str>,
 ) -> (CompositorKind, String) {
+    if wayland_display.is_none_or(str::is_empty) && x11_display.is_some_and(|v| !v.is_empty()) {
+        let label = xdg_current_desktop
+            .filter(|v| !v.is_empty())
+            .or_else(|| xdg_session_desktop.filter(|v| !v.is_empty()))
+            .unwrap_or("X11");
+        return (CompositorKind::X11(label.into()), "$DISPLAY".into());
+    }
     if has_niri_sock {
         return (CompositorKind::Niri, "$NIRI_SOCKET".into());
     }
@@ -195,12 +196,6 @@ pub fn detect_compositor_from(
         };
         return (CompositorKind::OtherWayland(name), src.into());
     }
-    if x11_display.is_some_and(|v| !v.is_empty()) {
-        return (
-            CompositorKind::X11(label.unwrap_or("X11").to_string()),
-            "$DISPLAY".into(),
-        );
-    }
     (CompositorKind::Unknown, "none".into())
 }
 
@@ -216,7 +211,10 @@ pub fn detect_compositor() -> (CompositorKind, String) {
     let kde_full = std::env::var("KDE_FULL_SESSION").ok();
     let xdg_cur = std::env::var("XDG_CURRENT_DESKTOP").ok();
     let xdg_sess = std::env::var("XDG_SESSION_DESKTOP").ok();
-    let wayland = std::env::var("WAYLAND_DISPLAY").ok();
+    let wayland = std::env::var("WAYLAND_DISPLAY")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var("WAYLAND_SOCKET").ok());
     let x11 = std::env::var("DISPLAY").ok();
 
     let (kind, source) = detect_compositor_from(
@@ -380,83 +378,29 @@ pub(crate) fn cursor_position_for_monitors(monitors: &[MonitorInfo]) -> Option<(
 }
 
 fn cursor_position_reusing_monitors(monitors: Option<&[MonitorInfo]>) -> Option<(i32, i32)> {
-    if let Some(sock) = hyprland_socket_path()
-        && let Some(pos) = hyprland_cursor_physical(&sock)
-    {
-        return Some(pos);
-    }
-    if is_kwin()
-        && let Some(snap) = kwin_query_state()
-        && let Some((cx, cy)) = snap.cursor_logical
-    {
-        return Some(scale_cursor_with_optional_monitors(monitors, cx, cy));
-    }
-    if crate::gnome_extension::is_gnome_session()
-        && let Some((cx, cy)) = crate::gnome_extension::cursor_position_from_extension()
-    {
-        return Some(scale_cursor_with_optional_monitors(monitors, cx, cy));
-    }
-    None
-}
-
-fn scale_cursor_with_optional_monitors(
-    monitors: Option<&[MonitorInfo]>,
-    cx: f64,
-    cy: f64,
-) -> (i32, i32) {
-    match monitors {
-        Some(monitors) => scale_logical_cursor(monitors, cx, cy),
-        None => scale_logical_cursor(&crate::display::monitors(), cx, cy),
-    }
-}
-
-fn hyprland_cursor_physical(socket: &Path) -> Option<(i32, i32)> {
-    let cursor_json = hyprland_request(socket, "j/cursorpos")?;
-    let monitors_json = hyprland_request(socket, "j/monitors")?;
-    parse_hyprland_cursor_physical(&cursor_json, &monitors_json)
-}
-
-fn parse_hyprland_cursor_physical(cursor_json: &str, monitors_json: &str) -> Option<(i32, i32)> {
-    let cursor: Value = serde_json::from_str(cursor_json).ok()?;
-    let cx = cursor.get("x").and_then(Value::as_f64)?;
-    let cy = cursor.get("y").and_then(Value::as_f64)?;
-    let monitors: Value = serde_json::from_str(monitors_json).ok()?;
-    for mon in monitors.as_array()? {
-        let scale = mon
-            .get("scale")
-            .and_then(Value::as_f64)
-            .filter(|s| *s > 0.0)
-            .unwrap_or(1.0);
-        let mx = mon.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-        let my = mon.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-        let pw = mon.get("width").and_then(Value::as_f64).unwrap_or(0.0);
-        let ph = mon.get("height").and_then(Value::as_f64).unwrap_or(0.0);
-        let lw = pw / scale;
-        let lh = ph / scale;
-        if cx >= mx && cx < mx + lw && cy >= my && cy < my + lh {
-            let phys_x = (mx * scale).round() + ((cx - mx) * scale).round();
-            let phys_y = (my * scale).round() + ((cy - my) * scale).round();
-            return Some((phys_x as i32, phys_y as i32));
+    let (x, y) = if let Some(sock) = hyprland_socket_path() {
+        parse_hyprland_cursor(&hyprland_request(&sock, "j/cursorpos")?)?
+    } else if is_kwin() {
+        kwin_query_state()?.cursor_logical?
+    } else if crate::gnome_extension::is_gnome_session() {
+        crate::gnome_extension::cursor_position_from_extension()?
+    } else {
+        return None;
+    };
+    let enumerated;
+    let monitors = match monitors {
+        Some(list) => list,
+        None => {
+            enumerated = crate::display::monitors();
+            &enumerated
         }
-    }
-    Some((cx.round() as i32, cy.round() as i32))
+    };
+    crate::display::logical_to_physical(monitors, x, y)
 }
 
-fn scale_logical_cursor(monitors: &[MonitorInfo], cx: f64, cy: f64) -> (i32, i32) {
-    for mon in monitors {
-        let s = f64::from(mon.scale.max(0.5));
-        let lx = f64::from(mon.bounds_phys.x) / s;
-        let ly = f64::from(mon.bounds_phys.y) / s;
-        let lw = f64::from(mon.bounds_phys.w) / s;
-        let lh = f64::from(mon.bounds_phys.h) / s;
-        if cx >= lx && cx < lx + lw && cy >= ly && cy < ly + lh {
-            return (
-                mon.bounds_phys.x + ((cx - lx) * s).round() as i32,
-                mon.bounds_phys.y + ((cy - ly) * s).round() as i32,
-            );
-        }
-    }
-    (cx.round() as i32, cy.round() as i32)
+fn parse_hyprland_cursor(json: &str) -> Option<(f64, f64)> {
+    let cursor: Value = serde_json::from_str(json).ok()?;
+    Some((cursor.get("x")?.as_f64()?, cursor.get("y")?.as_f64()?))
 }
 
 fn scale_kwin_rect_with_scale(
@@ -466,35 +410,7 @@ fn scale_kwin_rect_with_scale(
     lw: f64,
     lh: f64,
 ) -> Option<(RectI, f64)> {
-    let center_x = lx + lw * 0.5;
-    let center_y = ly + lh * 0.5;
-    let (scale, bounds) = monitors
-        .iter()
-        .find_map(|mon| {
-            let s = f64::from(mon.scale.max(0.5));
-            let ml_x = f64::from(mon.bounds_phys.x) / s;
-            let ml_y = f64::from(mon.bounds_phys.y) / s;
-            let ml_w = f64::from(mon.bounds_phys.w) / s;
-            let ml_h = f64::from(mon.bounds_phys.h) / s;
-            (center_x >= ml_x
-                && center_x < ml_x + ml_w
-                && center_y >= ml_y
-                && center_y < ml_y + ml_h)
-                .then_some((s, mon.bounds_phys))
-        })
-        .unwrap_or_else(|| {
-            (
-                1.0,
-                RectI::new(i32::MIN / 4, i32::MIN / 4, i32::MAX / 2, i32::MAX / 2),
-            )
-        });
-    let rect = RectI::new(
-        (lx * scale).round() as i32,
-        (ly * scale).round() as i32,
-        (lw * scale).round() as i32,
-        (lh * scale).round() as i32,
-    )
-    .intersect(&bounds);
+    let (rect, scale) = crate::ui_detect::project_window(monitors, lx, ly, lw, lh);
     (!rect.is_empty()).then_some((rect, scale))
 }
 
@@ -531,207 +447,163 @@ pub fn ensure_session_pin_rules() {
 
 /// Asynchronously auto-float, pin, and position a newly mapped pin window
 /// using the active compositor's native IPC.
-pub fn spawn_pin_placement(target_phys: Option<(f64, f64)>) {
+pub fn spawn_pin_placement(title: String, target_phys: Option<(f64, f64)>, topmost: bool) {
     let _ = std::thread::Builder::new()
         .name("iris-pin-place".into())
         .spawn(move || {
+            let target = target_phys
+                .and_then(|(px, py)| pin_logical_target(&crate::display::monitors(), px, py));
             if let Some(sock) = niri_socket_path() {
-                place_niri_pin(&sock, target_phys);
+                place_niri_pin(&sock, &title, target);
             } else if let Some(sock) = hyprland_socket_path() {
-                place_hyprland_pin(&sock, target_phys);
+                place_hyprland_pin(&sock, &title, target);
             } else if let Some(sock) = sway_socket_path() {
-                place_sway_pin(&sock, target_phys);
-            } else if is_kwin() {
-                place_kwin_pin(target_phys);
-            } else if crate::gnome_extension::is_gnome_session() {
-                place_gnome_pin(target_phys);
+                place_sway_pin(&sock, &title, target);
+            } else if is_kwin() || crate::gnome_extension::is_gnome_session() {
+                for _ in 0..20 {
+                    match configure_pin(&title, target, topmost) {
+                        PinUpdate::NotMapped => std::thread::sleep(Duration::from_millis(35)),
+                        PinUpdate::Applied => return,
+                        PinUpdate::Unavailable => break,
+                    }
+                }
+                log::debug!("compositor could not configure pin {title}");
             }
         });
 }
 
-fn niri_floating_target_from_physical(
-    outputs_json: &str,
-    phys_x: f64,
-    phys_y: f64,
-) -> Option<(String, f64, f64)> {
-    let val: Value = serde_json::from_str(outputs_json).ok()?;
-    let outputs = val.get("Ok")?.get("Outputs")?.as_object()?;
-    for (name, output) in outputs {
-        let Some(logical) = output.get("logical") else {
-            continue;
-        };
-        let lx = logical.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-        let ly = logical.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-        let lw = logical.get("width").and_then(Value::as_f64).unwrap_or(0.0);
-        let lh = logical.get("height").and_then(Value::as_f64).unwrap_or(0.0);
-        let scale = logical
-            .get("scale")
-            .and_then(Value::as_f64)
-            .filter(|s| *s > 0.0)
-            .unwrap_or(1.0);
-        let px0 = lx * scale;
-        let py0 = ly * scale;
-        let pw = lw * scale;
-        let ph = lh * scale;
-        if phys_x >= px0 && phys_x < px0 + pw && phys_y >= py0 && phys_y < py0 + ph {
-            return Some((name.clone(), (phys_x - px0) / scale, (phys_y - py0) / scale));
-        }
-    }
-    None
+/// A pinned image can have its top-left slightly outside an output because
+/// its window includes padding. Project through the nearest output in that case.
+fn pin_logical_target(monitors: &[MonitorInfo], px: f64, py: f64) -> Option<(i32, i32)> {
+    let (x, y) = crate::display::physical_to_logical(monitors, px, py).or_else(|| {
+        monitors
+            .iter()
+            .filter_map(|monitor| {
+                let bounds = monitor.bounds_phys;
+                if bounds.is_empty() {
+                    return None;
+                }
+                let x = px.clamp(f64::from(bounds.x), f64::from(bounds.right() - 1));
+                let y = py.clamp(f64::from(bounds.y), f64::from(bounds.bottom() - 1));
+                let (lx, ly) =
+                    crate::display::physical_to_logical(std::slice::from_ref(monitor), x, y)?;
+                let scale = f64::from(monitor.scale.max(0.5));
+                Some((
+                    (px - x).hypot(py - y),
+                    (lx + (px - x) / scale, ly + (py - y) / scale),
+                ))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, point)| point)
+    })?;
+    Some((x.round() as i32, y.round() as i32))
 }
 
-fn place_niri_pin(socket: &Path, target_phys: Option<(f64, f64)>) {
-    let self_pid = u64::from(std::process::id());
+fn niri_floating_target(outputs_json: &str, x: i32, y: i32) -> Option<(String, i32, i32)> {
+    let val: Value = serde_json::from_str(outputs_json).ok()?;
+    let outputs = val.get("Ok")?.get("Outputs")?.as_object()?;
+    outputs
+        .iter()
+        .filter_map(|(name, output)| {
+            let logical = output.get("logical")?;
+            let local_x = x - logical.get("x")?.as_i64()? as i32;
+            let local_y = y - logical.get("y")?.as_i64()? as i32;
+            let width = logical.get("width")?.as_i64()? as i32;
+            let height = logical.get("height")?.as_i64()? as i32;
+            if width <= 0 || height <= 0 {
+                return None;
+            }
+            let distance = local_x
+                .abs_diff(local_x.clamp(0, width - 1))
+                .saturating_add(local_y.abs_diff(local_y.clamp(0, height - 1)));
+            Some((distance, (name.clone(), local_x, local_y)))
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, target)| target)
+}
+
+fn matches_pin(win: &Value, app_key: &str, title_key: &str, title: &str) -> bool {
+    win.get("pid").and_then(Value::as_u64) == Some(u64::from(std::process::id()))
+        && win.get(app_key).and_then(Value::as_str) == Some(PIN_APP_ID)
+        && win.get(title_key).and_then(Value::as_str) == Some(title)
+}
+
+fn place_niri_pin(socket: &Path, title: &str, target: Option<(i32, i32)>) {
     for _ in 0..30 {
         if let Some(windows_json) = niri_request(socket, "\"Windows\"\n")
             && let Ok(val) = serde_json::from_str::<Value>(&windows_json)
-            && let Some(windows) = val
-                .get("Ok")
-                .and_then(|ok| ok.get("Windows"))
-                .and_then(Value::as_array)
+            && let Some(windows) = val["Ok"]["Windows"].as_array()
+            && let Some(pin) = windows
+                .iter()
+                .find(|win| matches_pin(win, "app_id", "title", title))
+            && let Some(id) = pin["id"].as_u64()
         {
-            let mut found = None;
-            for win in windows {
-                let Some(id) = win.get("id").and_then(Value::as_u64) else {
-                    continue;
-                };
-                let pid = win.get("pid").and_then(Value::as_u64);
-                let app_id = win.get("app_id").and_then(Value::as_str);
-                if pid == Some(self_pid) && app_id == Some(PIN_APP_ID) {
-                    let mut seen = seen_pin_ids()
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    if seen.insert(id) {
-                        found = Some(id);
-                        break;
+            let float_req =
+                format!("{{\"Action\":{{\"MoveWindowToFloating\":{{\"id\":{id}}}}}}}\n");
+            let _ = niri_request(socket, &float_req);
+            if let Some((x, y)) = target
+                && let Some(outputs_json) = niri_request(socket, "\"Outputs\"\n")
+                && let Some((output, local_x, local_y)) = niri_floating_target(&outputs_json, x, y)
+            {
+                let move_mon = serde_json::json!({
+                    "Action": { "MoveWindowToMonitor": { "id": id, "output": output } }
+                });
+                let _ = niri_request(socket, &format!("{move_mon}\n"));
+                let move_pos = serde_json::json!({
+                    "Action": {
+                        "MoveFloatingWindow": {
+                            "id": id,
+                            "x": { "SetFixed": local_x },
+                            "y": { "SetFixed": local_y },
+                        }
                     }
-                }
+                });
+                let _ = niri_request(socket, &format!("{move_pos}\n"));
             }
-            if let Some(id) = found {
-                let float_req =
-                    format!("{{\"Action\":{{\"MoveWindowToFloating\":{{\"id\":{id}}}}}}}\n");
-                let _ = niri_request(socket, &float_req);
-                if let Some((px, py)) = target_phys
-                    && let Some(outputs_json) = niri_request(socket, "\"Outputs\"\n")
-                    && let Some((output, local_x, local_y)) =
-                        niri_floating_target_from_physical(&outputs_json, px, py)
-                {
-                    let move_mon = serde_json::json!({
-                        "Action": {
-                            "MoveWindowToMonitor": {
-                                "id": id,
-                                "output": output,
-                            }
-                        }
-                    });
-                    let _ = niri_request(socket, &format!("{move_mon}\n"));
-                    let move_pos = serde_json::json!({
-                        "Action": {
-                            "MoveFloatingWindow": {
-                                "id": id,
-                                "x": { "SetFixed": local_x },
-                                "y": { "SetFixed": local_y },
-                            }
-                        }
-                    });
-                    let _ = niri_request(socket, &format!("{move_pos}\n"));
-                }
-                log::debug!("niri: placed pin window id={id}");
-                return;
-            }
+            log::debug!("niri: placed pin window id={id}");
+            return;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
 }
 
-fn place_hyprland_pin(socket: &Path, target_phys: Option<(f64, f64)>) {
+fn place_hyprland_pin(socket: &Path, title: &str, target: Option<(i32, i32)>) {
     ensure_session_pin_rules();
-    let self_pid = u64::from(std::process::id());
     for _ in 0..30 {
         if let Some(clients_json) = hyprland_request(socket, "j/clients")
             && let Ok(val) = serde_json::from_str::<Value>(&clients_json)
             && let Some(clients) = val.as_array()
+            && let Some(pin) = clients
+                .iter()
+                .find(|win| matches_pin(win, "class", "title", title))
+            && let Some(addr) = pin["address"].as_str()
+            && u64::from_str_radix(addr.trim_start_matches("0x"), 16).is_ok()
         {
-            let mut found = None;
-            for client in clients {
-                let pid = client.get("pid").and_then(Value::as_u64);
-                let class = client.get("class").and_then(Value::as_str);
-                let Some(addr_str) = client.get("address").and_then(Value::as_str) else {
-                    continue;
-                };
-                let Ok(addr) = u64::from_str_radix(addr_str.trim_start_matches("0x"), 16) else {
-                    continue;
-                };
-                if pid == Some(self_pid) && class == Some(PIN_APP_ID) {
-                    let mut seen = seen_pin_ids()
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    if seen.insert(addr) {
-                        found = Some(addr_str.to_string());
-                        break;
-                    }
-                }
-            }
-            if let Some(addr) = found {
-                let _ = hyprland_request(socket, &format!("dispatch setfloating address:{addr}"));
+            let _ = hyprland_request(socket, &format!("dispatch setfloating address:{addr}"));
+            if pin["pinned"].as_bool() != Some(true) {
                 let _ = hyprland_request(socket, &format!("dispatch pin address:{addr}"));
-                if let Some((px, py)) = target_phys
-                    && let Some(monitors_json) = hyprland_request(socket, "j/monitors")
-                    && let Some((lx, ly)) = hyprland_logical_from_physical(&monitors_json, px, py)
-                {
-                    let _ = hyprland_request(
-                        socket,
-                        &format!("dispatch movewindowpixel exact {lx} {ly},address:{addr}"),
-                    );
-                }
-                log::debug!("hyprland: placed pin window {addr}");
-                return;
             }
+            if let Some((lx, ly)) = target {
+                let _ = hyprland_request(
+                    socket,
+                    &format!("dispatch movewindowpixel exact {lx} {ly},address:{addr}"),
+                );
+            }
+            log::debug!("hyprland: placed pin window {addr}");
+            return;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
 }
 
-fn hyprland_logical_from_physical(monitors_json: &str, px: f64, py: f64) -> Option<(i32, i32)> {
-    let monitors: Value = serde_json::from_str(monitors_json).ok()?;
-    for mon in monitors.as_array()? {
-        let scale = mon
-            .get("scale")
-            .and_then(Value::as_f64)
-            .filter(|s| *s > 0.0)
-            .unwrap_or(1.0);
-        let mx = mon.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-        let my = mon.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-        let pw = mon.get("width").and_then(Value::as_f64).unwrap_or(0.0);
-        let ph = mon.get("height").and_then(Value::as_f64).unwrap_or(0.0);
-        let px0 = mx * scale;
-        let py0 = my * scale;
-        if px >= px0 && px < px0 + pw && py >= py0 && py < py0 + ph {
-            return Some((
-                (mx + (px - px0) / scale).round() as i32,
-                (my + (py - py0) / scale).round() as i32,
-            ));
-        }
-    }
-    Some((px.round() as i32, py.round() as i32))
-}
-
-fn find_sway_pin_id(node: &Value, self_pid: u64) -> Option<u64> {
-    if node.get("pid").and_then(Value::as_u64) == Some(self_pid)
-        && node.get("app_id").and_then(Value::as_str) == Some(PIN_APP_ID)
-        && let Some(id) = node.get("id").and_then(Value::as_u64)
-    {
-        let mut seen = seen_pin_ids()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if seen.insert(id) {
-            return Some(id);
-        }
+fn find_sway_pin_id(node: &Value, title: &str) -> Option<u64> {
+    if matches_pin(node, "app_id", "name", title) {
+        return node.get("id").and_then(Value::as_u64);
     }
     for key in ["floating_nodes", "nodes"] {
         if let Some(children) = node.get(key).and_then(Value::as_array) {
             for child in children {
-                if let Some(id) = find_sway_pin_id(child, self_pid) {
+                if let Some(id) = find_sway_pin_id(child, title) {
                     return Some(id);
                 }
             }
@@ -740,51 +612,15 @@ fn find_sway_pin_id(node: &Value, self_pid: u64) -> Option<u64> {
     None
 }
 
-fn sway_logical_from_physical(outputs_json: &str, px: f64, py: f64) -> Option<(i32, i32)> {
-    let outputs: Value = serde_json::from_str(outputs_json).ok()?;
-    for out in outputs.as_array()? {
-        if out.get("active").and_then(Value::as_bool) != Some(true) {
-            continue;
-        }
-        let Some(rect) = out.get("rect") else {
-            continue;
-        };
-        let lx = rect.get("x").and_then(Value::as_f64).unwrap_or(0.0);
-        let ly = rect.get("y").and_then(Value::as_f64).unwrap_or(0.0);
-        let lw = rect.get("width").and_then(Value::as_f64).unwrap_or(0.0);
-        let lh = rect.get("height").and_then(Value::as_f64).unwrap_or(0.0);
-        let scale = out
-            .get("scale")
-            .and_then(Value::as_f64)
-            .filter(|s| *s > 0.0)
-            .unwrap_or(1.0);
-        let px0 = (lx * scale).round();
-        let py0 = (ly * scale).round();
-        let pw = (lw * scale).round();
-        let ph = (lh * scale).round();
-        if px >= px0 && px < px0 + pw && py >= py0 && py < py0 + ph {
-            return Some((
-                (lx + (px - px0) / scale).round() as i32,
-                (ly + (py - py0) / scale).round() as i32,
-            ));
-        }
-    }
-    None
-}
-
-fn place_sway_pin(socket: &Path, target_phys: Option<(f64, f64)>) {
+fn place_sway_pin(socket: &Path, title: &str, target: Option<(i32, i32)>) {
     ensure_session_pin_rules();
-    let self_pid = u64::from(std::process::id());
     for _ in 0..30 {
         if let Some(tree_json) = sway_ipc_request(socket, 4, &[])
             && let Ok(tree) = serde_json::from_str::<Value>(&tree_json)
-            && let Some(id) = find_sway_pin_id(&tree, self_pid)
+            && let Some(id) = find_sway_pin_id(&tree, title)
         {
             let mut cmd = format!("[con_id={id}] floating enable, sticky enable, border none");
-            if let Some((px, py)) = target_phys {
-                let (lx, ly) = sway_ipc_request(socket, 3, &[])
-                    .and_then(|outputs| sway_logical_from_physical(&outputs, px, py))
-                    .unwrap_or((px.round() as i32, py.round() as i32));
+            if let Some((lx, ly)) = target {
                 cmd.push_str(&format!(", move position {lx} px {ly} px"));
             }
             let _ = sway_ipc_request(socket, 0, cmd.as_bytes());
@@ -991,11 +827,13 @@ pub(crate) fn parse_kwin_snapshot(json: &str) -> Option<KWinSnapshot> {
     })
 }
 
-pub(crate) fn kwin_window_entries(excluded: &[isize]) -> Vec<crate::ui_detect::WindowEntry> {
+pub(crate) fn kwin_window_entries(
+    excluded: &[isize],
+    monitors: &[MonitorInfo],
+) -> Vec<crate::ui_detect::WindowEntry> {
     let Some(snap) = kwin_query_state() else {
         return Vec::new();
     };
-    let monitors = crate::display::monitors();
     snap.windows
         .into_iter()
         .filter_map(|w| {
@@ -1004,7 +842,7 @@ pub(crate) fn kwin_window_entries(excluded: &[isize]) -> Vec<crate::ui_detect::W
             {
                 return None;
             }
-            let (rect, scale) = scale_kwin_rect_with_scale(&monitors, w.lx, w.ly, w.lw, w.lh)?;
+            let (rect, scale) = scale_kwin_rect_with_scale(monitors, w.lx, w.ly, w.lw, w.lh)?;
             Some(crate::ui_detect::WindowEntry {
                 id: w.id,
                 rect,
@@ -1023,96 +861,81 @@ pub(crate) fn kwin_window_entries(excluded: &[isize]) -> Vec<crate::ui_detect::W
         .collect()
 }
 
-fn place_kwin_pin(target_phys: Option<(f64, f64)>) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PinUpdate {
+    NotMapped,
+    Applied,
+    Unavailable,
+}
+
+/// PID and app id identify the process's pins. Only the matching title may
+/// receive a geometry or stacking update, even when several map together.
+fn kwin_pin_script(title: &str, target: Option<(i32, i32)>, topmost: bool) -> String {
     let self_pid = std::process::id();
-    let pos_js = if let Some((px, py)) = target_phys {
-        let monitors = crate::display::monitors();
-        let (lx, ly) = monitors
-            .iter()
-            .find_map(|mon| {
-                let s = f64::from(mon.scale.max(0.5));
-                let x0 = f64::from(mon.bounds_phys.x);
-                let y0 = f64::from(mon.bounds_phys.y);
-                let x1 = x0 + f64::from(mon.bounds_phys.w);
-                let y1 = y0 + f64::from(mon.bounds_phys.h);
-                (px >= x0 && px < x1 && py >= y0 && py < y1).then_some((px / s, py / s))
-            })
-            .unwrap_or((px, py));
-        format!(
-            "w.frameGeometry = Object.assign({{}}, w.frameGeometry, {{ x: {}, y: {} }});",
-            lx.round() as i32,
-            ly.round() as i32
-        )
-    } else {
-        String::new()
-    };
-    let js = format!(
+    let caption = Value::String(title.to_owned());
+    let app_id = PIN_APP_ID.to_ascii_lowercase();
+    let pos_js = target.map(|(x, y)| format!(
+        "var frame = w.frameGeometry; frame.x = {x}; frame.y = {y}; w.frameGeometry = frame;"
+    )).unwrap_or_default();
+    format!(
         r#"
 (function() {{
   var list = (typeof workspace.windowList === "function")
     ? workspace.windowList()
     : workspace.clientList();
+  var result = "pending";
   for (var i = 0; i < list.length; ++i) {{
     var w = list[i];
-    if (!w) continue;
-    var cls = String(w.resourceClass || "").toLowerCase();
-    if (Number(w.pid || 0) === {self_pid} && cls.indexOf("irispick.pin") !== -1) {{
-      w.keepAbove = true;
-      w.skipTaskbar = true;
-      w.noBorder = true;
-      {pos_js}
-    }}
+    if (!w || Number(w.pid || 0) !== {self_pid}) continue;
+    if (String(w.resourceClass || "").toLowerCase() !== "{app_id}") continue;
+    if (String(w.captionNormal || w.caption || "") !== {caption}) continue;
+    w.skipTaskbar = true;
+    w.noBorder = true;
+    {pos_js}
+    w.keepAbove = {topmost};
+    result = w.keepAbove === {topmost} ? "applied" : "unavailable";
+    break;
   }}
+  callDBus("__IRISPICK_BUS__", "/IrisPickKWinHelper", "io.github.irispick.KWinBridge",
+           "report", result);
 }})();
 "#
-    );
-    let _ = run_kwin_script(&js, false);
+    )
 }
 
-fn gnome_logical_from_physical(px: f64, py: f64) -> (i32, i32) {
-    for mon in crate::display::monitors() {
-        let scale = f64::from(mon.scale.max(0.5));
-        let x0 = f64::from(mon.bounds_phys.x);
-        let y0 = f64::from(mon.bounds_phys.y);
-        let x1 = x0 + f64::from(mon.bounds_phys.w);
-        let y1 = y0 + f64::from(mon.bounds_phys.h);
-        if px >= x0 && px < x1 && py >= y0 && py < y1 {
-            return ((px / scale).round() as i32, (py / scale).round() as i32);
-        }
-    }
-    (px.round() as i32, py.round() as i32)
-}
-
-fn place_gnome_pin(target_phys: Option<(f64, f64)>) {
-    let self_pid = u64::from(std::process::id());
-    for _ in 0..30 {
-        let Some(pins) = crate::gnome_extension::pin_windows_from_extension() else {
-            return;
+fn configure_pin(title: &str, target: Option<(i32, i32)>, topmost: bool) -> PinUpdate {
+    if is_kwin() {
+        let script = kwin_pin_script(title, target, topmost);
+        return match run_kwin_script(&script, true).as_deref() {
+            Some("pending") => PinUpdate::NotMapped,
+            Some("applied") => PinUpdate::Applied,
+            _ => PinUpdate::Unavailable,
         };
-        let mut found = None;
-        for (id, pid) in pins {
-            if pid != 0 && pid != self_pid {
-                continue;
-            }
-            let mut seen = seen_pin_ids()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if seen.insert(id) {
-                found = Some(id);
-                break;
-            }
-        }
-        if let Some(id) = found {
-            if let Some((px, py)) = target_phys {
-                let (lx, ly) = gnome_logical_from_physical(px, py);
-                if crate::gnome_extension::move_pin_from_extension(id, lx, ly) {
-                    log::debug!("gnome: placed pin window id={id} at logical ({lx},{ly})");
-                }
-            }
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(25));
     }
+    if crate::gnome_extension::is_gnome_session()
+        && let Some(pins) = crate::gnome_extension::pin_windows_from_extension()
+    {
+        let self_pid = u64::from(std::process::id());
+        let Some((id, _, _)) = pins
+            .into_iter()
+            .find(|(_, pid, caption)| *pid == self_pid && caption == title)
+        else {
+            return PinUpdate::NotMapped;
+        };
+        if let Some((x, y)) = target
+            && !crate::gnome_extension::move_pin_from_extension(id, x, y)
+        {
+            log::debug!("GNOME could not place {title}");
+        }
+        if crate::gnome_extension::set_pin_topmost_from_extension(id, topmost) {
+            return PinUpdate::Applied;
+        }
+    }
+    PinUpdate::Unavailable
+}
+
+pub(crate) fn set_pin_topmost(title: &str, enabled: bool) -> bool {
+    configure_pin(title, None, enabled) == PinUpdate::Applied
 }
 
 // ---------------------------------------------------------------------------
@@ -1189,8 +1012,10 @@ fn platform_label() -> String {
 /// `--diagnostics-probe`.
 pub fn collect_diagnostics() -> SystemDiagnostics {
     let (kind, detection_source) = detect_compositor();
-    let globals = probe_wayland_globals();
-    let session_protocol = if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
+    let session_protocol = if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+    {
         "Wayland"
     } else if std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) {
         "X11"
@@ -1207,6 +1032,129 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
         compositor = format!("Niri ({ver})");
     }
 
+    let x11 = matches!(kind, CompositorKind::X11(_));
+    let mut capabilities = if x11 {
+        x11_capabilities()
+    } else {
+        wayland_capabilities(kind)
+    };
+    let runtime = crate::service::runtime_report();
+    let running = runtime.is_some();
+    capabilities.push(if running {
+        item("Resident IPC", CapabilityState::Active, "Unix socket")
+    } else {
+        item(
+            "Resident IPC",
+            CapabilityState::Unavailable,
+            iris_i18n::t("No resident response"),
+        )
+    });
+    merge_runtime(&mut capabilities, runtime.unwrap_or_default());
+    if !capabilities
+        .iter()
+        .any(|c| c.name == iris_i18n::t("Global shortcuts"))
+    {
+        let detail = if x11 {
+            iris_i18n::t("X11 GrabKey registration unverified")
+        } else if !global_shortcuts_portal_available() {
+            iris_i18n::t("GlobalShortcuts portal unavailable")
+        } else if !desktop_file_installed() {
+            iris_i18n::t("GlobalShortcuts desktop entry missing")
+        } else {
+            iris_i18n::t("GlobalShortcuts available, binding unverified")
+        };
+        capabilities.push(item(
+            "Global shortcuts",
+            CapabilityState::Unavailable,
+            detail,
+        ));
+    }
+    let watcher = crate::gnome_extension::block_on_timeout(Duration::from_millis(350), async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let bus = zbus::fdo::DBusProxy::new(&conn).await.ok()?;
+        bus.name_has_owner("org.kde.StatusNotifierWatcher".try_into().ok()?)
+            .await
+            .ok()
+    })
+    .flatten()
+    .unwrap_or(false);
+    capabilities.push(item(
+        "Tray host",
+        if watcher {
+            CapabilityState::Active
+        } else {
+            CapabilityState::Unavailable
+        },
+        "org.kde.StatusNotifierWatcher",
+    ));
+    capabilities.push(match crate::startup::launch_at_login_enabled() {
+        Ok(true) => item(
+            "Launch at login",
+            CapabilityState::Active,
+            iris_i18n::t("Enabled"),
+        ),
+        Ok(false) => item(
+            "Launch at login",
+            CapabilityState::Unavailable,
+            iris_i18n::t("Disabled"),
+        ),
+        Err(err) => item("Launch at login", CapabilityState::Unavailable, err),
+    });
+
+    SystemDiagnostics {
+        version: env!("CARGO_PKG_VERSION").into(),
+        platform: platform_label(),
+        session: session_protocol,
+        compositor,
+        detection_source,
+        capabilities,
+        system_action: None,
+    }
+}
+
+fn item(name: &'static str, state: CapabilityState, detail: impl Into<String>) -> CapabilityItem {
+    CapabilityItem {
+        name: iris_i18n::t(name).into(),
+        state,
+        detail: detail.into(),
+    }
+}
+
+fn merge_runtime(rows: &mut Vec<CapabilityItem>, observations: Vec<CapabilityItem>) {
+    for observed in observations {
+        let key = match observed.name.as_str() {
+            "Last capture" => "Last capture",
+            "GPU zero-copy" => "GPU zero-copy",
+            "Global shortcuts" => "Global shortcuts",
+            _ => continue,
+        };
+        rows.retain(|row| row.name != iris_i18n::t(key));
+        rows.push(item(key, observed.state, observed.detail));
+    }
+}
+
+fn x11_capabilities() -> Vec<CapabilityItem> {
+    use CapabilityState::{Active, Fallback, Unavailable};
+    if crate::x11::monitors().is_empty() {
+        return vec![item(
+            "Screen capture",
+            Unavailable,
+            iris_i18n::t("No X11 connection"),
+        )];
+    }
+    vec![
+        item("Screen capture", Active, "X11 GetImage · SDR"),
+        item("GPU zero-copy", Fallback, iris_i18n::t("CPU upload")),
+        item("HDR display metadata", Unavailable, "SDR"),
+        item("Active monitor & cursor", Active, "RandR / QueryPointer"),
+        item("Element auto-detection", Active, "EWMH / QueryTree"),
+        item("Pin auto-float & placement", Active, "X11 / EWMH"),
+        item("Persistent clipboard", Active, "arboard (X11)"),
+    ]
+}
+
+fn wayland_capabilities(kind: CompositorKind) -> Vec<CapabilityItem> {
+    let globals = probe_wayland_globals();
     let mut capabilities = Vec::new();
 
     // 1. Screen capture
@@ -1263,8 +1211,8 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
         {
             CapabilityItem {
                 name: iris_i18n::t("GPU zero-copy").into(),
-                state: CapabilityState::Active,
-                detail: iris_i18n::t("Vulkan DMA-BUF (zwp_linux_dmabuf_v1)").into(),
+                state: CapabilityState::Fallback,
+                detail: iris_i18n::t("DMA-BUF advertised, import unverified").into(),
             }
         }
         Some(_) if cfg!(feature = "wgpu-backend") => CapabilityItem {
@@ -1298,7 +1246,7 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
                     name: iris_i18n::t("HDR display metadata").into(),
                     state: CapabilityState::Active,
                     detail: iris_i18n::tf(
-                        "wp-color-management-v1 (ExtLinear+sRGB scRGB; PQ/HLG degrades to 8-bit sRGB); HDR metadata on {hdr} of {total} display(s)",
+                        "wp-color-management-v1 · HDR metadata on {hdr} of {total} display(s)",
                         &[
                             ("hdr", &hdr_count.to_string()),
                             ("total", &monitors.len().to_string()),
@@ -1327,12 +1275,13 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
     };
     capabilities.push(hdr_item);
 
+    let gnome = matches!(kind, CompositorKind::Gnome).then(crate::extension_status);
     // 4. Active monitor & cursor
     let monitor_item = match kind {
         CompositorKind::Hyprland => CapabilityItem {
             name: iris_i18n::t("Active monitor & cursor").into(),
             state: CapabilityState::Active,
-            detail: iris_i18n::t("Hyprland j/cursorpos + j/monitors").into(),
+            detail: iris_i18n::t("Hyprland j/cursorpos + xdg-output").into(),
         },
         CompositorKind::KWin => CapabilityItem {
             name: iris_i18n::t("Active monitor & cursor").into(),
@@ -1351,7 +1300,7 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
             detail: iris_i18n::t("Sway GET_OUTPUTS IPC (focused monitor only; no global cursor)")
                 .into(),
         },
-        CompositorKind::Gnome => match crate::extension_status() {
+        CompositorKind::Gnome => match gnome.as_ref().expect("GNOME status") {
             crate::GnomeExtensionStatus::Active => CapabilityItem {
                 name: iris_i18n::t("Active monitor & cursor").into(),
                 state: CapabilityState::Active,
@@ -1406,11 +1355,11 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
             state: CapabilityState::Active,
             detail: iris_i18n::t("KWin Scripting stacking order").into(),
         },
-        CompositorKind::Gnome => match crate::extension_status() {
+        CompositorKind::Gnome => match gnome.as_ref().expect("GNOME status") {
             crate::GnomeExtensionStatus::Active => CapabilityItem {
                 name: iris_i18n::t("Element auto-detection").into(),
                 state: CapabilityState::Active,
-                detail: iris_i18n::t("GNOME Shell extension + AT-SPI").into(),
+                detail: iris_i18n::t("GNOME Shell extension (optional AT-SPI)").into(),
             },
             crate::GnomeExtensionStatus::Disabled => CapabilityItem {
                 name: iris_i18n::t("Element auto-detection").into(),
@@ -1422,7 +1371,7 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
                 state: CapabilityState::Unavailable,
                 detail: iris_i18n::tf(
                     "GNOME Shell extension error: {err}",
-                    &[("err", &err)],
+                    &[("err", err)],
                 ),
             },
             crate::GnomeExtensionStatus::Missing => CapabilityItem {
@@ -1461,7 +1410,7 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
             state: CapabilityState::Active,
             detail: iris_i18n::t("KWin keepAbove / skipTaskbar / frameGeometry").into(),
         },
-        CompositorKind::Gnome => match crate::extension_status() {
+        CompositorKind::Gnome => match gnome.as_ref().expect("GNOME status") {
             crate::GnomeExtensionStatus::Active => CapabilityItem {
                 name: iris_i18n::t("Pin auto-float & placement").into(),
                 state: CapabilityState::Active,
@@ -1513,55 +1462,64 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
             state: CapabilityState::Active,
             detail: iris_i18n::t("wlr-data-control-unstable-v1 (wl-clipboard-rs)").into(),
         },
-        _ => CapabilityItem {
-            name: iris_i18n::t("Persistent clipboard").into(),
-            state: CapabilityState::Fallback,
-            detail: iris_i18n::t("arboard seat clipboard").into(),
-        },
+        _ if std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) => item(
+            "Persistent clipboard",
+            CapabilityState::Fallback,
+            "arboard (XWayland)",
+        ),
+        _ => item(
+            "Persistent clipboard",
+            CapabilityState::Unavailable,
+            iris_i18n::t("No data-control protocol or XWayland display"),
+        ),
     };
     capabilities.push(clip_item);
 
-    // 9. Global shortcuts & IPC
-    let portal_ok = global_shortcuts_portal_available();
-    let desktop_ok = desktop_file_installed();
-    let (shortcuts_state, shortcuts_detail) = match (portal_ok, desktop_ok) {
-        (true, true) => (
-            CapabilityState::Active,
-            iris_i18n::t("GlobalShortcuts portal + Unix socket IPC"),
-        ),
-        (true, false) => (
-            CapabilityState::Fallback,
-            iris_i18n::t(
-                "GlobalShortcuts portal available but desktop entry missing; Unix socket IPC only",
-            ),
-        ),
-        (false, _) => (
-            CapabilityState::Fallback,
-            iris_i18n::t(
-                "Unix socket IPC only (GlobalShortcuts portal unavailable; bind hotkeys in compositor)",
-            ),
-        ),
-    };
-    capabilities.push(CapabilityItem {
-        name: iris_i18n::t("Global shortcuts & IPC").into(),
-        state: shortcuts_state,
-        detail: shortcuts_detail.into(),
-    });
-
-    SystemDiagnostics {
-        version: env!("CARGO_PKG_VERSION").into(),
-        platform: platform_label(),
-        session: session_protocol,
-        compositor,
-        detection_source,
-        capabilities,
-        system_action: None,
-    }
+    capabilities
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x11_desktop_labels_do_not_enable_wayland_paths() {
+        for desktop in ["GNOME", "KDE"] {
+            let (kind, _) = detect_compositor_from(
+                false,
+                false,
+                false,
+                true,
+                None,
+                Some(desktop),
+                None,
+                None,
+                Some(":1"),
+            );
+            assert_eq!(kind, CompositorKind::X11(desktop.into()));
+        }
+    }
+
+    #[test]
+    fn reported_import_replaces_the_protocol_prediction() {
+        let mut rows = vec![item(
+            "GPU zero-copy",
+            CapabilityState::Fallback,
+            "unverified",
+        )];
+        merge_runtime(
+            &mut rows,
+            vec![CapabilityItem {
+                name: "GPU zero-copy".into(),
+                state: CapabilityState::Active,
+                detail: "verified".into(),
+            }],
+        );
+        assert_eq!(
+            rows,
+            [item("GPU zero-copy", CapabilityState::Active, "verified")]
+        );
+    }
 
     #[test]
     fn detects_all_four_target_wms_and_fallbacks() {
@@ -1656,23 +1614,16 @@ mod tests {
 
     #[test]
     fn maps_hyprland_cursor_and_niri_pin_coordinates() {
-        let monitors = r#"[
-            {"x":0,"y":0,"width":2560,"height":1440,"scale":1.0},
-            {"x":2560,"y":0,"width":3840,"height":2160,"scale":2.0}
-        ]"#;
         let cursor = r#"{"x":3060,"y":200}"#;
-        assert_eq!(
-            parse_hyprland_cursor_physical(cursor, monitors),
-            Some((6120, 400))
-        );
+        assert_eq!(parse_hyprland_cursor(cursor), Some((3060.0, 200.0)));
 
         let outputs = r#"{"Ok":{"Outputs":{
             "HDMI-A-1":{"logical":{"x":0,"y":0,"width":2560,"height":1440,"scale":1.0}},
             "DP-1":{"logical":{"x":2560,"y":0,"width":1920,"height":1080,"scale":2.0}}
         }}}"#;
         assert_eq!(
-            niri_floating_target_from_physical(outputs, 5320.0, 200.0),
-            Some(("DP-1".into(), 100.0, 100.0))
+            niri_floating_target(outputs, 2660, 100),
+            Some(("DP-1".into(), 100, 100))
         );
     }
 
@@ -1701,21 +1652,58 @@ mod tests {
     }
 
     #[test]
-    fn converts_sway_physical_coords_to_logical_on_hidpi() {
-        let outputs = r#"[
-            {"name":"HDMI-A-1","active":true,"scale":1.0,"rect":{"x":0,"y":0,"width":2560,"height":1440}},
-            {"name":"DP-1","active":true,"scale":2.0,"rect":{"x":2560,"y":0,"width":1920,"height":1080}}
-        ]"#;
-        // On DP-1 (scale=2.0), physical x=5120 maps to logical 2560;
-        // physical (5320, 200) -> logical (2660, 100).
+    fn converts_pin_physical_coords_to_logical_on_hidpi() {
+        let monitor = |name: &str, x: i32, width: i32, scale: f32| {
+            let bounds = RectI::new(x, 0, width, 1440);
+            MonitorInfo {
+                id: 0,
+                device_name: name.to_owned(),
+                bounds_phys: bounds,
+                work_phys: bounds,
+                scale,
+                hdr: None,
+                native_handle: 1,
+                adapter_luid: 0,
+            }
+        };
+        let screens = [
+            monitor("HDMI-A-1", 0, 2560, 1.0),
+            monitor("DP-1", 5120, 3840, 2.0),
+        ];
         assert_eq!(
-            sway_logical_from_physical(outputs, 5320.0, 200.0),
+            pin_logical_target(&screens, 5320.0, 200.0),
             Some((2660, 100))
         );
-        // On HDMI-A-1 (scale=1.0), physical (300, 400) -> logical (300, 400).
+        assert_eq!(pin_logical_target(&screens, 300.0, 400.0), Some((300, 400)));
         assert_eq!(
-            sway_logical_from_physical(outputs, 300.0, 400.0),
-            Some((300, 400))
+            pin_logical_target(&screens, 5320.0, -10.0),
+            Some((2660, -5))
         );
+        assert_eq!(pin_logical_target(&[], 300.0, 400.0), None);
+    }
+
+    #[test]
+    fn pin_matching_is_per_window_and_process() {
+        let pid = std::process::id();
+        let tree = serde_json::json!({"floating_nodes": [
+            {"id":1, "pid":pid, "app_id":PIN_APP_ID, "name":"Pin #1"},
+            {"id":2, "pid":0, "app_id":PIN_APP_ID, "name":"Pin #2"},
+            {"id":3, "pid":pid, "app_id":PIN_APP_ID, "name":"Pin #2"},
+        ]});
+        assert_eq!(find_sway_pin_id(&tree, "Pin #1"), Some(1));
+        assert_eq!(find_sway_pin_id(&tree, "Pin #2"), Some(3));
+        assert_eq!(find_sway_pin_id(&tree, "Pin #3"), None);
+    }
+
+    #[test]
+    fn kwin_only_moves_the_named_pin_and_confirms_stacking() {
+        let script = kwin_pin_script("贴图 #2", Some((-85, 60)), true);
+        let caption = script.find(r#"!== "贴图 #2""#).unwrap();
+        assert!(script.find("frame.x = -85").unwrap() > caption);
+        assert!(script.contains("w.keepAbove === true"));
+        let toggle = kwin_pin_script("Pin \"A\" #7", None, false);
+        assert!(toggle.contains(r#"!== "Pin \"A\" #7""#));
+        assert!(!toggle.contains("w.frameGeometry"));
+        assert!(toggle.contains("w.keepAbove === false"));
     }
 }

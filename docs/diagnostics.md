@@ -90,6 +90,12 @@ grants access to the selected apps. Entering element-detection mode with Tab
 also triggers the legacy system prompt once on systems where that prompt is
 still honored.
 
+On Linux, the [resident report](linux.md#diagnostics) supplements the session
+probe with actual shortcut registrations and recent capture results. For an
+output to the left of the primary display, use signed screen coordinates such
+as `--ui-element-probe --at-x -100 --at-y 120`. Capture probes take
+non-negative pixel coordinates within the selected frame.
+
 ## Logs and measurements
 
 `RUST_LOG=info` enables lifecycle logs. The resident logs

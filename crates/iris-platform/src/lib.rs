@@ -34,10 +34,22 @@ pub enum CaptureError {
     NoMonitor,
     #[error("screen capture permission denied")]
     PermissionDenied,
+    #[error("screen capture cancelled")]
+    Cancelled,
+}
+
+impl CaptureError {
+    /// Only retry errors that could be specific to shared-texture capture.
+    pub fn can_retry_cpu(&self) -> bool {
+        matches!(
+            self,
+            Self::Backend(_) | Self::HdrFormatRejected | Self::Unsupported
+        )
+    }
 }
 
 /// Events raised by the OS tray / status-bar integration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppEvent {
     Screenshot,
     About,
@@ -53,6 +65,8 @@ pub enum AppEvent {
     /// Tray-menu restore of the last closed pin.
     TrayRestorePin,
     TogglePins,
+    PinFiles(Vec<std::path::PathBuf>),
+    PinText(String),
 }
 
 /// Actions exposed by a pin's context menu. Kept backend-neutral so the
@@ -102,6 +116,11 @@ pub trait AppService {
 /// Screen capture backend. Implementations own their capture thread/session
 /// and must be safe to call from the UI thread.
 pub trait Capture: Send + Sync {
+    /// Interactive capture may need a system picker and may return another
+    /// output. Wait for its frame before preparing the overlay in that case.
+    fn interactive_capture(&self) -> bool {
+        false
+    }
     fn monitors(&self) -> Vec<MonitorInfo>;
     fn monitor_at_pointer(&self) -> Option<MonitorInfo>;
     /// Blocking capture of one monitor. `shared` asks for a platform shared
@@ -272,6 +291,28 @@ pub trait WindowOps: Send + Sync {
     /// Let pointer events fall through a pinned window to the apps behind it.
     fn set_mouse_passthrough(&self, _window: &winit::window::Window, _enabled: bool) {}
 
+    /// Keep the exit control interactive during passthrough. Its rectangle is
+    /// in physical pixels relative to the content area. None restores input.
+    fn set_pin_input_region(
+        &self,
+        window: &winit::window::Window,
+        exit: Option<iris_core::geometry::RectI>,
+    ) -> bool {
+        self.set_mouse_passthrough(window, exit.is_some());
+        true
+    }
+
+    /// Apply a pin's requested stacking level. Return false when the desktop
+    /// cannot change it so the UI keeps the previous state.
+    fn set_pin_topmost(&self, window: &winit::window::Window, enabled: bool) -> bool {
+        window.set_window_level(if enabled {
+            winit::window::WindowLevel::AlwaysOnTop
+        } else {
+            winit::window::WindowLevel::Normal
+        });
+        true
+    }
+
     /// Backing scale of the display where a new pin will be created, used to
     /// convert the logical image border into physical window pixels.
     fn pin_window_scale(&self) -> f64 {
@@ -311,6 +352,11 @@ pub trait WindowOps: Send + Sync {
     /// Re-apply taskbar/tool-window attributes after the first show; some
     /// window systems reset them while applying visibility flags.
     fn floating_window_shown(&self, _window: &winit::window::Window) {}
+
+    /// Apply per-pin placement and stacking when first shown or restored.
+    fn pin_window_shown(&self, window: &winit::window::Window, _topmost: bool) {
+        self.floating_window_shown(window);
+    }
 
     /// Open a native, non-clipped context menu for a pin at physical screen
     /// coordinates. The default is unsupported (in-window fallback).

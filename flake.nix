@@ -187,7 +187,7 @@
         in
         {
           options.services.irispick = {
-            enable = lib.mkEnableOption "IrisPick Wayland screenshot, annotation, OCR and pin daemon";
+            enable = lib.mkEnableOption "IrisPick Linux screenshot, annotation, OCR and pin daemon";
 
             package = lib.mkOption {
               type = lib.types.package;
@@ -224,10 +224,10 @@
 
             systemd.user.services.irispick = {
               Unit = {
-                Description = "IrisPick Wayland screenshot, annotation, OCR and pin daemon";
+                Description = "IrisPick Linux screenshot, annotation, OCR and pin daemon";
                 PartOf = [ cfg.systemdTarget ];
                 After = [ cfg.systemdTarget ];
-                ConditionEnvironment = "WAYLAND_DISPLAY";
+                ConditionEnvironment = [ "|WAYLAND_DISPLAY" "|WAYLAND_SOCKET" "|DISPLAY" ];
               };
 
               Service = {

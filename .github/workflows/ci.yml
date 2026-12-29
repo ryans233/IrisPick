@@ -85,22 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            cmake \
-            libwayland-dev \
-            libxkbcommon-dev \
-            libfontconfig1-dev \
-            libgl1-mesa-dev \
-            libx11-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxrandr-dev \
-            libpipewire-0.3-dev \
-            libclang-dev
+      - run: scripts/ci-linux-deps.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -110,3 +95,21 @@ jobs:
       - run: cargo test --workspace
       - run: cargo build -p irispick
       - run: cargo check -p irispick --no-default-features
+      - name: Verify X11 clipboard ownership after overlay cleanup
+        run: |
+          runtime=$(mktemp -d)
+          XDG_RUNTIME_DIR="$runtime" IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1 \
+            dbus-run-session -- xvfb-run -a cargo test --locked -p iris-platform-linux --test x11_clipboard -- --ignored
+      - name: Fetch and verify OCR models
+        run: |
+          python3 scripts/fetch-ocr-models.py
+          cargo test -p iris-ocr --test service -- --ignored --nocapture
+      - name: Package and test Linux installers on headless Wayland and X11
+        run: |
+          scripts/package-linux.sh 0.0.0-ci target/debug/irispick
+          scripts/test-linux-packages.sh 0.0.0-ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: irispick-Linux-x86_64-debug
+          path: target/linux-dist/*.tar.gz
+          if-no-files-found: error

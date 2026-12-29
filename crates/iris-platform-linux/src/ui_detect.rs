@@ -1,4 +1,4 @@
-//! Compositor window-level UI element detector for Linux / Wayland.
+//! Linux window snapshots and optional AT-SPI control detection.
 //!
 //! Queries window geometry in Z-order from the active compositor's IPC socket:
 //! - Niri (`$NIRI_SOCKET`)
@@ -106,19 +106,24 @@ impl DetectorEngine for LinuxDetectorEngine {
         self.enabled = config.linux_elements;
         if !self.enabled {
             self.snapshot.clear();
+            self.atspi = None;
             self.atspi_apps.clear();
             return;
         }
-        self.monitors = crate::display::monitors();
-        self.snapshot = query_compositor_windows(&config.excluded);
-        if self.atspi.is_none() {
-            self.atspi = AtspiClient::connect();
+        if crate::is_x11() {
+            // X11 screen coordinates are already physical, regardless of Xft DPI.
+            self.monitors.clear();
+            self.snapshot = crate::x11::windows(&config.excluded);
+        } else {
+            self.monitors = crate::display::monitors();
+            self.snapshot = query_compositor_windows(&config.excluded, &self.monitors);
         }
-        self.atspi_apps = self
-            .atspi
-            .as_ref()
-            .map(AtspiClient::list_apps)
-            .unwrap_or_default();
+        // Connect lazily on the first control query. A window-only
+        // snapshot must not contact the accessibility bus.
+        self.atspi_apps.clear();
+        if config.only_window {
+            self.atspi = None;
+        }
     }
 
     fn detect(
@@ -223,9 +228,9 @@ fn connect_ipc(path: &Path) -> Option<UnixStream> {
     Some(stream)
 }
 
-fn query_compositor_windows(excluded: &[isize]) -> Vec<WindowEntry> {
+fn query_compositor_windows(excluded: &[isize], outputs: &[MonitorInfo]) -> Vec<WindowEntry> {
     if let Some(socket) = std::env::var_os("NIRI_SOCKET").filter(|v| !v.is_empty())
-        && let Some(windows) = query_niri_windows(Path::new(&socket), excluded)
+        && let Some(windows) = query_niri_windows(Path::new(&socket), excluded, outputs)
     {
         return windows;
     }
@@ -246,31 +251,30 @@ fn query_compositor_windows(excluded: &[isize]) -> Vec<WindowEntry> {
                 .join(".socket.sock"),
         );
         for socket in candidates {
-            if let Some(windows) = query_hyprland_windows(&socket, excluded) {
+            if let Some(windows) = query_hyprland_windows(&socket, excluded, outputs) {
                 return windows;
             }
         }
     }
     if let Some(socket) = std::env::var_os("SWAYSOCK").filter(|v| !v.is_empty())
-        && let Some(windows) = query_sway_windows(Path::new(&socket), excluded)
+        && let Some(windows) = query_sway_windows(Path::new(&socket), excluded, outputs)
     {
         return windows;
     }
     if crate::wm::is_kwin() {
-        return crate::wm::kwin_window_entries(excluded);
+        return crate::wm::kwin_window_entries(excluded, outputs);
     }
     if crate::gnome_extension::is_gnome_session()
-        && let Some(windows) = query_gnome_windows(excluded)
+        && let Some(windows) = query_gnome_windows(excluded, outputs)
     {
         return windows;
     }
     Vec::new()
 }
 
-fn query_gnome_windows(excluded: &[isize]) -> Option<Vec<WindowEntry>> {
+fn query_gnome_windows(excluded: &[isize], outputs: &[MonitorInfo]) -> Option<Vec<WindowEntry>> {
     let items = crate::gnome_extension::windows_from_extension()?;
-    let monitors = crate::display::monitors();
-    Some(parse_gnome_windows(&items, excluded, &monitors))
+    Some(parse_gnome_windows(&items, excluded, outputs))
 }
 
 fn parse_gnome_windows(
@@ -317,12 +321,9 @@ fn parse_gnome_windows(
             continue;
         }
         let pid = item.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
-        let frame = RectI::new(
-            (x * scale).round() as i32,
-            (y * scale).round() as i32,
-            (w * scale).round() as i32,
-            (h * scale).round() as i32,
-        );
+        let output = OutputRect::at(monitors, x + 0.5 * w, y + 0.5 * h, scale);
+        let scale = output.scale;
+        let frame = output.project(x, y, w, h);
         if frame.is_empty() {
             continue;
         }
@@ -330,29 +331,8 @@ fn parse_gnome_windows(
         let cy = item.get("cy").and_then(Value::as_f64).unwrap_or(y);
         let cw = item.get("cw").and_then(Value::as_f64).unwrap_or(w);
         let ch = item.get("ch").and_then(Value::as_f64).unwrap_or(h);
-        let mut client = RectI::new(
-            (cx * scale).round() as i32,
-            (cy * scale).round() as i32,
-            (cw * scale).round() as i32,
-            (ch * scale).round() as i32,
-        )
-        .intersect(&frame);
-        if client.is_empty() {
-            client = frame;
-        }
-        let rect = if let Some(monitor) = monitors.iter().find(|monitor| {
-            let cx = frame.x + frame.w / 2;
-            let cy = frame.y + frame.h / 2;
-            monitor.bounds_phys.contains(cx, cy)
-        }) {
-            frame.intersect(&monitor.bounds_phys)
-        } else {
-            frame
-        };
-        if rect.is_empty() {
-            continue;
-        }
-        let client_rect = client.intersect(&rect);
+        let rect = frame;
+        let client_rect = output.project(cx, cy, cw, ch).intersect(&rect);
         let process = if pid > 0 {
             format!("pid:{pid}")
         } else {
@@ -389,11 +369,15 @@ fn niri_request(socket: &Path, request: &str) -> Option<String> {
     Some(line)
 }
 
-fn query_niri_windows(socket: &Path, excluded: &[isize]) -> Option<Vec<WindowEntry>> {
+fn query_niri_windows(
+    socket: &Path,
+    excluded: &[isize],
+    layout: &[MonitorInfo],
+) -> Option<Vec<WindowEntry>> {
     let outputs = niri_request(socket, "\"Outputs\"\n")?;
     let workspaces = niri_request(socket, "\"Workspaces\"\n")?;
     let windows = niri_request(socket, "\"Windows\"\n")?;
-    parse_niri_windows(&outputs, &workspaces, &windows, excluded)
+    parse_niri_windows(&outputs, &workspaces, &windows, layout, excluded)
 }
 
 #[derive(Clone, Copy)]
@@ -402,6 +386,66 @@ struct OutputRect {
     logical_y: f64,
     scale: f64,
     bounds_phys: RectI,
+}
+
+impl OutputRect {
+    fn standalone(scale: f64) -> Self {
+        Self {
+            logical_x: 0.0,
+            logical_y: 0.0,
+            scale,
+            bounds_phys: RectI::new(0, 0, 0, 0),
+        }
+    }
+
+    fn from_monitor(m: &MonitorInfo) -> Self {
+        let logical = crate::display::logical_bounds(m);
+        Self {
+            logical_x: f64::from(logical.x),
+            logical_y: f64::from(logical.y),
+            scale: f64::from(m.scale),
+            bounds_phys: m.bounds_phys,
+        }
+    }
+
+    fn at(monitors: &[MonitorInfo], x: f64, y: f64, scale: f64) -> Self {
+        monitors
+            .iter()
+            .find(|m| {
+                crate::display::logical_bounds(m).contains(x.floor() as i32, y.floor() as i32)
+            })
+            .map(Self::from_monitor)
+            .unwrap_or_else(|| Self::standalone(scale))
+    }
+
+    fn named(mut self, monitors: &[MonitorInfo], name: &str) -> Self {
+        if let Some(m) = monitors.iter().find(|m| m.device_name == name) {
+            self.bounds_phys = m.bounds_phys;
+        }
+        self
+    }
+
+    fn project(self, x: f64, y: f64, w: f64, h: f64) -> RectI {
+        let px = |v: f64| self.bounds_phys.x + ((v - self.logical_x) * self.scale).round() as i32;
+        let py = |v: f64| self.bounds_phys.y + ((v - self.logical_y) * self.scale).round() as i32;
+        let rect = RectI::new(px(x), py(y), px(x + w) - px(x), py(y + h) - py(y));
+        if self.bounds_phys.is_empty() {
+            rect
+        } else {
+            rect.intersect(&self.bounds_phys)
+        }
+    }
+}
+
+pub(crate) fn project_window(
+    monitors: &[MonitorInfo],
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> (RectI, f64) {
+    let out = OutputRect::at(monitors, x + 0.5 * w, y + 0.5 * h, 1.0);
+    (out.project(x, y, w, h), out.scale)
 }
 
 /// Returns `Some(true)` if non-floating Niri windows expose
@@ -437,6 +481,7 @@ fn parse_niri_windows(
     outputs_json: &str,
     workspaces_json: &str,
     windows_json: &str,
+    layout: &[MonitorInfo],
     excluded: &[isize],
 ) -> Option<Vec<WindowEntry>> {
     let outputs_val: Value = serde_json::from_str(outputs_json).ok()?;
@@ -471,7 +516,8 @@ fn parse_niri_windows(
                 logical_y: ly,
                 scale,
                 bounds_phys,
-            },
+            }
+            .named(layout, name),
         );
     }
 
@@ -558,17 +604,7 @@ fn parse_niri_windows(
             continue;
         }
 
-        let gx = (out.logical_x + tx + ox) * out.scale;
-        let gy = (out.logical_y + ty + oy) * out.scale;
-        let gw = w * out.scale;
-        let gh = h * out.scale;
-        let rect = RectI::new(
-            gx.round() as i32,
-            gy.round() as i32,
-            gw.round() as i32,
-            gh.round() as i32,
-        )
-        .intersect(&out.bounds_phys);
+        let rect = out.project(out.logical_x + tx + ox, out.logical_y + ty + oy, w, h);
         if rect.is_empty() {
             continue;
         }
@@ -636,11 +672,15 @@ fn hyprland_request(socket: &Path, request: &str) -> Option<String> {
     Some(body)
 }
 
-fn query_hyprland_windows(socket: &Path, excluded: &[isize]) -> Option<Vec<WindowEntry>> {
+fn query_hyprland_windows(
+    socket: &Path,
+    excluded: &[isize],
+    layout: &[MonitorInfo],
+) -> Option<Vec<WindowEntry>> {
     let monitors = hyprland_request(socket, "j/monitors")?;
     let clients = hyprland_request(socket, "j/clients")?;
     let layers = hyprland_request(socket, "j/layers");
-    parse_hyprland_scene(&monitors, &clients, layers.as_deref(), excluded)
+    parse_hyprland_scene(&monitors, &clients, layers.as_deref(), layout, excluded)
 }
 
 #[cfg(test)]
@@ -649,20 +689,21 @@ fn parse_hyprland_clients(
     clients_json: &str,
     excluded: &[isize],
 ) -> Option<Vec<WindowEntry>> {
-    parse_hyprland_scene(monitors_json, clients_json, None, excluded)
+    parse_hyprland_scene(monitors_json, clients_json, None, &[], excluded)
 }
 
 fn parse_hyprland_scene(
     monitors_json: &str,
     clients_json: &str,
     layers_json: Option<&str>,
+    layout: &[MonitorInfo],
     excluded: &[isize],
 ) -> Option<Vec<WindowEntry>> {
     let monitors_val: Value = serde_json::from_str(monitors_json).ok()?;
     let clients_val: Value = serde_json::from_str(clients_json).ok()?;
 
-    let mut active_ws: HashMap<i64, (f64, RectI, bool)> = HashMap::new();
-    let mut monitor_scales: HashMap<String, (f64, RectI)> = HashMap::new();
+    let mut active_ws: HashMap<i64, (OutputRect, bool)> = HashMap::new();
+    let mut monitor_scales: HashMap<String, OutputRect> = HashMap::new();
     for mon in monitors_val.as_array()? {
         let scale = mon
             .get("scale")
@@ -680,15 +721,21 @@ fn parse_hyprland_scene(
             std::mem::swap(&mut w, &mut h);
         }
         let bounds = RectI::new((x * scale).round() as i32, (y * scale).round() as i32, w, h);
-        if let Some(name) = mon.get("name").and_then(Value::as_str) {
-            monitor_scales.insert(name.to_string(), (scale, bounds));
+        let name = mon.get("name").and_then(Value::as_str).unwrap_or_default();
+        let output = OutputRect {
+            logical_x: x,
+            logical_y: y,
+            scale,
+            bounds_phys: bounds,
         }
+        .named(layout, name);
+        monitor_scales.insert(name.to_string(), output);
         if let Some(id) = mon
             .get("activeWorkspace")
             .and_then(|ws| ws.get("id"))
             .and_then(Value::as_i64)
         {
-            active_ws.insert(id, (scale, bounds, false));
+            active_ws.insert(id, (output, false));
         }
         if let Some(id) = mon
             .get("specialWorkspace")
@@ -696,7 +743,7 @@ fn parse_hyprland_scene(
             .and_then(Value::as_i64)
             && id != 0
         {
-            active_ws.insert(id, (scale, bounds, true));
+            active_ws.insert(id, (output, true));
         }
     }
 
@@ -722,7 +769,7 @@ fn parse_hyprland_scene(
         else {
             continue;
         };
-        let Some(&(scale, bounds, special)) = active_ws.get(&ws_id) else {
+        let Some(&(output, special)) = active_ws.get(&ws_id) else {
             continue;
         };
         let class = client
@@ -761,13 +808,8 @@ fn parse_hyprland_scene(
         let (Some(lw), Some(lh)) = (size[0].as_f64(), size[1].as_f64()) else {
             continue;
         };
-        let rect = RectI::new(
-            (lx * scale).round() as i32,
-            (ly * scale).round() as i32,
-            (lw * scale).round() as i32,
-            (lh * scale).round() as i32,
-        )
-        .intersect(&bounds);
+        let scale = output.scale;
+        let rect = output.project(lx, ly, lw, lh);
         if rect.is_empty() {
             continue;
         }
@@ -822,7 +864,7 @@ fn parse_hyprland_scene(
     {
         let mut next_layer_id = 0xFFFF_0000_0000_0001u64;
         for (mon_name, entry) in obj {
-            let Some(&(scale, bounds)) = monitor_scales.get(mon_name) else {
+            let Some(&output) = monitor_scales.get(mon_name) else {
                 continue;
             };
             let Some(levels) = entry.get("levels").and_then(Value::as_object) else {
@@ -844,13 +886,8 @@ fn parse_hyprland_scene(
                     let ly = surface.get("y").and_then(Value::as_f64).unwrap_or(0.0);
                     let lw = surface.get("w").and_then(Value::as_f64).unwrap_or(0.0);
                     let lh = surface.get("h").and_then(Value::as_f64).unwrap_or(0.0);
-                    let rect = RectI::new(
-                        (lx * scale).round() as i32,
-                        (ly * scale).round() as i32,
-                        (lw * scale).round() as i32,
-                        (lh * scale).round() as i32,
-                    )
-                    .intersect(&bounds);
+                    let scale = output.scale;
+                    let rect = output.project(lx, ly, lw, lh);
                     if rect.is_empty() {
                         continue;
                     }
@@ -906,29 +943,34 @@ fn sway_request(socket: &Path, msg_type: u32) -> Option<String> {
     String::from_utf8(payload).ok()
 }
 
-fn query_sway_windows(socket: &Path, excluded: &[isize]) -> Option<Vec<WindowEntry>> {
+fn query_sway_windows(
+    socket: &Path,
+    excluded: &[isize],
+    layout: &[MonitorInfo],
+) -> Option<Vec<WindowEntry>> {
     const GET_OUTPUTS: u32 = 3;
     const GET_TREE: u32 = 4;
     let outputs = sway_request(socket, GET_OUTPUTS)?;
     let tree = sway_request(socket, GET_TREE)?;
-    parse_sway_tree(&outputs, &tree, excluded)
+    parse_sway_tree(&outputs, &tree, layout, excluded)
 }
 
 fn collect_sway_leaves(
     node: &Value,
-    scale: f64,
+    output: OutputRect,
     excluded: &[isize],
     in_floating: bool,
     floating_out: &mut Vec<WindowEntry>,
     tiled_out: &mut Vec<WindowEntry>,
     containers_out: &mut Vec<WindowEntry>,
 ) {
+    let scale = output.scale;
     if let Some(floating_nodes) = node.get("floating_nodes").and_then(Value::as_array) {
         // Later floating nodes sit on top in Sway's stacking order.
         for child in floating_nodes.iter().rev() {
             collect_sway_leaves(
                 child,
-                scale,
+                output,
                 excluded,
                 true,
                 floating_out,
@@ -952,12 +994,7 @@ fn collect_sway_leaves(
                 .get("height")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
-            let rect = RectI::new(
-                (rx * scale).round() as i32,
-                (ry * scale).round() as i32,
-                (rw * scale).round() as i32,
-                (rh * scale).round() as i32,
-            );
+            let rect = output.project(rx, ry, rw, rh);
             if !rect.is_empty() {
                 containers_out.push(WindowEntry {
                     id: node.get("id").and_then(Value::as_u64).unwrap_or(0),
@@ -979,7 +1016,7 @@ fn collect_sway_leaves(
             for child in children {
                 collect_sway_leaves(
                     child,
-                    scale,
+                    output,
                     excluded,
                     in_floating,
                     floating_out,
@@ -1028,12 +1065,7 @@ fn collect_sway_leaves(
         .get("height")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    let rect = RectI::new(
-        (rx * scale).round() as i32,
-        (ry * scale).round() as i32,
-        (rw * scale).round() as i32,
-        (rh * scale).round() as i32,
-    );
+    let rect = output.project(rx, ry, rw, rh);
     if rect.is_empty() {
         return;
     }
@@ -1063,12 +1095,13 @@ fn collect_sway_leaves(
 fn parse_sway_tree(
     outputs_json: &str,
     tree_json: &str,
+    layout: &[MonitorInfo],
     excluded: &[isize],
 ) -> Option<Vec<WindowEntry>> {
     let outputs_val: Value = serde_json::from_str(outputs_json).ok()?;
     let tree_val: Value = serde_json::from_str(tree_json).ok()?;
 
-    let mut active_outputs: HashMap<String, (f64, String)> = HashMap::new();
+    let mut active_outputs: HashMap<String, (OutputRect, String)> = HashMap::new();
     let mut active_ws_names: HashSet<String> = HashSet::new();
     for out in outputs_val.as_array()? {
         if out.get("active").and_then(Value::as_bool) != Some(true) {
@@ -1085,7 +1118,12 @@ fn parse_sway_tree(
             .and_then(Value::as_f64)
             .filter(|s| *s > 0.0)
             .unwrap_or(1.0);
-        active_outputs.insert(name.to_string(), (scale, ws.to_string()));
+        let output = layout
+            .iter()
+            .find(|m| m.device_name == name)
+            .map(OutputRect::from_monitor)
+            .unwrap_or_else(|| OutputRect::standalone(scale));
+        active_outputs.insert(name.to_string(), (output, ws.to_string()));
         active_ws_names.insert(ws.to_string());
     }
 
@@ -1098,7 +1136,7 @@ fn parse_sway_tree(
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let Some(&(scale, ref active_ws)) = active_outputs.get(out_name) else {
+            let Some(&(output, ref active_ws)) = active_outputs.get(out_name) else {
                 continue;
             };
             if let Some(workspaces) = output_node.get("nodes").and_then(Value::as_array) {
@@ -1110,7 +1148,7 @@ fn parse_sway_tree(
                     if ws_name == active_ws.as_str() && active_ws_names.contains(ws_name) {
                         collect_sway_leaves(
                             ws_node,
-                            scale,
+                            output,
                             excluded,
                             false,
                             &mut floating,
@@ -1130,6 +1168,20 @@ fn parse_sway_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn secondary() -> MonitorInfo {
+        let bounds = RectI::new(2560, 0, 3840, 2160);
+        MonitorInfo {
+            id: 1,
+            device_name: "DP-1".into(),
+            bounds_phys: bounds,
+            work_phys: bounds,
+            scale: 2.0,
+            hdr: None,
+            native_handle: 2,
+            adapter_luid: 0,
+        }
+    }
 
     #[test]
     fn parses_gnome_extension_windows_and_client_rect() {
@@ -1183,13 +1235,13 @@ mod tests {
             {"id":14,"title":"IrisPick Overlay","app_id":"io.github.irispick.IrisPick.overlay","pid":104,"workspace_id":1,"is_focused":true,"is_floating":true,"layout":{"tile_pos_in_workspace_view":[0.0,0.0],"window_offset_in_tile":[0.0,0.0],"window_size":[2560,1440]}}
         ]}}"#;
 
-        let list = parse_niri_windows(outputs, workspaces, windows, &[]).unwrap();
+        let list = parse_niri_windows(outputs, workspaces, windows, &[secondary()], &[]).unwrap();
         assert_eq!(list.len(), 2);
         // Floating window comes first and is scaled by DP-1 scale=2.0.
         assert_eq!(list[0].id, 11);
-        assert_eq!(list[0].rect, RectI::new(5320, 200, 800, 600));
+        assert_eq!(list[0].rect, RectI::new(2760, 200, 800, 600));
         assert_eq!(list[1].id, 10);
-        assert_eq!(list[1].rect, RectI::new(5140, 40, 1800, 1200));
+        assert_eq!(list[1].rect, RectI::new(2580, 40, 1800, 1200));
     }
 
     #[test]
@@ -1226,7 +1278,7 @@ mod tests {
             ]}
         ]}"#;
 
-        let list = parse_sway_tree(outputs, tree, &[]).unwrap();
+        let list = parse_sway_tree(outputs, tree, &[], &[]).unwrap();
         assert_eq!(list.len(), 3);
         assert_eq!(list[0].id, 22);
         assert_eq!(list[1].id, 21);
@@ -1252,7 +1304,7 @@ mod tests {
             }
         }"#;
 
-        let list = parse_hyprland_scene(monitors, clients, Some(layers), &[]).unwrap();
+        let list = parse_hyprland_scene(monitors, clients, Some(layers), &[], &[]).unwrap();
         assert_eq!(list.len(), 4);
         assert_eq!(list[0].class, "wofi");
         assert_eq!(list[1].class, "waybar");
@@ -1290,14 +1342,13 @@ mod tests {
             {"address":"0x2","mapped":true,"hidden":false,"at":[2700,200],"size":[500,400],"workspace":{"id":-98},"floating":true,"pinned":false,"focusHistoryID":0,"class":"scratchpad","title":"term","pid":11}
         ]"#;
 
-        let list = parse_hyprland_scene(monitors, clients, None, &[]).unwrap();
+        let list = parse_hyprland_scene(monitors, clients, None, &[secondary()], &[]).unwrap();
         assert_eq!(list.len(), 2);
         // Negative special workspace window ranks above tiled windows.
         assert_eq!(list[0].class, "scratchpad");
-        assert_eq!(list[0].rect, RectI::new(5400, 400, 1000, 800));
-        // Secondary 2x monitor bounds start at 2560*2 = 5120, spanning to 8960,
-        // so at=[3600,100] size=[800,600] (phys 7200..8800) must not be clipped.
+        assert_eq!(list[0].rect, RectI::new(2840, 400, 1000, 800));
+        // Only the offset within the 2x monitor is scaled.
         assert_eq!(list[1].class, "firefox");
-        assert_eq!(list[1].rect, RectI::new(7200, 200, 1600, 1200));
+        assert_eq!(list[1].rect, RectI::new(4640, 200, 1600, 1200));
     }
 }

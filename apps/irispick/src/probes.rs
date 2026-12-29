@@ -6,10 +6,9 @@ use std::time::Instant;
 use anyhow::anyhow;
 use iris_config::HotkeySettings;
 use iris_config::RuntimeSettings;
-use iris_core::color::load_app_tonemap;
 use iris_core::frame::{CapturedFrame, MonitorInfo};
 use iris_core::geometry::RectI;
-use iris_render::{AboutUi, RendererKind, SettingsUi, SimpleWindow, SimpleWindowHost};
+use iris_render::{AboutUi, RendererKind, SimpleWindow, SimpleWindowHost};
 use iris_ui::overlay::OverlaySession;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -205,19 +204,16 @@ impl ApplicationHandler for SettingsProbe {
         if self.settings.is_some() {
             return;
         }
-        let tone = load_app_tonemap(&self.color);
-        let tone_defaults = iris_core::color::ToneMapSettings::for_frame(&self.color);
         let (runtime, hotkeys) = self.values.clone();
         match self.host.create(
             event_loop,
             super::settings_window_options(event_loop),
-            Box::new(
-                SettingsUi::new(runtime, hotkeys, tone)
-                    .with_tone_defaults(tone_defaults)
-                    .with_wgpu_available(super::WGPU_BACKEND_AVAILABLE)
-                    .with_diagnostics_provider(iris_native::system_diagnostics)
-                    .with_system_action(iris_native::handle_system_action),
-            ),
+            Box::new(super::resident::settings_content(
+                runtime,
+                hotkeys,
+                self.color,
+                |_, _| Ok(()),
+            )),
         ) {
             Ok(window) => {
                 window.window().request_redraw();

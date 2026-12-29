@@ -132,6 +132,7 @@ impl SharedTextureImporter for LinuxImporter {
                 wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
             )
         };
+        crate::service::record_import();
         drop(shared);
         Ok(texture)
     }

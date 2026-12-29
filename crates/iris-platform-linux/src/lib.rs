@@ -1,14 +1,6 @@
-//! Linux / Wayland platform layer (Stage 3).
-//!
-//! Provides Wayland output enumeration (`wp-color-management-v1` HDR metadata),
-//! active monitor IPC (Niri/Hyprland/Sway), multi-tier screen capture
-//! (`ext-image-copy-capture-v1`, `wlr-screencopy`, `xdg-desktop-portal` with
-//! Vulkan DMA-BUF zero-copy import), compositor window element detection,
-//! persistent clipboard hosting (`wl-clipboard-rs` with one-shot helper handoff
-//! and `arboard` fallback), single-instance Unix socket IPC,
-//! `StatusNotifierItem` tray + `dbusmenu`, `GlobalShortcuts` portal with host
-//! app-id registration, keyboard-shortcuts inhibition on overlays, and XDG
-//! autostart management.
+//! Linux platform adapters for Wayland and X11. Wayland uses direct capture
+//! protocols or an interactive desktop portal. X11 uses RandR, GetImage,
+//! EWMH and passive key grabs. Both share the clipboard, tray and resident IPC.
 
 #![cfg(target_os = "linux")]
 
@@ -27,6 +19,13 @@ pub mod tray;
 pub mod ui_detect;
 pub mod window;
 pub mod wm;
+mod x11;
+mod x11_hotkeys;
+
+pub(crate) fn is_x11() -> bool {
+    let present = |key: &str| std::env::var_os(key).is_some_and(|v| !v.is_empty());
+    !present("WAYLAND_DISPLAY") && !present("WAYLAND_SOCKET") && present("DISPLAY")
+}
 
 use std::sync::Arc;
 
@@ -36,8 +35,13 @@ use iris_platform::{CaptureError, Platform};
 
 /// Assemble the Linux backends behind the shared platform traits.
 pub fn platform() -> Result<Platform, CaptureError> {
+    let capture: Arc<dyn iris_platform::Capture> = if is_x11() {
+        Arc::new(x11::X11Capture)
+    } else {
+        Arc::new(capture::LinuxCapture::new())
+    };
     Ok(Platform::new(
-        Arc::new(capture::LinuxCapture::new()),
+        capture,
         Arc::new(clipboard::LinuxClipboard::new()),
         Arc::new(window::LinuxWindowOps),
     )
@@ -74,9 +78,13 @@ pub fn trim_working_set() {
     }
 }
 
-/// Global physical cursor position on compositors that expose it (Hyprland / KWin).
+/// Global physical cursor position when exposed by the desktop.
 pub fn cursor_position() -> Option<(i32, i32)> {
-    wm::cursor_position()
+    if is_x11() {
+        x11::cursor_position()
+    } else {
+        wm::cursor_position()
+    }
 }
 
 /// Auto-detected platform/session capabilities and active enhancements.
@@ -92,15 +100,19 @@ pub use service::{APP_ID, acquire_single_instance, signal_existing_instance};
 
 /// Ensure the GNOME helper extension is ready when element detection is on.
 pub fn ensure_element_detection() -> GnomeSetupOutcome {
-    gnome_extension::ensure_gnome_extension()
+    if is_x11() {
+        GnomeSetupOutcome::NotGnome
+    } else {
+        gnome_extension::ensure_gnome_extension()
+    }
 }
 
 /// True when GNOME element detection needs interactive install/enable consent.
 pub fn element_setup_required() -> bool {
-    gnome_extension::setup_required()
+    !is_x11() && gnome_extension::setup_required()
 }
 
-/// Async compositor window detector backed by Niri / Hyprland / Sway IPC.
+/// Async X11 or compositor window detector with optional AT-SPI refinement.
 pub fn ui_detector() -> Arc<dyn UiElementDetector> {
     Arc::new(DetectorHost::new(ui_detect::LinuxDetectorEngine::new()))
 }

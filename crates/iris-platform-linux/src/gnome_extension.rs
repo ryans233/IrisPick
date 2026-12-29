@@ -397,9 +397,9 @@ fn parse_cursor_payload(payload: &str) -> Option<(f64, f64)> {
     Some((value.get("x")?.as_f64()?, value.get("y")?.as_f64()?))
 }
 
-/// IrisPick pin windows with their compositor stable sequence id and pid.
-pub(crate) fn pin_windows_from_extension() -> Option<Vec<(u64, u64)>> {
-    block_on_timeout(DETECT_TIMEOUT, async {
+/// Match the pin's unique title to a stable sequence id in this process.
+pub(crate) fn pin_windows_from_extension() -> Option<Vec<(u64, u64, String)>> {
+    block_on_timeout(Duration::from_millis(250), async {
         let conn = zbus::Connection::session().await.ok()?;
         let proxy = zbus::Proxy::new(
             &conn,
@@ -415,7 +415,7 @@ pub(crate) fn pin_windows_from_extension() -> Option<Vec<(u64, u64)>> {
     .flatten()
 }
 
-fn parse_pin_windows(payload: &str) -> Vec<(u64, u64)> {
+fn parse_pin_windows(payload: &str) -> Vec<(u64, u64, String)> {
     let Some(value) = serde_json::from_str::<Value>(payload).ok() else {
         return Vec::new();
     };
@@ -428,11 +428,29 @@ fn parse_pin_windows(payload: &str) -> Vec<(u64, u64)> {
                 .filter_map(|win| {
                     let id = win.get("id").and_then(Value::as_u64)?;
                     let pid = win.get("pid").and_then(Value::as_u64).unwrap_or(0);
-                    Some((id, pid))
+                    let title = win.get("title").and_then(Value::as_str).unwrap_or_default();
+                    Some((id, pid, title.to_owned()))
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+pub(crate) fn set_pin_topmost_from_extension(id: u64, enabled: bool) -> bool {
+    block_on_timeout(Duration::from_millis(250), async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let proxy = zbus::Proxy::new(
+            &conn,
+            GNOME_EXTENSION_BUS_NAME,
+            GNOME_EXTENSION_OBJECT_PATH,
+            GNOME_EXTENSION_INTERFACE,
+        )
+        .await
+        .ok()?;
+        proxy.call("SetPinTopmost", &(id, enabled)).await.ok()
+    })
+    .flatten()
+    .unwrap_or(false)
 }
 
 /// Move one pin window (matched by compositor stable sequence id) to GNOME
@@ -526,30 +544,7 @@ fn gsettings_get_bool(schema: &str, key: &str) -> Result<bool, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim() == "true")
 }
 
-fn gsettings_set_bool(schema: &str, key: &str, value: bool) -> Result<(), String> {
-    let output = Command::new("gsettings")
-        .args(["set", schema, key, if value { "true" } else { "false" }])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|err| format!("run gsettings set {schema} {key}: {err}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "gsettings set {schema} {key} failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(())
-}
-
 fn enable_extension_in_gsettings() -> Result<(), String> {
-    if gsettings_get_bool(GNOME_EXTENSIONS_SETTINGS, DISABLE_USER_EXTENSIONS_KEY).unwrap_or(false) {
-        gsettings_set_bool(
-            GNOME_EXTENSIONS_SETTINGS,
-            DISABLE_USER_EXTENSIONS_KEY,
-            false,
-        )?;
-    }
     let mut enabled = gsettings_get_list(GNOME_EXTENSIONS_SETTINGS, ENABLED_EXTENSIONS_KEY)?;
     if !enabled.iter().any(|uuid| uuid == GNOME_EXTENSION_UUID) {
         enabled.push(GNOME_EXTENSION_UUID.to_string());
@@ -670,6 +665,15 @@ pub fn ensure_gnome_extension() -> GnomeSetupOutcome {
     if matches!(status, GnomeExtensionStatus::Active) && extension_files_current() {
         return GnomeSetupOutcome::Ready;
     }
+    match gsettings_get_bool(GNOME_EXTENSIONS_SETTINGS, DISABLE_USER_EXTENSIONS_KEY) {
+        Ok(false) => {}
+        Ok(true) => {
+            return GnomeSetupOutcome::Declined(
+                iris_i18n::t("User extensions are disabled in GNOME Shell.").into(),
+            );
+        }
+        Err(err) => return GnomeSetupOutcome::Declined(err),
+    }
     if matches!(status, GnomeExtensionStatus::Disabled)
         && extension_files_current()
         && extension_enabled_in_gsettings()
@@ -751,8 +755,8 @@ mod tests {
         );
         assert_eq!(parse_cursor_payload("[]"), None);
         assert_eq!(
-            parse_pin_windows(r#"{"windows":[{"id":7,"pid":42},{"id":9}]}"#),
-            vec![(7, 42), (9, 0)]
+            parse_pin_windows(r#"{"windows":[{"id":7,"pid":42,"title":"Pin #2"},{"id":9}]}"#),
+            vec![(7, 42, "Pin #2".into()), (9, 0, String::new())]
         );
         assert!(parse_pin_windows("not json").is_empty());
     }
@@ -789,6 +793,7 @@ mod tests {
         assert!(script.contains("CursorPosition"));
         assert!(script.contains("ListPins"));
         assert!(script.contains("MovePin"));
+        assert!(script.contains("SetPinTopmost"));
     }
 
     #[test]

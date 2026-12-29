@@ -128,12 +128,12 @@ struct Args {
 
     #[arg(long, default_value_t = 1)]
     element_steps: u32,
-    /// Probe pixel X for --capture-probe (defaults to centre).
-    #[arg(long)]
-    at_x: Option<u32>,
-    /// Probe pixel Y for --capture-probe (defaults to centre).
-    #[arg(long)]
-    at_y: Option<u32>,
+    /// Frame pixel X for capture or signed screen coordinate for UI detection.
+    #[arg(long, allow_negative_numbers = true)]
+    at_x: Option<i32>,
+    /// Frame pixel Y for capture or signed screen coordinate for UI detection.
+    #[arg(long, allow_negative_numbers = true)]
+    at_y: Option<i32>,
     /// Capture this many times in one process (capture-probe timing).
     #[arg(long, default_value_t = 1)]
     repeat: u32,
@@ -263,8 +263,11 @@ fn log_effective_config(
         .collect();
     env.sort();
     log::info!("config env ({}): {}", env.len(), env.join(" "));
+    if !log::log_enabled!(log::Level::Debug) {
+        return;
+    }
     let diag = iris_native::system_diagnostics();
-    log::info!(
+    log::debug!(
         "system: platform={} session={} compositor={} source={}",
         diag.platform,
         diag.session,
@@ -305,6 +308,7 @@ fn default_renderer_kind() -> RendererKind {
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    iris_native::run_process_helper();
     let args = Args::parse();
 
     if args.ocr_probe {
@@ -334,7 +338,12 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     if args.capture_probe {
-        return capture_probe(args.at_x, args.at_y, args.repeat);
+        let pixel = |v: Option<i32>| {
+            v.map(u32::try_from)
+                .transpose()
+                .map_err(|_| anyhow!("capture pixel coordinates must be non-negative"))
+        };
+        return capture_probe(pixel(args.at_x)?, pixel(args.at_y)?, args.repeat);
     }
     if args.tonemap {
         return tonemap_probe();
@@ -388,9 +397,19 @@ fn main() -> anyhow::Result<()> {
         return hdr_probe();
     }
     if args.about {
+        if iris_native::forward_to_resident(iris_native::AppEvent::About)
+            .map_err(anyhow::Error::msg)?
+        {
+            return Ok(());
+        }
         return run_about(kind);
     }
     if args.settings {
+        if iris_native::forward_to_resident(iris_native::AppEvent::Settings)
+            .map_err(anyhow::Error::msg)?
+        {
+            return Ok(());
+        }
         return run_settings(kind, settings, hotkeys);
     }
     if args.pin_crop_probe {
@@ -421,18 +440,15 @@ fn cursor_point() -> Option<PointI> {
 }
 /// Headless check for the window/element detector.
 fn ui_element_probe(
-    at_x: Option<u32>,
-    at_y: Option<u32>,
+    at_x: Option<i32>,
+    at_y: Option<i32>,
     query: &str,
     steps: u32,
 ) -> anyhow::Result<()> {
     iris_native::init_process();
     let detector: std::sync::Arc<dyn UiElementDetector> = iris_native::ui_detector();
     let point = match (at_x, at_y) {
-        (Some(x), Some(y)) => PointI {
-            x: x as i32,
-            y: y as i32,
-        },
+        (Some(x), Some(y)) => PointI { x, y },
         _ => cursor_point().ok_or_else(|| anyhow!("no cursor position"))?,
     };
     let print = |label: &str, result: &ElementDetection| {
@@ -677,10 +693,11 @@ fn run_overlay(demo: bool, settings: RuntimeSettings, kind: RendererKind) -> any
         .or_else(|| platform.capture.monitors().into_iter().next())
         .ok_or_else(|| anyhow!("no monitor under cursor"))?;
     // Mirror the resident path so live curve edits have an scRGB source.
-    let shared = target.hdr.is_some() && settings.zero_copy;
+    let shared =
+        (target.hdr.is_some() || platform.capture.interactive_capture()) && settings.zero_copy;
     let frame = match platform.capture.capture(&target, shared) {
         Ok(frame) => frame,
-        Err(err) if shared => {
+        Err(err) if shared && !platform.capture.interactive_capture() && err.can_retry_cpu() => {
             log::warn!("shared capture failed ({err}); falling back to CPU");
             platform
                 .capture

@@ -1,59 +1,89 @@
 #!/bin/sh
-# Build and install IrisPick into the current user's XDG directories.
+# Install a release archive or a local build into the current user's XDG directories.
 set -eu
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
+desktop_id="io.github.irispick.IrisPick"
 
-profile="${IRISPICK_PROFILE:-release}"
-case "$profile" in
-    release) cargo_args="--release" ;;
-    debug) cargo_args="" ;;
-    *)
-        echo "IRISPICK_PROFILE must be release or debug" >&2
-        exit 1
-        ;;
-esac
-
-if [ -z "${IRISPICK_SKIP_BUILD:-}" ]; then
-    # shellcheck disable=SC2086
-    cargo build $cargo_args -p irispick
+if [ -d usr ]; then
+    binary=usr/bin/irispick
+    desktop="usr/share/applications/$desktop_id.desktop"
+    icons=usr/share/icons/hicolor
+    service=usr/lib/systemd/user/irispick.service
+    licenses=usr/share/licenses/irispick
+    models=usr/share/irispick/ocr/ppocrv6-small
+    for file in det.onnx rec.onnx dict.txt PaddleOCR-LICENSE.txt; do
+        if [ ! -s "$models/$file" ]; then
+            echo "incomplete IrisPick archive, missing $models/$file" >&2
+            exit 1
+        fi
+    done
+else
+    cd ..
+    profile="${IRISPICK_PROFILE:-release}"
+    case "$profile" in
+        release) cargo_args="--release" ;;
+        debug) cargo_args="" ;;
+        *)
+            echo "IRISPICK_PROFILE must be release or debug" >&2
+            exit 1
+            ;;
+    esac
+    if [ -z "${IRISPICK_SKIP_BUILD:-}" ]; then
+        # shellcheck disable=SC2086
+        cargo build $cargo_args -p irispick
+    fi
+    binary="target/$profile/irispick"
+    desktop="crates/iris-platform-linux/assets/$desktop_id.desktop"
+    icons=crates/iris-platform-linux/assets/icons/hicolor
+    service=crates/iris-platform-linux/assets/irispick.service
+    licenses=.
+    models=target/ocr-models/ppocrv6-small
 fi
 
-binary="target/$profile/irispick"
 if [ ! -x "$binary" ]; then
-    echo "missing $binary; run without IRISPICK_SKIP_BUILD" >&2
+    echo "missing executable $binary" >&2
     exit 1
 fi
 
 bin_dir="$HOME/.local/bin"
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
-desktop_id="io.github.irispick.IrisPick"
-
-install -Dm755 "$binary" "$bin_dir/irispick"
 desktop_path="$data_home/applications/$desktop_id.desktop"
-install -d "$(dirname "$desktop_path")"
-sed "s|^Exec=irispick$|Exec=$bin_dir/irispick|" \
-    "crates/iris-platform-linux/assets/$desktop_id.desktop" > "$desktop_path"
-chmod 644 "$desktop_path"
+unit_path="$config_home/systemd/user/irispick.service"
+install -d "$bin_dir" "$data_home/applications" "$config_home/systemd/user"
+install -m755 "$binary" "$bin_dir/irispick"
+# Quote the path for homes containing spaces. Both file formats interpret %.
+exec_path=$(printf '%s' "$bin_dir/irispick" | sed 's/%/%%/g; s/[\\&|]/\\&/g')
+sed "s|^Exec=irispick$|Exec=\"$exec_path\"|" "$desktop" > "$desktop_path"
+sed "s|/usr/bin/irispick|\"$exec_path\"|" "$service" > "$unit_path"
+chmod 644 "$desktop_path" "$unit_path"
 for size in 16 24 32 48 64 128 256 512; do
-    install -Dm644 \
-        "crates/iris-platform-linux/assets/icons/hicolor/${size}x${size}/apps/$desktop_id.png" \
-        "$data_home/icons/hicolor/${size}x${size}/apps/$desktop_id.png"
+    apps="${size}x${size}/apps"
+    install -d "$data_home/icons/hicolor/$apps"
+    install -m644 "$icons/$apps/$desktop_id.png" "$data_home/icons/hicolor/$apps/"
 done
-install -Dm644 crates/iris-platform-linux/assets/irispick.service \
-    "$config_home/systemd/user/irispick.service"
-sed -i "s|/usr/bin/irispick|$bin_dir/irispick|" \
-    "$config_home/systemd/user/irispick.service"
 
-models="target/ocr-models/ppocrv6-small"
-if [ -f "$models/det.onnx" ] && [ -f "$models/rec.onnx" ] && [ -f "$models/dict.txt" ]; then
+license_dir="$data_home/licenses/irispick"
+install -d "$license_dir"
+install -m644 "$licenses/LICENSE" "$licenses/CREDIT.md" "$license_dir/"
+if [ "$licenses" = . ]; then
+    install -m644 crates/iris-fonts/assets/LICENSE-tabler-icons.txt "$license_dir/"
+else
+    install -m644 "$licenses/LICENSE-tabler-icons.txt" "$license_dir/"
+fi
+
+if [ -s "$models/det.onnx" ] && [ -s "$models/rec.onnx" ] && [ -s "$models/dict.txt" ]; then
     ocr_dir="$data_home/irispick/ocr/ppocrv6-small"
-    install -Dm644 "$models/det.onnx" "$ocr_dir/det.onnx"
-    install -Dm644 "$models/rec.onnx" "$ocr_dir/rec.onnx"
-    install -Dm644 "$models/dict.txt" "$ocr_dir/dict.txt"
+    install -d "$ocr_dir"
+    install -m644 "$models/det.onnx" "$models/rec.onnx" "$models/dict.txt" "$ocr_dir/"
     if [ -f "$models/PaddleOCR-LICENSE.txt" ]; then
-        install -Dm644 "$models/PaddleOCR-LICENSE.txt" "$ocr_dir/PaddleOCR-LICENSE.txt"
+        install -m644 "$models/PaddleOCR-LICENSE.txt" "$ocr_dir/"
+    else
+        install -m644 crates/iris-ocr/assets/PaddleOCR-LICENSE.txt "$ocr_dir/"
     fi
+    echo "installed OCR models under $ocr_dir"
+else
+    echo "OCR models skipped. Run python3 scripts/fetch-ocr-models.py and rerun scripts/install-linux.sh to install them." >&2
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -67,3 +97,4 @@ echo "installed $bin_dir/irispick"
 echo "installed $desktop_path"
 echo "installed icons under $data_home/icons/hicolor"
 echo "run: systemctl --user daemon-reload && systemctl --user enable --now irispick.service"
+echo "without systemd, launch $bin_dir/irispick --daemon at session start"

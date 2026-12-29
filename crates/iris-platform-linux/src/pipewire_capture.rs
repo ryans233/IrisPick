@@ -26,6 +26,9 @@ use pw::spa;
 use spa::param::video::VideoFormat;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
+// spa/param/video/color.h: the SPA wire value immediately following
+// BT2020_10. Older headers omit this enum member even on HDR-capable hosts.
+const SPA_VIDEO_TRANSFER_SMPTE2084: u32 = 14;
 const SCRGB_NITS_PER_UNIT: f32 = 80.0;
 const PQ_MAX_NITS: f32 = 10_000.0;
 
@@ -37,14 +40,14 @@ static PQ_LUT: LazyLock<[f32; 1024]> = LazyLock::new(|| {
     lut
 });
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CaptureMode {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CaptureMode {
     Hdr,
     Sdr,
 }
 
 impl CaptureMode {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Hdr => "HDR",
             Self::Sdr => "SDR",
@@ -74,48 +77,43 @@ struct CaptureState {
     done: bool,
 }
 
-/// Capture one HDR frame from a portal ScreenCast PipeWire node.
-pub(crate) fn capture_hdr_frame(
-    fd: OwnedFd,
-    node_id: u32,
-    monitor: &MonitorInfo,
-) -> Result<CapturedFrame, String> {
-    let raw = capture_raw_frame(fd, node_id, CAPTURE_TIMEOUT, CaptureMode::Hdr)?;
-    let color_state = monitor
-        .hdr
-        .filter(|h| h.pq_bt2020)
-        .map(|h| h.color_state())
-        .unwrap_or_else(|| FrameFormat::Rgba16FloatScRgb.default_color_state());
-    Ok(CapturedFrame {
-        width: raw.width,
-        height: raw.height,
-        stride: raw.stride,
-        format: FrameFormat::Rgba16FloatScRgb,
-        bytes: raw.data.into(),
-        shared: None,
-        monitor: monitor.clone(),
-        color_state,
-    })
-}
+impl CaptureMode {
+    pub(crate) fn attempts(wants_hdr: bool) -> &'static [Self] {
+        if wants_hdr {
+            &[Self::Hdr, Self::Sdr]
+        } else {
+            &[Self::Sdr]
+        }
+    }
 
-/// Capture one SDR frame from a portal ScreenCast PipeWire node, converting
-/// directly into packed BGRA8 without `gst-launch` or PNG round-trips.
-pub(crate) fn capture_sdr_frame(
-    fd: OwnedFd,
-    node_id: u32,
-    monitor: &MonitorInfo,
-) -> Result<CapturedFrame, String> {
-    let raw = capture_raw_frame(fd, node_id, CAPTURE_TIMEOUT, CaptureMode::Sdr)?;
-    Ok(CapturedFrame {
-        width: raw.width,
-        height: raw.height,
-        stride: raw.stride,
-        format: FrameFormat::Bgra8Srgb,
-        bytes: raw.data.into(),
-        shared: None,
-        monitor: monitor.clone(),
-        color_state: FrameFormat::Bgra8Srgb.default_color_state(),
-    })
+    pub(crate) fn capture(
+        self,
+        fd: OwnedFd,
+        node_id: u32,
+        monitor: &MonitorInfo,
+        budget: Duration,
+    ) -> Result<CapturedFrame, String> {
+        let raw = capture_raw_frame(fd, node_id, budget.min(CAPTURE_TIMEOUT), self)?;
+        let format = match self {
+            Self::Hdr => FrameFormat::Rgba16FloatScRgb,
+            Self::Sdr => FrameFormat::Bgra8Srgb,
+        };
+        let color_state = monitor
+            .hdr
+            .filter(|h| self == Self::Hdr && h.pq_bt2020)
+            .map(|h| h.color_state())
+            .unwrap_or_else(|| format.default_color_state());
+        Ok(CapturedFrame {
+            width: raw.width,
+            height: raw.height,
+            stride: raw.stride,
+            format,
+            bytes: raw.data.into(),
+            shared: None,
+            monitor: monitor.clone(),
+            color_state,
+        })
+    }
 }
 
 fn capture_raw_frame(
@@ -212,7 +210,7 @@ fn capture_raw_frame(
                     CaptureMode::Hdr => {
                         format == VideoFormat::xBGR_210LE
                             && primaries == pw::spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020
-                            && transfer == pw::spa::sys::SPA_VIDEO_TRANSFER_SMPTE2084
+                            && transfer == SPA_VIDEO_TRANSFER_SMPTE2084
                             && modifier == 0
                     }
                     CaptureMode::Sdr => {
@@ -347,8 +345,7 @@ fn format_objects(mode: CaptureMode) -> Vec<pw::spa::pod::Value> {
             let primaries = pw::spa::pod::Value::Id(spa::utils::Id(
                 pw::spa::sys::SPA_VIDEO_COLOR_PRIMARIES_BT2020,
             ));
-            let transfer =
-                pw::spa::pod::Value::Id(spa::utils::Id(pw::spa::sys::SPA_VIDEO_TRANSFER_SMPTE2084));
+            let transfer = pw::spa::pod::Value::Id(spa::utils::Id(SPA_VIDEO_TRANSFER_SMPTE2084));
             let obj = spa::pod::object!(
                 spa::utils::SpaTypes::ObjectParamFormat,
                 spa::param::ParamType::EnumFormat,
@@ -711,6 +708,15 @@ fn pq_xbgr210_to_scrgb_f16(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_sdr_remains_available_when_hdr_negotiation_fails() {
+        assert_eq!(
+            CaptureMode::attempts(true),
+            &[CaptureMode::Hdr, CaptureMode::Sdr]
+        );
+        assert_eq!(CaptureMode::attempts(false), &[CaptureMode::Sdr]);
+    }
 
     fn half_at(bytes: &[u8], offset: usize) -> f32 {
         f16::from_bits(u16::from_le_bytes([bytes[offset], bytes[offset + 1]])).to_f32()

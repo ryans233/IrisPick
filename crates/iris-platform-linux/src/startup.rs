@@ -20,33 +20,15 @@ fn autostart_path() -> Option<PathBuf> {
 }
 
 fn systemd_user_unit_installed() -> bool {
-    let rel = format!("systemd/user/{SERVICE_NAME}");
-    let mut candidates = Vec::new();
-    if let Some(config) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        candidates.push(PathBuf::from(config).join(&rel));
-    } else if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        candidates.push(PathBuf::from(home).join(".config").join(&rel));
-    }
-    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        candidates.push(PathBuf::from(data_home).join(&rel));
-    } else if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        candidates.push(PathBuf::from(home).join(".local/share").join(&rel));
-    }
-    if let Some(data_dirs) = std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty()) {
-        for dir in std::env::split_paths(&data_dirs) {
-            candidates.push(dir.join(&rel));
-        }
-    }
-    for fixed in [
-        "/etc/systemd/user",
-        "/run/current-system/sw/lib/systemd/user",
-        "/usr/local/lib/systemd/user",
-        "/usr/lib/systemd/user",
-    ] {
-        candidates.push(Path::new(fixed).join(SERVICE_NAME));
-    }
-    if candidates.iter().any(|p| p.is_file()) {
-        return true;
+    // A unit file on disk does not imply a running user manager.
+    if !Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return false;
     }
     Command::new("systemctl")
         .args(["--user", "cat", SERVICE_NAME])
@@ -102,10 +84,11 @@ pub fn launch_at_login_enabled() -> Result<bool, String> {
     {
         let state = String::from_utf8_lossy(&output.stdout).trim().to_string();
         if !state.is_empty() {
-            return Ok(matches!(
-                state.as_str(),
-                "enabled" | "enabled-runtime" | "static" | "linked" | "linked-runtime"
-            ));
+            return Ok(autostart_path().is_some_and(|path| path.is_file())
+                || matches!(
+                    state.as_str(),
+                    "enabled" | "enabled-runtime" | "static" | "linked" | "linked-runtime"
+                ));
         }
     }
     Ok(autostart_path().is_some_and(|path| path.is_file()))
@@ -113,12 +96,6 @@ pub fn launch_at_login_enabled() -> Result<bool, String> {
 
 pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
     if systemd_user_unit_installed() {
-        // Remove any duplicate XDG autostart entry so systemd owns startup.
-        if let Some(path) = autostart_path()
-            && path.exists()
-        {
-            let _ = std::fs::remove_file(&path);
-        }
         let args: &[&str] = if enabled {
             &["--user", "enable", "--now", SERVICE_NAME]
         } else {
@@ -134,6 +111,10 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
                 "systemctl --user {} {SERVICE_NAME} failed: {stderr}",
                 if enabled { "enable --now" } else { "disable" }
             ));
+        }
+        // Remove a duplicate only after systemd accepted the change.
+        if let Some(path) = autostart_path() {
+            set_enabled_at(&path, Path::new(""), false)?;
         }
         return Ok(());
     }

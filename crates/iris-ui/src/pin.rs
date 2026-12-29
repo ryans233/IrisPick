@@ -13,6 +13,7 @@ use egui::{
 };
 use iris_config::save::{SaveAfter, SaveContext, SaveSettings, expand};
 use iris_core::export::{SaveFormat, encode_image};
+use iris_core::geometry::{RectF, RectI};
 use iris_core::pin::{
     PinImage, brightness, encode_png, flip, grayscale, invert, pin_image_padding_px, rotate_90,
 };
@@ -21,7 +22,7 @@ use iris_render_api::SimpleUi;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{ResizeDirection, Window, WindowLevel};
+use winit::window::{ResizeDirection, Window};
 
 /// What the pin shows. The image variant is the *original* pixels; processing
 /// only mutates the working copy held inside [`PinUi`].
@@ -129,7 +130,9 @@ pub struct PinUi {
     menu_open: bool,
     menu_pos: Pos2,
     menu_rect: Option<Rect>,
-    bar_rect: Option<Rect>,
+    bar_grip: Option<Rect>,
+    bar_region: Option<RectI>,
+    applied_region: Option<RectI>,
     view_rect: Option<Rect>,
     text_rect: Option<Rect>,
     native_handle: Option<isize>,
@@ -200,7 +203,9 @@ impl PinUi {
             menu_open: false,
             menu_pos: pos2(12.0, 12.0),
             menu_rect: None,
-            bar_rect: None,
+            bar_grip: None,
+            bar_region: None,
+            applied_region: None,
             view_rect: None,
             text_rect: None,
             native_handle: None,
@@ -261,20 +266,48 @@ impl PinUi {
 
     fn apply_pending(&mut self, window: &Window) {
         if let Some(top) = self.pending_topmost.take() {
-            self.topmost = top;
-            let level = if top {
-                WindowLevel::AlwaysOnTop
-            } else {
-                WindowLevel::Normal
-            };
-            window.set_window_level(level);
+            self.set_topmost(window, top);
         }
         if let Some(passthrough) = self.pending_passthrough.take() {
             self.set_passthrough(window, passthrough);
         }
+        if self.applied_region != self.bar_region {
+            if self
+                .platform
+                .window
+                .set_pin_input_region(window, self.bar_region)
+            {
+                self.applied_region = self.bar_region;
+            } else {
+                self.set_passthrough(window, false);
+                self.flash_unavailable("Mouse passthrough");
+            }
+        }
         if self.opacity_dirty {
             self.apply_opacity(window);
         }
+    }
+
+    fn flash_unavailable(&mut self, feature: &'static str) {
+        self.flash(format!(
+            "{} · {}",
+            iris_i18n::t(feature),
+            iris_i18n::t("Unavailable")
+        ));
+    }
+
+    fn set_topmost(&mut self, window: &Window, enabled: bool) {
+        if self.platform.window.set_pin_topmost(window, enabled) {
+            self.topmost = enabled;
+            self.flash(if enabled {
+                iris_i18n::t("Pinned on top")
+            } else {
+                iris_i18n::t("Unpinned")
+            });
+        } else {
+            self.flash(iris_i18n::t("Pin on top is unavailable on this desktop."));
+        }
+        window.request_redraw();
     }
 
     fn apply_opacity(&mut self, window: &Window) {
@@ -290,7 +323,9 @@ impl PinUi {
 
     fn set_passthrough(&mut self, window: &Window, enabled: bool) {
         self.passthrough = enabled;
-        self.platform.window.set_mouse_passthrough(window, enabled);
+        // Wait for egui to lay out the exit control before restricting input.
+        self.bar_region = None;
+        self.bar_grip = None;
         self.opacity_dirty = true;
         self.apply_opacity(window);
         if !enabled {
@@ -579,20 +614,7 @@ impl PinUi {
         };
         match lower.as_str() {
             "l" => self.toggle_lock(),
-            "t" => {
-                self.topmost = !self.topmost;
-                let level = if self.topmost {
-                    WindowLevel::AlwaysOnTop
-                } else {
-                    WindowLevel::Normal
-                };
-                window.set_window_level(level);
-                self.flash(if self.topmost {
-                    iris_i18n::t("Pinned on top")
-                } else {
-                    iris_i18n::t("Unpinned")
-                });
-            }
+            "t" => self.set_topmost(window, !self.topmost),
             "p" => {
                 let next = !self.passthrough;
                 self.set_passthrough(window, next);
@@ -665,12 +687,8 @@ impl PinUi {
 
     fn on_left_press(&mut self, window: &Window) {
         let p = self.cursor;
-        if self.passthrough && self.bar_rect.is_some_and(|bar| bar.contains(p)) {
-            // Left half of the mini bar is the native drag grip; the right half
-            // stays interactive for the exit button.
-            if let Some(bar) = self.bar_rect
-                && p.x < bar.min.x + bar.width() * 0.5
-            {
+        if self.passthrough {
+            if self.bar_grip.is_some_and(|grip| grip.contains(p)) {
                 let _ = window.drag_window();
             }
             return;
@@ -946,10 +964,7 @@ impl PinUi {
                     iris_i18n::t("Restore font")
                 });
             }
-            A::Topmost => {
-                self.pending_topmost = Some(!self.topmost);
-                self.topmost = !self.topmost;
-            }
+            A::Topmost => self.set_topmost(window, !self.topmost),
             A::Lock => self.toggle_lock(),
             A::Passthrough => self.pending_passthrough = Some(!self.passthrough),
             A::OpacityDown => self.adjust_opacity(-0.05),
@@ -1077,7 +1092,6 @@ impl PinUi {
                     };
                     if ui.button(top_label).clicked() {
                         self.pending_topmost = Some(!self.topmost);
-                        self.topmost = !self.topmost;
                         ctx.request_repaint();
                         self.menu_open = false;
                     }
@@ -1139,32 +1153,60 @@ impl PinUi {
     }
 
     fn draw_bar(&mut self, ctx: &Context) {
-        let mut rect = None;
-        egui::Area::new(egui::Id::unique(("pin-passthrough-bar", self.id_salt)))
-            .fixed_pos(pos2(8.0, 8.0))
+        let screen = ctx.content_rect();
+        let compact = screen.width() < 300.0 || screen.height() < 48.0;
+        self.bar_grip = None;
+        let area = egui::Area::new(egui::Id::unique(("pin-passthrough-bar", self.id_salt)))
+            .fixed_pos(if compact { screen.min } else { pos2(8.0, 8.0) })
+            .movable(false)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(Color32::from_rgba_premultiplied(24, 24, 26, 230))
                     .stroke(Stroke::new(1.0, Color32::from_gray(80)))
                     .corner_radius(6.0)
-                    .inner_margin(Margin::symmetric(8, 4))
+                    .inner_margin(if compact {
+                        Margin::ZERO
+                    } else {
+                        Margin::symmetric(8, 4)
+                    })
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(iris_i18n::t("Mouse passthrough"))
-                                    .size(12.0)
-                                    .color(Color32::from_gray(190)),
-                            );
-                            if ui.button(iris_i18n::t("Exit mouse passthrough")).clicked() {
+                            let exit = iris_i18n::t("Exit mouse passthrough");
+                            let button = if compact {
+                                ui.button("×").on_hover_text(exit)
+                            } else {
+                                let grip = ui.label(
+                                    RichText::new(iris_i18n::t("Mouse passthrough"))
+                                        .size(12.0)
+                                        .color(Color32::from_gray(190)),
+                                );
+                                self.bar_grip = Some(grip.rect);
+                                ui.button(exit)
+                            };
+                            if button.clicked() {
                                 self.pending_passthrough = Some(false);
                                 ctx.request_repaint();
                             }
                         });
                     });
-                rect = Some(ui.min_rect());
             });
-        self.bar_rect = rect;
+        let rect = area.response.rect.intersect(screen);
+        if rect.is_positive() {
+            let scale = ctx.pixels_per_point();
+            self.bar_region = Some(
+                RectF::new(
+                    rect.min.x * scale,
+                    rect.min.y * scale,
+                    rect.width() * scale,
+                    rect.height() * scale,
+                )
+                .to_rect_i(),
+            );
+            if self.bar_region != self.applied_region {
+                ctx.request_repaint();
+            }
+        }
     }
 
     fn draw_status(&mut self, ctx: &Context) {
@@ -1181,6 +1223,7 @@ impl PinUi {
         }
         ctx.request_repaint_after(Duration::from_millis(250));
         egui::Area::new(egui::Id::unique(("pin-status", self.id_salt)))
+            .interactable(false)
             .fixed_pos(pos2(12.0, ctx.content_rect().bottom() - 34.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -1200,6 +1243,32 @@ impl PinUi {
 }
 
 impl SimpleUi for PinUi {
+    fn pin_topmost(&self) -> bool {
+        self.topmost
+    }
+
+    fn on_window_recreated(&mut self) {
+        // Textures belong to the old egui context. Retain the working image,
+        // transforms and user settings while dropping stale native gestures.
+        self.texture = None;
+        self.native_handle = None;
+        self.native_cursor = None;
+        self.base_ready = false;
+        self.opacity_dirty = true;
+        self.menu_open = false;
+        self.menu_rect = None;
+        self.bar_grip = None;
+        self.bar_region = None;
+        self.applied_region = None;
+        self.last_left_click = None;
+        self.right_start = None;
+        self.select_rect = None;
+        self.region_drag = None;
+        self.ctrl_down = false;
+        self.shift_down = false;
+        self.alt_down = false;
+    }
+
     fn show(&mut self, ctx: &Context, raw: egui::RawInput) -> (FullOutput, bool) {
         let output = ctx.run_ui(raw, |ui| {
             self.draw_content(ctx, ui);

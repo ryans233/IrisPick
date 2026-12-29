@@ -34,6 +34,11 @@ const INTERFACE_XML = `
       <arg type="i" direction="in" name="y"/>
       <arg type="b" direction="out" name="moved"/>
     </method>
+    <method name="SetPinTopmost">
+      <arg type="t" direction="in" name="id"/>
+      <arg type="b" direction="in" name="enabled"/>
+      <arg type="b" direction="out" name="applied"/>
+    </method>
     <signal name="MenuClosed">
       <arg type="s" direction="out" name="result"/>
     </signal>
@@ -99,12 +104,12 @@ function pinWindows() {
         } catch (_error) {
             pid = 0;
         }
-        result.push({id, pid});
+        result.push({id, pid, title: String(window.get_title() || '')});
     }
     return result;
 }
 
-function movePin(id, x, y) {
+function findPin(id) {
     const target = Number(id);
     for (const window of global.display.list_all_windows()) {
         if (!window)
@@ -119,11 +124,33 @@ function movePin(id, x, y) {
             continue;
         const lower = String(windowClass(window)).toLowerCase();
         if (!lower.startsWith('io.github.irispick.irispick.pin'))
-            return false;
-        window.move_frame(true, Math.round(Number(x)), Math.round(Number(y)));
-        return true;
+            return null;
+        return window;
     }
-    return false;
+    return null;
+}
+
+function movePin(id, x, y) {
+    const window = findPin(id);
+    if (!window)
+        return false;
+    window.move_frame(true, Math.round(Number(x)), Math.round(Number(y)));
+    return true;
+}
+
+function setPinTopmost(id, enabled) {
+    const window = findPin(id);
+    if (!window || typeof window.is_above !== 'function')
+        return false;
+    try {
+        if (enabled)
+            window.make_above();
+        else
+            window.unmake_above();
+        return window.is_above() === enabled;
+    } catch (_error) {
+        return false;
+    }
 }
 
 function listWindows() {
@@ -211,6 +238,7 @@ export default class IrisPickWindowListExtension extends Extension {
             },
             ListPins: () => JSON.stringify({windows: pinWindows()}),
             MovePin: (id, x, y) => movePin(id, x, y),
+            SetPinTopmost: (id, enabled) => setPinTopmost(id, enabled),
         });
         this._dbus.export(Gio.DBus.session, OBJECT_PATH);
         this._busOwner = Gio.bus_own_name(

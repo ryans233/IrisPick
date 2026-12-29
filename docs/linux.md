@@ -1,114 +1,167 @@
-# Linux / Wayland guide
+# Linux guide
 
-IrisPick runs natively on Linux Wayland compositors using Vulkan (`wgpu`),
-automatic compositor detection, DMA-BUF zero-copy capture, and a user-level
-systemd daemon backed by Unix socket IPC.
+IrisPick uses Wayland when `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is nonempty. A
+Wayland desktop can also set `DISPLAY` for XWayland apps. In a pure X11 session
+with only `DISPLAY` set, IrisPick uses native X11 capture, window detection and
+global hotkeys. Both sessions use the wgpu renderer and need a working Vulkan
+driver.
 
-> **Wayland sessions only.** X11-only sessions are not supported: monitor
-> enumeration goes through Wayland (`wl_output`), so on a pure X11 session
-> IrisPick sees a synthetic 1920×1080 monitor and only the portal screenshot
-> path remains; multi-monitor geometry, cursor placement and global hotkeys do
-> not work. Choose the Wayland session of your desktop.
+Start `irispick --daemon`, then run `irispick` or press `Alt+Shift+1` to
+take a screenshot. A first launch of plain `irispick` starts the resident
+app and waits for an action. To pin a selection with `T`, use the resident
+app. The standalone `irispick --overlay` probe lets you copy or save a
+single screenshot but cannot create a pin.
 
 ## Window manager support matrix
 
-| Compositor / WM | Screen capture | GPU zero-copy | Active monitor / cursor | Element detection | Pin auto-float & placement |
-| --- | --- | --- | --- | --- | --- |
-| **Niri** | `ext-image-copy-capture-v1` (fallback `wlr-screencopy`) | Vulkan DMA-BUF | `FocusedOutput` IPC (focused monitor; no global cursor) | Scrolling-layout windows (recent Niri) / floating-only fallback (older Niri) | `MoveWindowToFloating` + `MoveFloatingWindow` |
-| **Hyprland** | `wlr-screencopy-unstable-v1` | Vulkan DMA-BUF (v3) | `j/cursorpos` + `j/monitors` | `j/clients` + `j/layers` (Top/Overlay/Bottom) | `windowrulev2` + `movewindowpixel` |
-| **Sway** | `ext-image-copy-capture-v1` / `wlr-screencopy` | Vulkan DMA-BUF | `GET_OUTPUTS` IPC (focused monitor; no global cursor) | `GET_TREE` windows + split containers | `for_window` + logical `move position` |
-| **KDE Plasma (KWin)** | `org.kde.KWin.ScreenShot2` → `xdg-desktop-portal` | Portal fallback | KWin Scripting `workspace.cursorPos` | KWin Scripting stacking order (current desktop/activity) | KWin Scripting `keepAbove` / `skipTaskbar` / `frameGeometry` |
-| **GNOME** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`; native PipeWire SDR + HDR) | CPU fallback | GNOME Shell extension pointer position | IrisPick GNOME Shell helper extension + AT-SPI controls | GNOME Shell extension window placement |
-| **Other Wayland** | `xdg-desktop-portal` (`ScreenCast` / `Screenshot`) | CPU fallback | Primary `wl_output` | Manual selection | Manual compositor window rules |
+| Session | Capture | Monitor and pointer | Window detection | Pin placement and stacking |
+| --- | --- | --- | --- | --- |
+| **X11** | Root window `GetImage`, SDR | RandR and pointer query | EWMH stacking order, then `QueryTree` | Window manager placement and above request |
+| **GNOME Wayland** | ScreenCast with PipeWire, then Screenshot | Shell extension supplies pointer | Shell extension | Extension moves individual pins and controls stacking |
+| **KDE Plasma Wayland** | KWin `ScreenShot2`, then portal | KWin scripting | Current desktop and activity | KWin scripting moves individual pins and sets `keepAbove` |
+| **Niri** | `ext-image-copy-capture-v1` or `wlr-screencopy` | Focused output only | Scrolling and floating windows, floating only on older releases | Float and move to output |
+| **Hyprland** | `wlr-screencopy` | `j/cursorpos` | Windows and layers | Floating rules and `movewindowpixel` |
+| **Sway** | `ext-image-copy-capture-v1` or `wlr-screencopy` | Focused output only | Windows and split containers | Floating rule and logical position |
+| **Other Wayland** | Desktop portal if no direct protocol is available | First enumerated output | Manual selection | Compositor rules |
 
-On GNOME, the first capture prompts through the `ScreenCast` portal (keep
-**Remember this selection** checked), and the first overlay asks to allow
-inhibiting shortcuts. Approve each once and keep the packaged
-`io.github.irispick.IrisPick.desktop` installed; GNOME stores both grants per
-app id and reuses them for later screenshots. Every capture path, including
-one-shot CLI probes, registers the same app id with the portal so an occasional
-probe does not replace the saved ScreenCast grant with an anonymous one.
-On GNOME, IrisPick synchronizes its configured global shortcuts into GNOME's
-stored `GlobalShortcuts` entries before binding, so changed hotkeys take effect
-after restarting IrisPick.
+On Wayland, IrisPick maps each output's logical rectangle to physical pixels
+for capture, element selection and pin placement. On systems with mixed scales,
+the coordinates printed by the compositor can differ from the physical
+coordinates in IrisPick. A compositor without a global pointer query uses the
+focused output when available. Cursor-based pin actions then use the monitor
+centre. X11 servers without RandR 1.5 use the root screen as one display.
 
-Global hotkeys rely on the `org.freedesktop.portal.GlobalShortcuts` portal,
-which GNOME and KDE Plasma provide. Compositors without a working portal
-backend receive no global hotkeys; bind the keys in the compositor config as
-shown in [Compositor keybinding examples](#compositor-keybinding-examples)
-instead (and optionally set `IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1` to skip the
-portal). **Settings → System → Diagnostics** probes the portal interface on
-the session bus instead of assuming a compositor: it reports whether the
-portal is reachable, and whether the packaged `.desktop` entry (required for
-the portal app id) is installed. The Unix socket IPC command interface is
-always available independently of the portal.
+## Capture and color
 
-HDR display metadata requires the compositor to advertise
-`wp_color_manager_v1`; Niri upstream does not expose that protocol, so the
-Diagnostics page reports HDR metadata as unavailable there even on an HDR
-display. SDR displays need no action.
+Automatic Wayland capture tries the direct protocols, KWin on Plasma and then
+the desktop portal. Direct capture can import a compatible DMA-BUF into Vulkan.
+The advertised protocol alone does not guarantee a successful import. Shared
+memory and CPU upload are available when the compositor or driver cannot
+provide a compatible texture. The portal and X11 paths use CPU pixels.
 
-GNOME does not expose a window list to ordinary Wayland clients. For window
-and accessibility element detection, IrisPick ships an embedded GNOME Shell
-extension. **Settings → Advanced → Element Detection** is enabled by default
-and is only shown on Linux. On GNOME startup, if the extension is missing or
-disabled, IrisPick first asks whether to install and enable it. After
-confirmation it writes the extension into the user's extension directory
-(`$XDG_DATA_HOME/gnome-shell/extensions/` or
-`~/.local/share/gnome-shell/extensions/`) and enables it in
-`org.gnome.shell enabled-extensions`, so no administrator prompt is needed and
-immutable/atomic distributions (Fedora Silverblue, NixOS, SteamOS) work
-without modifying `/usr`. Only when that directory is not writable does
-IrisPick fall back to a system-wide install under
-`/usr/share/gnome-shell/extensions/` after administrator authentication
-(`pkexec`). GNOME Shell only scans extension directories at startup, so log
-out and log back in once after the first install. If the user declines the
-confirmation or installation fails, element detection is disabled and saved
-off; re-enable it in **Settings → Advanced → Element Detection** to trigger the
-installation prompt again. The same extension reports the pointer position and
-moves new pin windows to their anchor (selection or cursor) instead of GNOME's
-default centered placement. On other Wayland compositors the existing window
-IPC plus AT-SPI accessibility traversal is used without any install step.
-Element detection is window-only by default;
-enable **Use AT-SPI controls** in the same settings card (or press `Shift+Tab`
-per capture) to refine the top-level window into its visible controls. Windows
-that do not expose accessibility trees still return the window rectangle.
+The ScreenCast portal may ask you to select a display. If offered, check
+**Remember this selection** to allow reuse. Keep the packaged
+`io.github.irispick.IrisPick.desktop` installed so the portal can identify the
+app. Each capture opens a short-lived session and closes it after obtaining the
+frame. A saved grant can be reused on the corresponding output. A layout change
+or an expired grant may require a new selection. Canceling or denying access
+ends the request without opening a second permission dialog.
 
-Common across supported Wayland compositors:
+IrisPick reads PipeWire frames directly. If negotiation fails, it can use
+`gst-launch-1.0` with the PipeWire plugin. The Screenshot portal can handle
+technical failures when available. A desktop image is cropped only when its
+geometry can be matched to the selected display.
 
-- **HDR capture**: display metadata is queried via `wp-color-management-v1`. Direct Wayland DMA-BUF capture uses FP16 linear scRGB when the compositor reports `ExtLinear` + sRGB/BT.709 primaries. On GNOME, PQ/BT.2020 displays are captured through the `ScreenCast` portal: IrisPick connects to the PipeWire stream natively, requests `xBGR_210LE` DMA-BUF frames, and decodes PQ/BT.2020 to linear scRGB before tone mapping. HLG or other wide-gamut direct-capture outputs degrade to compositor-tonemapped 8-bit sRGB rather than misinterpreting code values.
-- **HDR default curve**: peak and full-frame luminance come from the connector's CTA-861 HDR Static Metadata in EDID (matching Windows DXGI defaults), falling back to 1000 nits when absent.
-- **Keyboard shortcut inhibition**: `zwp_keyboard_shortcuts_inhibit_manager_v1` keeps `Esc`, `Tab`, and modifier chords routed to the overlay while active.
-- **Persistent clipboard**: `ext-data-control-v1` / `wlr-data-control-unstable-v1` via `wl-clipboard-rs` (with a one-shot helper subprocess when not running as a daemon), falling back to `arboard`.
-- **Portal capture**: when capture falls through to `xdg-desktop-portal`
-  `ScreenCast` (GNOME and compositors without a native screencopy protocol),
-  IrisPick reads PipeWire frames natively for both SDR (`BGRx`/`BGRA`/`RGBx`/
-  `RGBA`) and HDR (`xBGR_210LE`), converting directly into packed BGRA8 or
-  linear scRGB FP16. GStreamer (`gst-launch-1.0` with the PipeWire plugin:
-  `gstreamer1-plugins-good` on Fedora, `gstreamer1.0-pipewire` on
-  Debian/Ubuntu, `gst-plugins-good` on Arch) is only a fallback when native
-  PipeWire negotiation fails; without it the portal falls back to a one-shot
-  `Screenshot` request.
-- **System tray**: `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`,
-  shown only when a `StatusNotifierWatcher` host is running (built into KDE
-  Plasma and most standalone bars; GNOME needs an AppIndicator extension).
-- **Native pin context menu**: pin right-click menus are presented outside the
-  pin window — GNOME uses the Shell extension's native `PopupMenu`; KWin /
-  wlroots compositors use a `zwlr_layer_shell_v1` overlay. Sessions without
-  these fall back to the in-window menu.
-- **Resident windows**: Wayland cannot hide a helper window at creation time, so
-  the resident daemon creates no persistent hidden/taskbar window. Windows appear
-  only for an active overlay, pin, Settings or About view, and the dock does not
-  keep a leftover IrisPick entry between captures.
-- **Diagnostics page**: open **Settings → System → Diagnostics** (or run `irispick --diagnostics-probe`) to inspect the detected platform, session, compositor, detection source, and every active enhancement or fallback. On Linux, the global-shortcut row probes the `GlobalShortcuts` portal on the session bus and checks the `.desktop` entry separately; the HDR row reports whether your compositor advertises `wp_color_manager_v1` and whether a monitor exposes HDR metadata.
+Wayland HDR needs color metadata from `wp_color_manager_v1` and a compatible
+frame. Direct capture can use linear FP16 scRGB on extended-linear sRGB
+outputs. GNOME ScreenCast can deliver PQ/BT.2020 10-bit PipeWire frames.
+Other formats, X11 and displays without suitable metadata use SDR.
+`IRISPICK_FORCE_SDR=1` requests SDR explicitly. Copied and exported images
+use sRGB.
 
-> **Standalone WM environment note:** `irispick.service` starts after `graphical-session.target` when `WAYLAND_DISPLAY` is set. On compositors that do not import session variables automatically, run `dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP NIRI_SOCKET HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK` (and start `graphical-session.target` if needed) during compositor startup. The unit passes `--daemon`, which exits quietly if another instance already holds the lock.
+## Permissions and shortcuts
+
+- The default global shortcuts are `Alt+Shift+1` for capture, `Alt+Shift+2` for
+  **Pin Clipboard** and `Alt+Shift+3` for **Restore Last Pin**. Apply changes
+  in **Settings → Hotkeys** and restart IrisPick.
+- On X11, IrisPick registers keys directly with the X server. If another app
+  owns one combination, choose another for that action. Other available
+  shortcuts continue to work.
+- On Wayland, global shortcuts require the `GlobalShortcuts` portal. Approve
+  the request if prompted. GNOME can keep previous bindings, so IrisPick
+  synchronizes its own saved shortcuts before binding. If the portal is
+  unavailable, use [compositor keybindings](#compositor-keybinding-examples).
+  The desktop may separately ask to let the overlay inhibit shortcuts while
+  active.
+- The tray icon requires a StatusNotifierItem host. GNOME users can install an
+  AppIndicator extension or use the [resident commands](#resident-commands).
+
+### Window and control detection
+
+**Settings → Advanced → Element Detection** starts in window-only mode.
+Enable **Use AT-SPI controls** or press `Shift+Tab` during a capture to look
+inside windows. The window rectangle remains available when the accessibility
+bus or the target app's controls are unavailable. Window-only mode does not
+enable system accessibility.
+
+On GNOME Wayland, the optional IrisPick Shell extension supplies window
+geometry, pointer position, pin placement, stacking and a native pin menu.
+Screenshots and manual selection work without it. If the extension needs
+installation or an update, IrisPick asks before installing it in
+`$XDG_DATA_HOME/gnome-shell/extensions/` (default
+`~/.local/share/gnome-shell/extensions/`). If this directory is unwritable,
+a system installation under `/usr/share/gnome-shell/extensions/` requires
+administrator authentication through `pkexec`. The global GNOME switch for
+user extensions remains unchanged. Log out and back in when prompted to load
+the extension. If you decline or setup fails, enable **Element Detection**
+again in Settings to retry. GNOME on X11 uses the X11 window list.
+
+## Pins and clipboard
+
+- `T` requests a stacking change. On Wayland, GNOME with the current extension
+  and KWin can confirm it. Other compositors can float a pin without offering
+  a per-window stacking toggle. IrisPick reports an unavailable action when
+  the desktop cannot confirm it. On X11, the window manager decides whether
+  to honor the request.
+- Use **Hide/Show All Pins** or the `toggle-pins` command. Wayland recreates
+  the windows on restore and retains the edited content, size and opacity.
+  Restored positions depend on the compositor and original placement.
+- Press `P` for mouse passthrough. Click the exit bar or the compact **×**
+  button to restore input, or press `P` again while focused. The right-click
+  menu uses the GNOME extension, Wayland layer shell or an X11 popup when
+  available. Other desktops show it inside the pin.
+- Wayland clipboard access uses `ext-data-control-v1` or
+  `wlr-data-control-unstable-v1`. Without those protocols, IrisPick can use
+  XWayland's clipboard bridge. Pure X11 uses the X server. Images, text and
+  file lists need one of these paths. If neither is available, save an image
+  to a file. In one-shot mode a helper process keeps the copied selection
+  available until another app replaces it.
+
+## Diagnostics
+
+Open **Settings → System → Diagnostics** or run `irispick --diagnostics-probe`.
+The report shows the session, compositor, tray host, launch-at-login state,
+clipboard path and OCR files. When the resident app responds, it also reports
+the actual shortcut bindings and, after a capture, the last successful backend,
+output, pixel dimensions and frame format. Check **GPU zero-copy** after taking
+a screenshot to see whether the DMA-BUF import succeeded. An advertised
+protocol alone cannot confirm an import or shortcut grant.
 
 ## Installation
 
+### Release packages
+
+Download `IrisPick-v<version>-linux-x86_64` from
+[GitHub Releases](https://github.com/ryans233/IrisPick/releases/latest).
+Use the `.deb` or `.rpm` supported by your distribution, or extract the
+`.tar.gz` and run `./install-linux.sh` from its top-level directory for a
+user installation. All three include the OCR models. The archive uses the
+system libraries listed in [Building](building.md#linux-packages). For a user
+installation, include `~/.local/bin` in your shell's `PATH`.
+
+### Start at login
+
+On a desktop with systemd user services, run
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now irispick.service
+```
+
+The service starts after `graphical-session.target` when the user service
+manager knows about `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` or `DISPLAY`.
+Standalone window managers may need to import the session environment on
+startup. For example, on Sway use
+`dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP SWAYSOCK`.
+Include `DISPLAY` and `XAUTHORITY` if your X11 setup uses them. Other compositors
+may need `NIRI_SOCKET` or `HYPRLAND_INSTANCE_SIGNATURE`.
+
+Without systemd, add `irispick --daemon` to the session's autostart commands.
+The daemon exits quietly if another instance is already running.
+
 ### NixOS / Home Manager
 
-Add IrisPick as a flake input and import `homeManagerModules.default`:
+Add IrisPick as a flake input and import `homeManagerModules.default`.
 
 ```nix
 # flake.nix
@@ -144,7 +197,7 @@ to `environment.systemPackages` / `systemd.packages`.
 
 ### Arch Linux (AUR / `makepkg`)
 
-A VCS `PKGBUILD` is provided at [`packaging/aur/PKGBUILD`](../packaging/aur/PKGBUILD):
+Build the [VCS package](../packaging/aur/PKGBUILD) from the checkout.
 
 ```sh
 cd packaging/aur
@@ -152,42 +205,75 @@ makepkg -si
 systemctl --user enable --now irispick.service
 ```
 
-`makepkg` fetches sources and Cargo dependencies during `source=()` / `prepare()` (`cargo fetch --locked`), then runs `build()` and `check()` offline (`cargo --frozen`) against the pinned PP-OCRv6 models and `ort-sys` prebuilt ONNX Runtime archive before installing the binary, systemd user unit (`--daemon`), `.desktop` file, full-color hicolor icons (`16x16` through `512x512`), and licenses under `/usr`.
+`makepkg` fetches sources, Cargo dependencies, the pinned OCR models and the
+prebuilt ONNX Runtime archive. It runs the build and tests offline, then
+installs the app, user service, desktop entry, icons and licenses under `/usr`.
 
 ### Local user install from a checkout
 
-To run IrisPick from a source checkout without a system package, install it
-into the user's XDG directories:
+To install into the user's XDG directories, run these commands from the
+repository root.
 
 ```sh
+python3 scripts/fetch-ocr-models.py
 scripts/install-linux.sh
-systemctl --user daemon-reload
-systemctl --user enable --now irispick.service
 ```
 
-The script builds the release binary and installs it to `~/.local/bin`,
-`io.github.irispick.IrisPick.desktop` to `~/.local/share/applications`, the
-`io.github.irispick.IrisPick` hicolor icons to
-`~/.local/share/icons/hicolor/<size>/apps/`, and the user systemd unit to
-`~/.config/systemd/user/irispick.service` (with its `ExecStart` pointing at the
-user binary). Set `IRISPICK_PROFILE=debug` for a debug build or
-`IRISPICK_SKIP_BUILD=1` to reuse an existing build. The generated unit is
-enabled with `systemctl --user`; on distributions without systemd (OpenRC,
-runit, s6) start `irispick --daemon` from your session's autostart mechanism
-instead.
+The script builds the release binary, installs it to `~/.local/bin` and
+warns if the OCR models are missing. It installs the desktop entry, icons,
+licenses and cached models under `$XDG_DATA_HOME` (default `~/.local/share`).
+The user service in `$XDG_CONFIG_HOME/systemd/user` (default
+`~/.config/systemd/user`) points to the installed binary. Follow
+[Start at login](#start-at-login) to enable it. Set `IRISPICK_PROFILE=debug`
+for a debug build or `IRISPICK_SKIP_BUILD=1` to reuse an existing build.
 
-Install the desktop entry and its icon files together: both use the app id
-`io.github.irispick.IrisPick`, and desktop environments fall back to a generic
-icon or separate app entry when the matching hicolor icon is missing. After
-copying files manually, refresh the desktop and icon caches
-(`update-desktop-database`, `gtk-update-icon-cache`).
+## Resident commands
+
+With the resident app running, use these commands from a terminal or another
+application. The pin options also start IrisPick when needed and place pins
+at the monitor centre.
+
+```sh
+irispick
+irispick --settings
+irispick --about
+irispick --pin-clipboard
+irispick --pin-text 'Review this selection'
+irispick --pin-file ./first.png --pin-file ./second.png
+```
+
+An existing instance receives the requested pins through
+`$XDG_RUNTIME_DIR/irispick.sock`. If `XDG_RUNTIME_DIR` is unset or not private, the socket
+lives under `irispick-<uid>` in the temporary directory. File paths are
+resolved against the calling shell's working directory. The settings and
+about commands reuse the running instance or open a standalone window.
+A Unix socket client such as OpenBSD netcat can also send actions directly.
+
+```sh
+printf 'settings\n' | nc -U "$XDG_RUNTIME_DIR/irispick.sock"
+```
+
+Send one UTF-8 line per connection, up to 4 MiB including the newline.
+The reply `ok` means the daemon accepted the action. Loading an image or
+taking a screenshot can still fail later.
+
+| Command | Action |
+| --- | --- |
+| `screenshot` | Start a capture |
+| `diagnostics` | Return observed resident capabilities as a JSON array |
+| `pin-clipboard`, `tray-pin-clipboard` | Pin at the cursor or monitor centre, respectively |
+| `restore-pin`, `toggle-pins` | Restore the last closed pin or hide/show all pins |
+| `settings`, `about`, `quit` | Open a window or stop the daemon |
+| `pin-text "Line 1\nLine 2"` | Pin the text encoded as a JSON string |
+| `pin-files [[47,116,109,112,47,97,46,112,110,103]]` | Pin `/tmp/a.png`. The JSON array holds one byte array per absolute Unix path, including non-UTF-8 filenames |
+
+Use `--pin-file` for normal shell commands. It encodes paths automatically.
 
 ## Compositor keybinding examples
 
-While the user daemon is running, invoking `irispick` wakes the existing
-instance through `$XDG_RUNTIME_DIR/irispick.sock`. You can also send commands
-directly: `screenshot`, `pin-clipboard`, `restore-pin`, `toggle-pins`,
-`settings`, `about`, `quit`.
+Start the daemon at login before using these bindings. Set
+`IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1` in its environment if the window manager
+already owns these combinations.
 
 ### Niri (`~/.config/niri/config.kdl`)
 
@@ -228,5 +314,23 @@ without the portal prompt, KWin requires the packaged
 
 | Variable | Values | Effect |
 | --- | --- | --- |
-| `IRISPICK_LINUX_CAPTURE` | `auto` (default), `ext`, `wlr`, `portal` | Pin a Linux capture backend instead of automatic fallback |
-| `IRISPICK_DISABLE_GLOBAL_SHORTCUTS` | any value | Skip binding `org.freedesktop.portal.GlobalShortcuts` |
+| `IRISPICK_LINUX_CAPTURE` | `auto` (default), `ext`, `wlr`, `portal` | Select a Wayland capture backend. X11 always uses GetImage |
+| `IRISPICK_DISABLE_GLOBAL_SHORTCUTS` | any value | Skip both X11 key registration and Wayland portal shortcuts |
+
+## Verify your desktop
+
+1. Start the service. Run `irispick` twice, closing each overlay with `Esc`.
+   On a portal desktop, cancel once and confirm the next capture can proceed.
+2. With two monitors, test each output, including a scaled or rotated one if
+   available. Select a known window near an edge, compare the saved crop with
+   the preview and pin the selection. Repeat after changing the layout.
+3. Pin two images. Move one, change its zoom, then hide and show both.
+   Confirm that the second pin keeps its content. On KWin and GNOME with the
+   extension, toggle `T` on one pin and check that the other stays in place.
+   Enable passthrough and click the exit control after focusing another app.
+4. Run `irispick --overlay`, copy an image and paste after the overlay exits.
+   Repeat with OCR text and a saved image file. In the file manager, copy a PNG
+   and run `irispick --pin-clipboard` to check file-list support.
+5. On X11, try the three default shortcuts with Caps Lock and Num Lock on.
+   On Wayland without the shortcuts portal, test the compositor bindings.
+   See [Building](building.md#linux-packages) for automated Linux checks.

@@ -1,7 +1,9 @@
 //! Resident tray application lifecycle: park/warm policy, capture orchestration
 //! and the winit event handler.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,10 +11,10 @@ use iris_config::RuntimeSettings;
 use iris_core::color::ColorState;
 use iris_core::frame::{CapturedFrame, MonitorInfo};
 use iris_core::pin::{PinImage, decode_image_bytes, pin_image_padding_px};
-use iris_platform::{AppService, Platform};
+use iris_platform::{AppEvent, AppService, CaptureError, Platform};
 use iris_render::{
-    AboutUi, RendererHost, RendererInit, RendererKind, SettingsUi, SimpleWindow, SimpleWindowHost,
-    SimpleWindowOptions,
+    AboutUi, RendererHost, RendererInit, RendererKind, SettingsUi, SimpleUi, SimpleWindow,
+    SimpleWindowHost, SimpleWindowOptions,
 };
 use iris_ui::overlay::{OverlayAction, OverlaySession};
 use iris_ui::pin::{PinSource, PinUi};
@@ -36,6 +38,19 @@ pub enum StartupPin {
     Text(String),
 }
 
+fn startup_actions(pins: Vec<StartupPin>) -> Vec<AppEvent> {
+    if pins.is_empty() {
+        return vec![AppEvent::Screenshot];
+    }
+    pins.into_iter()
+        .map(|pin| match pin {
+            StartupPin::Clipboard => AppEvent::TrayPinClipboard,
+            StartupPin::Files(paths) => AppEvent::PinFiles(paths),
+            StartupPin::Text(text) => AppEvent::PinText(text),
+        })
+        .collect()
+}
+
 /// Where a newly created pin window lands, mirroring its trigger: the
 /// overlay pins the crop back at its original screen position, the tray
 /// menu centres the pin on screen, and global hotkeys centre it on the
@@ -50,8 +65,12 @@ enum PinAnchor {
     Image(f64, f64),
 }
 
-#[derive(Debug, Clone)]
 enum UserEvent {
+    SetupElements,
+    CaptureReady {
+        requested_at: Instant,
+        result: Box<Result<CapturedFrame, CaptureError>>,
+    },
     Screenshot {
         requested_at: Instant,
     },
@@ -84,7 +103,7 @@ fn capture_frame(
 ) -> Result<CapturedFrame, String> {
     match backend.capture.capture(target, shared) {
         Ok(frame) => Ok(frame),
-        Err(err) if shared => {
+        Err(err) if shared && err.can_retry_cpu() => {
             log::warn!("shared capture failed ({err}); falling back to CPU readback");
             backend
                 .capture
@@ -166,7 +185,7 @@ fn resolve_pin_position(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_resident(
-    mut settings: RuntimeSettings,
+    settings: RuntimeSettings,
     hotkeys: iris_config::HotkeySettings,
     kind: RendererKind,
     bench: Option<(u32, u64)>,
@@ -182,8 +201,8 @@ pub(super) fn run_resident(
         if daemon {
             log::info!("IrisPick daemon is already running; exiting");
         } else {
-            // Second launch: ask the resident instance for a screenshot and exit.
-            iris_native::signal_existing_instance();
+            let actions = startup_actions(startup_pins);
+            iris_native::activate_resident(&actions).map_err(anyhow::Error::msg)?;
         }
         return Ok(());
     }
@@ -191,9 +210,6 @@ pub(super) fn run_resident(
     // first overlay show.
     iris_core::mask::prewarm_fonts();
     let backend = make_platform()?;
-    if settings.linux_elements && !standalone_probe {
-        apply_linux_element_setup(&backend, &mut settings, &hotkeys, true);
-    }
     ensure_app_curve(&backend);
     // Launch-at-login is applied only when the settings panel's apply button is
     // pressed, never on startup: development and release builds share the OS
@@ -218,6 +234,7 @@ pub(super) fn run_resident(
     let cache_enabled = settings.park_secs > 0 || settings.wgpu_keep_gpu;
     let ocr = iris_native::ocr_service();
     let mut app = Resident {
+        capture_in_flight: false,
         proxy,
         hotkeys,
         platform: None,
@@ -255,6 +272,43 @@ pub(super) fn run_resident(
     Ok(())
 }
 
+pub(super) fn settings_content(
+    mut settings: RuntimeSettings,
+    hotkeys: iris_config::HotkeySettings,
+    color_state: ColorState,
+    on_saved: impl Fn(&RuntimeSettings, &iris_config::HotkeySettings) -> Result<(), String> + 'static,
+) -> SettingsUi {
+    let tone = iris_core::color::load_app_tonemap(&color_state);
+    let tone_defaults = iris_core::color::ToneMapSettings::for_frame(&color_state);
+    // Show the actual OS startup state: development and release builds
+    // share the same login item / Run entry.
+    match iris_native::launch_at_login_enabled() {
+        Ok(enabled) => settings.launch_at_login = enabled,
+        Err(err) => log::warn!("launch at login status: {err}"),
+    }
+    let mut login_enabled = settings.launch_at_login;
+    SettingsUi::new(settings, hotkeys, tone)
+        .with_tone_defaults(tone_defaults)
+        .with_wgpu_available(super::WGPU_BACKEND_AVAILABLE)
+        .with_diagnostics_provider(iris_native::system_diagnostics)
+        .with_system_action(iris_native::handle_system_action)
+        .with_apply(move |runtime, hotkeys, tone| {
+            if login_enabled != runtime.launch_at_login {
+                iris_native::set_launch_at_login(runtime.launch_at_login).map_err(|err| {
+                    iris_i18n::tf("Launch at login failed: {err}", &[("err", &err)])
+                })?;
+                login_enabled = runtime.launch_at_login;
+            }
+            iris_core::color::save_app_tonemap(tone, &color_state).map_err(|err| {
+                iris_i18n::tf("Failed to save HDR curve: {err}", &[("err", &err)])
+            })?;
+            iris_config::save_settings_file(runtime, hotkeys, tone).map_err(|err| {
+                iris_i18n::tf("Failed to save settings file: {err}", &[("err", &err)])
+            })?;
+            on_saved(runtime, hotkeys)
+        })
+}
+
 fn show_info_dialog(title: &str, description: &str) {
     let _ = rfd::MessageDialog::new()
         .set_title(title)
@@ -268,6 +322,7 @@ fn disable_linux_element_setup(
     settings: &mut RuntimeSettings,
     hotkeys: &iris_config::HotkeySettings,
     show_dialogs: bool,
+    reason: Option<&str>,
 ) -> bool {
     settings.linux_elements = false;
     let color_state = super::current_color_state(backend);
@@ -276,12 +331,12 @@ fn disable_linux_element_setup(
         log::warn!("persist disabled Linux element detection: {err}");
     }
     if show_dialogs {
-        show_info_dialog(
-            iris_i18n::t("Element detection disabled"),
-            iris_i18n::t(
-                "Element detection was disabled because the GNOME Shell extension was not installed or not enabled. Re-enable it in Settings → Advanced → Element Detection; enabling it will ask for confirmation again.",
-            ),
+        let hint = iris_i18n::t(
+            "Element detection was disabled because the GNOME Shell extension was not installed or not enabled. Re-enable it in Settings → Advanced → Element Detection; enabling it will ask for confirmation again.",
         );
+        let message =
+            reason.map_or_else(|| hint.to_string(), |reason| format!("{reason}\n\n{hint}"));
+        show_info_dialog(iris_i18n::t("Element detection disabled"), &message);
     }
     false
 }
@@ -306,7 +361,7 @@ fn apply_linux_element_setup(
             .show();
         if answer != rfd::MessageDialogResult::Yes {
             log::info!("user declined GNOME element detection extension setup");
-            return disable_linux_element_setup(backend, settings, hotkeys, show_dialogs);
+            return disable_linux_element_setup(backend, settings, hotkeys, show_dialogs, None);
         }
     }
     match iris_native::ensure_linux_element_detection() {
@@ -326,18 +381,46 @@ fn apply_linux_element_setup(
         }
         iris_native::LinuxElementSetup::Declined(reason) => {
             log::warn!("GNOME extension setup declined or failed: {reason}");
-            disable_linux_element_setup(backend, settings, hotkeys, show_dialogs)
+            disable_linux_element_setup(backend, settings, hotkeys, show_dialogs, Some(&reason))
         }
     }
 }
 /// One floating pin window plus the content needed to restore it with Ctrl+3.
 struct PinWindow {
     id: u64,
-    window: Box<dyn SimpleWindow>,
-    source: PinSource,
+    window: Option<Box<dyn SimpleWindow>>,
+    ui: Rc<RefCell<PinUi>>,
+    options: SimpleWindowOptions,
+    position: Option<Position>,
+}
+
+impl PinWindow {
+    fn map(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        host: &mut dyn SimpleWindowHost,
+        platform: &Platform,
+    ) -> Result<(), String> {
+        let topmost = self.ui.pin_topmost();
+        let options = self.options.clone().always_on_top(topmost);
+        let mut window = host.create(event_loop, options, Box::new(self.ui.clone()))?;
+        if let Some(position) = self.position {
+            window.window().set_outer_position(position);
+        }
+        platform.window.prepare_floating_window(window.window());
+        if platform.window.can_present_before_show() {
+            window.paint_once();
+        }
+        window.window().set_visible(true);
+        platform.window.pin_window_shown(window.window(), topmost);
+        window.window().request_redraw();
+        self.window = Some(window);
+        Ok(())
+    }
 }
 
 struct Resident {
+    capture_in_flight: bool,
     proxy: EventLoopProxy<UserEvent>,
     platform: Option<Box<dyn AppService>>,
     overlay: Option<OverlaySession>,
@@ -464,8 +547,67 @@ impl ApplicationHandler<UserEvent> for Resident {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
-        log::debug!("user_event {event:?}");
         match event {
+            UserEvent::SetupElements => {
+                if self.settings.linux_elements
+                    && let Some(backend) = self.backend_or_make()
+                {
+                    apply_linux_element_setup(&backend, &mut self.settings, &self.hotkeys, true);
+                }
+            }
+            UserEvent::CaptureReady {
+                requested_at,
+                result,
+            } => {
+                self.capture_in_flight = false;
+                match *result {
+                    Ok(frame) => {
+                        let Some(backend) = self.backend_or_make() else {
+                            return;
+                        };
+                        let target = frame.monitor.clone();
+                        let mut session = match OverlaySession::prepare(
+                            event_loop,
+                            target.clone(),
+                            None,
+                            backend.clone(),
+                            self.ocr.clone(),
+                            self.render_host.as_mut(),
+                        ) {
+                            Ok(session) => session,
+                            Err(err) => {
+                                log::error!("overlay: {err}");
+                                self.park_deadline = Some(Instant::now());
+                                return;
+                            }
+                        };
+                        session.set_runtime_settings(self.settings.clone());
+                        if self.open_overlay(
+                            event_loop,
+                            Some(session),
+                            frame,
+                            &backend,
+                            &target,
+                            None,
+                        ) && let Some(session) = self.overlay.as_mut()
+                        {
+                            session.set_shot_requested_at(requested_at);
+                        }
+                    }
+                    Err(CaptureError::Cancelled) => log::debug!("capture cancelled"),
+                    Err(err) => {
+                        log::error!("capture: {err}");
+                        if let Some(backend) = &self.backend {
+                            backend
+                                .window
+                                .show_error(iris_i18n::t("Screenshot"), &err.to_string());
+                        }
+                    }
+                }
+                if !self.capture_in_flight && self.overlay.is_none() {
+                    self.park_deadline = Some(Instant::now());
+                }
+            }
             UserEvent::Screenshot { requested_at } => self.screenshot(event_loop, requested_at),
             UserEvent::BenchClose => {
                 if self.overlay.is_some() {
@@ -519,7 +661,7 @@ impl ApplicationHandler<UserEvent> for Resident {
                 self.create_pin(event_loop, PinSource::Text(text), anchor);
             }
             UserEvent::RestorePin(anchor) => self.restore_pin(event_loop, anchor),
-            UserEvent::TogglePins => self.toggle_pins(),
+            UserEvent::TogglePins => self.toggle_pins(event_loop),
         }
     }
 
@@ -565,15 +707,18 @@ impl ApplicationHandler<UserEvent> for Resident {
             }
             return;
         }
-        if let Some(index) = self
-            .pins
-            .iter()
-            .position(|pin| pin.window.window_id() == window_id)
-        {
-            let close = self.pins[index].window.handle_event(event_loop, &event);
+        if let Some(index) = self.pins.iter().position(|pin| {
+            pin.window
+                .as_ref()
+                .is_some_and(|win| win.window_id() == window_id)
+        }) {
+            let close = self.pins[index]
+                .window
+                .as_mut()
+                .is_some_and(|win| win.handle_event(event_loop, &event));
             if close {
                 let pin = self.pins.remove(index);
-                self.last_pin = Some(pin.source);
+                self.last_pin = Some(pin.ui.borrow().source().clone());
                 log::debug!("pin {} closed", pin.id);
             }
             return;
@@ -712,10 +857,10 @@ impl ApplicationHandler<UserEvent> for Resident {
                 next = Some(next.map_or(deadline, |current| current.min(deadline)));
             }
         }
-        for pin in &self.pins {
-            if let Some(deadline) = pin.window.deadline() {
+        for window in self.pins.iter().filter_map(|pin| pin.window.as_ref()) {
+            if let Some(deadline) = window.deadline() {
                 if now >= deadline {
-                    pin.window.window().request_redraw();
+                    window.window().request_redraw();
                 } else {
                     next = Some(next.map_or(deadline, |current| current.min(deadline)));
                 }
@@ -726,7 +871,7 @@ impl ApplicationHandler<UserEvent> for Resident {
         if self.overlay.is_none()
             && self.about.is_none()
             && self.settings_window.is_none()
-            && self.pins.is_empty()
+            && self.pins.iter().all(|pin| pin.window.is_none())
         {
             let wake = now + std::time::Duration::from_millis(100);
             next = Some(next.map_or(wake, |deadline| deadline.min(wake)));
@@ -776,16 +921,24 @@ impl Resident {
                     iris_native::AppEvent::TrayRestorePin => {
                         UserEvent::RestorePin(PinAnchor::Monitor)
                     }
-                    iris_native::AppEvent::TogglePins => UserEvent::TogglePins,
+                    AppEvent::TogglePins => UserEvent::TogglePins,
+                    AppEvent::PinFiles(files) => UserEvent::PinFiles(files, PinAnchor::Monitor),
+                    AppEvent::PinText(text) => UserEvent::PinText(text, PinAnchor::Monitor),
                     iris_native::AppEvent::Quit => UserEvent::Quit,
                 };
-                if let Err(err) = proxy.send_event(mapped) {
-                    log::error!("tray event delivery failed: {err:?}");
+                if proxy.send_event(mapped).is_err() {
+                    log::error!("tray event delivery failed: event loop closed");
                 }
             },
             hotkeys,
         ) {
-            Ok(service) => self.platform = Some(service),
+            Ok(service) => {
+                self.platform = Some(service);
+                // The resident socket must be listening before setup can show a dialog.
+                if self.settings.linux_elements {
+                    let _ = self.proxy.send_event(UserEvent::SetupElements);
+                }
+            }
             Err(err) => {
                 log::error!("platform service: {err}");
                 event_loop.exit();
@@ -898,11 +1051,44 @@ impl Resident {
         }
     }
 
+    // A portal may wait for consent. Keep the event loop available and build
+    // the overlay only after the compositor identifies the selected monitor.
+    fn start_interactive_capture(
+        &mut self,
+        backend: Platform,
+        target: Option<MonitorInfo>,
+        shared: bool,
+        requested_at: Instant,
+    ) {
+        let proxy = self.proxy.clone();
+        let launch = std::thread::Builder::new()
+            .name("iris-interactive-capture".into())
+            .spawn(move || {
+                let result = target
+                    .or_else(|| backend.capture.monitor_at_pointer())
+                    .or_else(|| backend.capture.monitors().into_iter().next())
+                    .ok_or(CaptureError::NoMonitor)
+                    .and_then(|monitor| backend.capture.capture(&monitor, shared));
+                let _ = proxy.send_event(UserEvent::CaptureReady {
+                    requested_at,
+                    result: Box::new(result),
+                });
+            });
+        match launch {
+            Ok(_) => {
+                self.capture_in_flight = true;
+                self.park_deadline = None;
+            }
+            Err(err) => log::error!("capture thread: {err}"),
+        }
+    }
+
     fn screenshot(&mut self, event_loop: &ActiveEventLoop, requested_at: Instant) {
-        if self
-            .overlay
-            .as_ref()
-            .is_some_and(|overlay| overlay.is_active())
+        if self.capture_in_flight
+            || self
+                .overlay
+                .as_ref()
+                .is_some_and(|overlay| overlay.is_active())
         {
             log::debug!("screenshot ignored: overlay already active");
             return;
@@ -923,6 +1109,10 @@ impl Resident {
                 }
             },
         };
+        if !self.synthetic_frame && backend.capture.interactive_capture() {
+            self.start_interactive_capture(backend, None, self.settings.zero_copy, requested_at);
+            return;
+        }
         // Ask for the cursor monitor directly; enumerate all monitors only when
         // there is no cursor (e.g. a headless probe). The old path enumerated
         // the whole display tree twice on every hotkey.
@@ -1081,8 +1271,18 @@ impl Resident {
                 }
             }
         }
+        drop(prepared);
         // A failed shared import consumes the handle and leaves no CPU pixels.
         if frame.shared.is_none() && frame.bytes.is_empty() {
+            if backend.capture.interactive_capture() {
+                self.start_interactive_capture(
+                    backend.clone(),
+                    Some(target.clone()),
+                    false,
+                    Instant::now(),
+                );
+                return false;
+            }
             let result = backend.capture.capture(target, false);
             match result {
                 Ok(cpu) => frame = cpu,
@@ -1144,36 +1344,16 @@ impl Resident {
             window.window().focus_window();
             return;
         }
-        let color_state = self
-            .backend
-            .as_ref()
-            .map(super::current_color_state)
-            .unwrap_or(ColorState::SDR);
-        let tone = iris_core::color::load_app_tonemap(&color_state);
-        let tone_defaults = iris_core::color::ToneMapSettings::for_frame(&color_state);
+        let Some(backend) = self.backend_or_make() else {
+            return;
+        };
+        let color_state = super::current_color_state(&backend);
         let proxy = self.proxy.clone();
-        // Show the actual OS startup state: development and release builds
-        // share the same login item / Run entry.
-        let mut settings = self.settings.clone();
-        match iris_native::launch_at_login_enabled() {
-            Ok(enabled) => settings.launch_at_login = enabled,
-            Err(err) => log::warn!("launch at login status: {err}"),
-        }
-        let content = SettingsUi::new(settings, self.hotkeys.clone(), tone)
-            .with_tone_defaults(tone_defaults)
-            .with_wgpu_available(super::WGPU_BACKEND_AVAILABLE)
-            .with_diagnostics_provider(iris_native::system_diagnostics)
-            .with_system_action(iris_native::handle_system_action)
-            .with_apply(move |runtime, hotkeys, tone| {
-                iris_native::set_launch_at_login(runtime.launch_at_login).map_err(|err| {
-                    iris_i18n::tf("Launch at login failed: {err}", &[("err", &err)])
-                })?;
-                iris_core::color::save_app_tonemap(tone, &color_state).map_err(|err| {
-                    iris_i18n::tf("Failed to save HDR curve: {err}", &[("err", &err)])
-                })?;
-                iris_config::save_settings_file(runtime, hotkeys, tone).map_err(|err| {
-                    iris_i18n::tf("Failed to save settings file: {err}", &[("err", &err)])
-                })?;
+        let content = settings_content(
+            self.settings.clone(),
+            self.hotkeys.clone(),
+            color_state,
+            move |runtime, hotkeys| {
                 proxy
                     .send_event(UserEvent::ApplySettings {
                         runtime: Box::new(runtime.clone()),
@@ -1182,7 +1362,8 @@ impl Resident {
                     .map_err(|_| {
                         iris_i18n::t("Settings window closed; cannot apply settings.").to_string()
                     })
-            });
+            },
+        );
         match self.window_host.create(
             event_loop,
             super::settings_window_options(event_loop),
@@ -1261,51 +1442,29 @@ impl Resident {
         }
         let local_offset_secs = backend.window.local_utc_offset_secs();
         let content = PinUi::new(
-            source.clone(),
-            backend,
+            source,
+            backend.clone(),
             self.settings.save.clone(),
             local_offset_secs,
             self.settings.pin_opacity,
             self.settings.pin_text_max_width as f32,
             self.settings.pin_passthrough_opacity,
         );
-        match self
-            .window_host
-            .create(event_loop, options, Box::new(content))
+        self.pin_seq += 1;
+        let mut pin = PinWindow {
+            id: self.pin_seq,
+            window: None,
+            ui: Rc::new(RefCell::new(content)),
+            options,
+            position,
+        };
+        if !self.pins_hidden
+            && let Err(err) = pin.map(event_loop, self.window_host.as_mut(), &backend)
         {
-            Ok(mut window) => {
-                if let Some(position) = position {
-                    window.window().set_outer_position(position);
-                }
-                if let Some(platform) = self.backend.as_ref() {
-                    platform.window.prepare_floating_window(window.window());
-                    // Present one frame while still hidden (Windows) so the
-                    // compositor cannot flash the empty window backing
-                    // before the first redraw. Wayland forbids presenting
-                    // before `xdg_surface.configure`; macOS cannot hand out a
-                    // drawable while ordered out.
-                    if platform.window.can_present_before_show() {
-                        let painted = Instant::now();
-                        window.paint_once();
-                        log::debug!("pin pre-paint: {} ms", painted.elapsed().as_millis());
-                    }
-                    window.window().set_visible(true);
-                    platform.window.floating_window_shown(window.window());
-                } else {
-                    window.paint_once();
-                    window.window().set_visible(true);
-                }
-                window.window().request_redraw();
-                self.pin_seq += 1;
-                self.pins.push(PinWindow {
-                    id: self.pin_seq,
-                    window,
-                    source,
-                });
-                log::info!("pin {} created", self.pin_seq);
-            }
-            Err(err) => log::error!("pin window: {err}"),
+            log::error!("pin window: {err}");
+            return;
         }
+        self.pins.push(pin);
     }
 
     /// Clipboard pin: image → image file → text, in that order.
@@ -1353,11 +1512,58 @@ impl Resident {
         }
     }
 
-    fn toggle_pins(&mut self) {
+    fn toggle_pins(&mut self, event_loop: &ActiveEventLoop) {
+        if self.pins.is_empty() {
+            return;
+        }
+        let Some(backend) = self.backend_or_make() else {
+            return;
+        };
         self.pins_hidden = !self.pins_hidden;
-        for pin in &self.pins {
-            pin.window.window().set_visible(!self.pins_hidden);
+        for pin in &mut self.pins {
+            if let Some(window) = &pin.window {
+                if self.pins_hidden && !backend.window.supports_hidden_windows() {
+                    let size = window.window().inner_size();
+                    pin.options.size = (size.width.max(1), size.height.max(1));
+                    pin.window = None;
+                    pin.ui.on_window_recreated();
+                } else {
+                    window.window().set_visible(!self.pins_hidden);
+                }
+            } else if !self.pins_hidden {
+                if let Some(Position::Physical(position)) = pin.position {
+                    backend
+                        .window
+                        .pin_position_from_physical(position.x.into(), position.y.into());
+                }
+                if let Err(err) = pin.map(event_loop, self.window_host.as_mut(), &backend) {
+                    log::error!("restore pin {}: {err}", pin.id);
+                }
+            }
         }
         log::info!("pins {}", if self.pins_hidden { "hidden" } else { "shown" });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_launch_preserves_pin_actions_and_order() {
+        assert_eq!(startup_actions(vec![]), [AppEvent::Screenshot]);
+        let paths = vec![PathBuf::from("a b.png"), PathBuf::from("截图.png")];
+        assert_eq!(
+            startup_actions(vec![
+                StartupPin::Clipboard,
+                StartupPin::Files(paths.clone()),
+                StartupPin::Text("hello\nworld".into())
+            ]),
+            [
+                AppEvent::TrayPinClipboard,
+                AppEvent::PinFiles(paths),
+                AppEvent::PinText("hello\nworld".into())
+            ]
+        );
     }
 }

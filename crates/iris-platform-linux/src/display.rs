@@ -4,7 +4,7 @@
 use iris_core::frame::{HdrDisplayInfo, MonitorInfo};
 use iris_core::geometry::RectI;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
-use wayland_client::protocol::wl_output::{self, Mode, WlOutput};
+use wayland_client::protocol::wl_output::{self, Mode, Transform, WlOutput};
 use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::color_management::v1::client::wp_color_management_output_v1::WpColorManagementOutputV1;
@@ -19,6 +19,9 @@ use wayland_protocols::wp::color_management::v1::client::wp_image_description_v1
 };
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
+
+mod layout;
+pub(crate) use layout::{logical_bounds, logical_to_physical, physical_to_logical};
 
 #[derive(Default)]
 struct ColorDescription {
@@ -41,6 +44,7 @@ struct OutputEntry {
     name: Option<String>,
     phys_w: i32,
     phys_h: i32,
+    swaps_axes: bool,
     wl_scale: i32,
     logical_x: i32,
     logical_y: i32,
@@ -83,6 +87,24 @@ impl Dispatch<WlOutput, u32> for State {
             return;
         };
         match event {
+            wl_output::Event::Geometry {
+                x, y, transform, ..
+            } => {
+                entry.swaps_axes = matches!(
+                    transform,
+                    WEnum::Value(
+                        Transform::_90
+                            | Transform::_270
+                            | Transform::Flipped90
+                            | Transform::Flipped270
+                    )
+                );
+                // xdg-output, when present, supersedes the legacy position.
+                if !entry.has_logical_pos {
+                    entry.logical_x = x;
+                    entry.logical_y = y;
+                }
+            }
             wl_output::Event::Mode {
                 flags,
                 width,
@@ -92,7 +114,7 @@ impl Dispatch<WlOutput, u32> for State {
                 let current = flags
                     .into_result()
                     .is_ok_and(|mode| mode.contains(Mode::Current));
-                if current || (entry.phys_w == 0 && entry.phys_h == 0) {
+                if current {
                     entry.phys_w = width;
                     entry.phys_h = height;
                 }
@@ -343,16 +365,28 @@ impl Dispatch<ZxdgOutputV1, u32> for State {
     }
 }
 
-fn fallback_monitor() -> MonitorInfo {
-    MonitorInfo {
-        id: 0,
-        device_name: "fallback-0".into(),
-        bounds_phys: RectI::new(0, 0, 1920, 1080),
-        work_phys: RectI::new(0, 0, 1920, 1080),
-        scale: 1.0,
-        hdr: None,
-        native_handle: 0,
-        adapter_luid: 0,
+impl OutputEntry {
+    fn geometry(&self) -> Option<(RectI, RectI, f32)> {
+        let (width, height) = if self.swaps_axes {
+            (self.phys_h, self.phys_w)
+        } else {
+            (self.phys_w, self.phys_h)
+        };
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        let (lw, lh) = if self.has_logical_size && self.logical_w > 0 && self.logical_h > 0 {
+            (self.logical_w, self.logical_h)
+        } else {
+            let scale = self.wl_scale.max(1) as f32;
+            (
+                (width as f32 / scale).round() as i32,
+                (height as f32 / scale).round() as i32,
+            )
+        };
+        let logical = RectI::new(self.logical_x, self.logical_y, lw.max(1), lh.max(1));
+        let scale = (width as f32 / logical.w as f32).clamp(0.5, 4.0);
+        Some((logical, RectI::new(0, 0, width, height), scale))
     }
 }
 
@@ -408,8 +442,9 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
         queue.roundtrip(&mut state).ok()?;
     }
 
-    let mut monitors = Vec::with_capacity(state.outputs.len());
-    for (index, entry) in state.outputs.into_iter().enumerate() {
+    let mut outputs = Vec::with_capacity(state.outputs.len());
+    for entry in state.outputs {
+        let geometry = entry.geometry();
         if let Some(desc) = entry.img_desc {
             desc.destroy();
         }
@@ -424,24 +459,9 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
         {
             wl.release();
         }
-        let width = entry.phys_w.max(1);
-        let height = entry.phys_h.max(1);
-        let scale = if entry.has_logical_size && entry.logical_w > 0 && entry.phys_w > 0 {
-            (entry.phys_w as f32 / entry.logical_w as f32).clamp(0.5, 4.0)
-        } else {
-            entry.wl_scale.max(1) as f32
+        let Some((logical, bounds, scale)) = geometry else {
+            continue;
         };
-        let x = if entry.has_logical_pos {
-            (entry.logical_x as f32 * scale).round() as i32
-        } else {
-            0
-        };
-        let y = if entry.has_logical_pos {
-            (entry.logical_y as f32 * scale).round() as i32
-        } else {
-            0
-        };
-        let bounds = RectI::new(x, y, width, height);
         let edid_hdr = if matches!(entry.color.tf_named, Some(TransferFunction::St2084Pq))
             && matches!(entry.color.primaries_named, Some(Primaries::Bt2020))
         {
@@ -475,16 +495,20 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
                 h.max_full_frame_nits = 1000.0_f32.max(h.sdr_white_nits).min(h.max_nits);
             }
         }
-        monitors.push(MonitorInfo {
-            id: index as u32,
-            device_name: entry.name.unwrap_or_else(|| format!("wl-output-{index}")),
-            bounds_phys: bounds,
-            work_phys: bounds,
-            scale,
-            hdr,
-            native_handle: entry.global_name as isize,
-            adapter_luid: 0,
-        });
+        let index = outputs.len();
+        outputs.push((
+            MonitorInfo {
+                id: index as u32,
+                device_name: entry.name.unwrap_or_else(|| format!("wl-output-{index}")),
+                bounds_phys: bounds,
+                work_phys: bounds,
+                scale,
+                hdr,
+                native_handle: entry.global_name as isize,
+                adapter_luid: 0,
+            },
+            logical,
+        ));
     }
     if let Some(mgr) = color_mgr {
         mgr.destroy();
@@ -492,7 +516,7 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
     if let Some(mgr) = xdg_mgr {
         mgr.destroy();
     }
-    Some(monitors)
+    Some(layout::publish(outputs))
 }
 
 /// Logical (compositor-coordinate) size of the first Wayland output, or
@@ -500,28 +524,21 @@ fn query_wayland_monitors() -> Option<Vec<MonitorInfo>> {
 /// window sizes on fractional-scaling desktops, where winit exposes no
 /// primary monitor and only an integer output scale.
 pub fn wayland_logical_size() -> Option<(f64, f64)> {
+    if crate::is_x11() {
+        return None;
+    }
     let monitors = query_wayland_monitors()?;
     let monitor = monitors.into_iter().next()?;
     if monitor.bounds_phys.w <= 0 || monitor.bounds_phys.h <= 0 {
         return None;
     }
-    let scale = f64::from(monitor.scale.max(0.5));
-    Some((
-        f64::from(monitor.bounds_phys.w) / scale,
-        f64::from(monitor.bounds_phys.h) / scale,
-    ))
+    let logical = logical_bounds(&monitor);
+    Some((f64::from(logical.w), f64::from(logical.h)))
 }
 
-/// Enumerate connected Wayland outputs, falling back to a synthetic 1080p
-/// monitor when no Wayland compositor is reachable (e.g. headless CI).
+/// Headless sessions have no real capture target.
 pub fn monitors() -> Vec<MonitorInfo> {
-    if let Some(list) = query_wayland_monitors()
-        && !list.is_empty()
-    {
-        return list;
-    }
-    log::debug!("wayland output enumeration unavailable; using synthetic 1920x1080 fallback");
-    vec![fallback_monitor()]
+    query_wayland_monitors().unwrap_or_default()
 }
 
 /// Return the active/focused monitor via cursor position (Hyprland / KWin)
@@ -659,6 +676,49 @@ fn parse_focused_name_from_array(json: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotated_mode_uses_upright_size_before_computing_fractional_scale() {
+        let output = OutputEntry {
+            phys_w: 3840,
+            phys_h: 2160,
+            swaps_axes: true,
+            has_logical_size: true,
+            logical_x: -1440,
+            logical_w: 1440,
+            logical_h: 2560,
+            ..Default::default()
+        };
+        assert_eq!(
+            output.geometry(),
+            Some((
+                RectI::new(-1440, 0, 1440, 2560),
+                RectI::new(0, 0, 2160, 3840),
+                1.5
+            ))
+        );
+        assert_eq!(OutputEntry::default().geometry(), None);
+    }
+
+    #[test]
+    fn legacy_geometry_uses_mode_and_integer_scale_without_xdg_output() {
+        let output = OutputEntry {
+            phys_w: 3840,
+            phys_h: 2160,
+            wl_scale: 2,
+            logical_x: 1920,
+            logical_y: -120,
+            ..Default::default()
+        };
+        assert_eq!(
+            output.geometry(),
+            Some((
+                RectI::new(1920, -120, 1920, 1080),
+                RectI::new(0, 0, 3840, 2160),
+                2.0
+            ))
+        );
+    }
 
     #[test]
     fn parses_niri_focused_output() {

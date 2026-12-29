@@ -9,16 +9,18 @@
    `pipewire` crate's bindgen step (`libpipewire-0.3-dev` + `libclang-dev` on
    Debian/Ubuntu, `pipewire-devel` + `clang` on Fedora, `pipewire` + `clang` on
    Arch and Nix).
-- Linux element detection uses AT-SPI (`at-spi2-core`, usually installed with
-  GNOME/GTK) and, on GNOME, writes the embedded Shell helper extension into the
-  user's extension directory (`~/.local/share/gnome-shell/extensions/`, with a
-  `pkexec`/polkit fallback for a system-wide install only when that directory
-  is not writable). Other Wayland compositors work without the extension.
+- Linux element detection defaults to windows. Optional control detection
+  uses AT-SPI (`at-spi2-core`) and is off by default. X11 reads the EWMH
+  stacking order with a QueryTree fallback. Only GNOME Wayland asks to
+  install the embedded Shell helper for window detection. After consent the
+  helper goes into the user's extension directory
+  (`~/.local/share/gnome-shell/extensions/` by default). A `pkexec`/polkit
+  fallback offers system-wide installation if that directory is unwritable.
 - Wayland portal capture (`ScreenCast`) uses native PipeWire; `gst-launch-1.0`
   with the GStreamer PipeWire plugin is only a fallback when native negotiation
   fails. Without either, the portal falls back to a one-shot `Screenshot`
-  request. See [Linux & Wayland](linux.md) for the dependency list, X11
-  limitations and the compositor support matrix.
+  request. Native X11 sessions use RandR and GetImage for SDR capture.
+  See the [Linux guide](linux.md) for the compositor support matrix.
 - The OCR runtime is statically linked through `ort-sys`. Model weights are
   downloaded separately and are not committed to Git.
 
@@ -35,8 +37,9 @@ python scripts/fetch-ocr-models.py --check
 The script validates byte counts and SHA-256 entries from
 `crates/iris-ocr/models.lock.json` and writes to
 `target/ocr-models/ppocrv6-small` for development. Packaged builds place the
-same files under `ocr/ppocrv6-small/` next to `irispick.exe` or in
-`IrisPick.app/Contents/Resources/ocr/ppocrv6-small`.
+same files under `ocr/ppocrv6-small/` next to `irispick.exe`, in
+`IrisPick.app/Contents/Resources/ocr/ppocrv6-small` or under
+`<prefix>/share/irispick/ocr/ppocrv6-small` on Linux.
 
 ## Build and test
 
@@ -114,7 +117,46 @@ The Windows binary uses the GUI subsystem, so launching it from Explorer does
 not open a console. Running from a terminal (`cargo run` or a probe) still
 shows logs.
 
-## Linux (NixOS, Arch Linux & local) packaging
+## Linux packages
+
+The Linux x86_64 release job runs on Ubuntu 24.04 and produces a `.tar.gz`,
+`.deb` and `.rpm`. Each contains the default wgpu build, pinned OCR models,
+license files, desktop entry, icons and a systemd user unit. The host provides
+PipeWire, Vulkan drivers, fonts and a Wayland or X11 desktop session. The
+archive uses the same system libraries as the native packages.
+
+For a user install, extract the archive and run `./install-linux.sh` in the
+extracted directory. The installer copies resources to the user's XDG paths
+and installs `~/.local/bin/irispick`. No Rust toolchain or model download is
+needed. On systems using systemd, run `systemctl --user daemon-reload` and
+`systemctl --user enable --now irispick.service` to start it at login.
+
+Reproduce the release checks on an Ubuntu x86_64 builder with the dependencies
+listed in [scripts/ci-linux-deps.sh](../scripts/ci-linux-deps.sh). Run as a
+regular user. Replace the example version with the release tag.
+
+```sh
+cargo build --locked --release -p irispick
+python3 scripts/fetch-ocr-models.py
+cargo test --locked -p iris-ocr --test service -- --ignored --nocapture
+scripts/package-linux.sh v1.0.0
+scripts/test-linux-packages.sh v1.0.0
+```
+
+The packages land in `target/linux-dist/`. Verification extracts all three
+formats, installs the archive into a temporary home, validates desktop files and
+the installed user unit, and recognizes the test image from outside the source
+tree. It checks the exact model path to catch accidental use of the development
+cache. Headless Sway exercises repeated Wayland capture, renderer readback,
+annotations and daemon IPC. It checks that hiding and restoring a pin removes
+and recreates its window. Xvfb with Openbox exercises X11 capture, window
+detection, global shortcuts with lock keys active, overlay visibility, shortcut
+conflicts and registration after restart. A separate Ubuntu CI test uses a
+private Xvfb display to check that the resident app still owns the clipboard
+after releasing the capture backend. Portal permissions, mixed-DPI monitors
+and HDR still need testing on real desktops.
+
+### Additional Linux install options
 
 - **NixOS / Home Manager**: `flake.nix` provides `packages.<system>.irispick`
   (and `default`), `overlays.default`, and `homeManagerModules.default`
@@ -125,6 +167,8 @@ shows logs.
 - **Local user install**: `scripts/install-linux.sh` builds the release binary
   and installs it with the `.desktop` entry, `io.github.irispick.IrisPick`
   hicolor icons, user systemd unit, and fetched OCR models (when present)
-  under `~/.local` / `~/.config`. The icon files must be installed alongside
+  under `~/.local` / `~/.config`. A missing model cache prints a warning.
+  Run `python3 scripts/fetch-ocr-models.py` and repeat the install to add OCR.
+  The icon files must be installed alongside
   the desktop entry so launchers resolve IrisPick's own icon. See
   [docs/linux.md](linux.md#local-user-install-from-a-checkout).

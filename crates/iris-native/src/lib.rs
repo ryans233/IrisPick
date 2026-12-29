@@ -202,6 +202,12 @@ pub fn start_service(
     ))
 }
 
+/// Run any internal clipboard owner before probing the desktop or opening UI.
+pub fn run_process_helper() {
+    #[cfg(target_os = "linux")]
+    iris_platform_linux::init_process();
+}
+
 #[cfg(windows)]
 pub fn init_process() {
     iris_platform_win::init_dpi_awareness();
@@ -262,6 +268,32 @@ pub fn signal_existing_instance() {
     iris_platform_linux::signal_existing_instance();
 }
 
+/// Reuse the resident settings or about window when the platform supports it.
+pub fn forward_to_resident(event: AppEvent) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    if iris_platform_linux::service::resident_running() {
+        activate_resident(&[event])?;
+        return Ok(true);
+    }
+    let _ = event;
+    Ok(false)
+}
+
+/// Forward startup actions to the existing resident. Platforms whose
+/// instance protocol supports only activation keep their existing behaviour.
+pub fn activate_resident(events: &[AppEvent]) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        iris_platform_linux::service::activate_resident(events)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = events;
+        signal_existing_instance();
+        Ok(())
+    }
+}
+
 /// Whether launching the resident app at user login is currently enabled.
 #[cfg(windows)]
 pub fn launch_at_login_enabled() -> Result<bool, String> {
@@ -319,7 +351,20 @@ pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
 /// Auto-detected platform/session capabilities and active enhancements.
 #[cfg(target_os = "linux")]
 pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
-    iris_platform_linux::system_diagnostics()
+    let mut report = iris_platform_linux::system_diagnostics();
+    let (state, detail) = match iris_ocr::discover_model_dir(None) {
+        Ok(path) => (
+            iris_config::CapabilityState::Active,
+            path.display().to_string(),
+        ),
+        Err(err) => (iris_config::CapabilityState::Unavailable, err.to_string()),
+    };
+    report.capabilities.push(iris_config::CapabilityItem {
+        name: iris_i18n::t("OCR model files").into(),
+        state,
+        detail,
+    });
+    report
 }
 
 /// Execute an OS remediation action offered by the Diagnostics page.

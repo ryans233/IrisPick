@@ -219,7 +219,7 @@ pub(crate) fn show_pin_menu(
         .iter()
         .map(|action| iris_i18n::t(label(*action)).to_string())
         .collect();
-    if crate::gnome_extension::is_gnome_session() {
+    if !crate::is_x11() && crate::gnome_extension::is_gnome_session() {
         match crate::gnome_extension::show_pin_menu(&labels) {
             crate::gnome_extension::GnomeMenuOutcome::Selected(index) if index < items.len() => {
                 return PinMenuResult::Selected(items[index]);

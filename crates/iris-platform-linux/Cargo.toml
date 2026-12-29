@@ -39,7 +39,8 @@ rfd = { workspace = true }
 serde_json = { workspace = true }
 tiny-skia = { workspace = true }
 url = "2"
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["image", "randr", "resource_manager", "shape"] }
+xkeysym = "0.2"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }

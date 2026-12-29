@@ -2,11 +2,15 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use iris_core::frame::MonitorInfo;
+use iris_core::geometry::RectI;
 use iris_platform::{PinMenuAction, PinMenuResult, WindowOps};
 use wayland_backend::sys::client::{Backend, ObjectId};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::wl_registry;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -21,9 +25,9 @@ use winit::window::{Fullscreen, Window, WindowAttributes};
 
 pub struct LinuxWindowOps;
 
-struct InhibitorState;
+struct SurfaceState;
 
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for InhibitorState {
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for SurfaceState {
     fn event(
         _state: &mut Self,
         _proxy: &wl_registry::WlRegistry,
@@ -35,9 +39,11 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for InhibitorState {
     }
 }
 
-delegate_noop!(InhibitorState: ignore WlSeat);
-delegate_noop!(InhibitorState: ignore ZwpKeyboardShortcutsInhibitManagerV1);
-delegate_noop!(InhibitorState: ignore ZwpKeyboardShortcutsInhibitorV1);
+delegate_noop!(SurfaceState: ignore WlCompositor);
+delegate_noop!(SurfaceState: ignore WlRegion);
+delegate_noop!(SurfaceState: ignore WlSeat);
+delegate_noop!(SurfaceState: ignore ZwpKeyboardShortcutsInhibitManagerV1);
+delegate_noop!(SurfaceState: ignore ZwpKeyboardShortcutsInhibitorV1);
 
 struct OverlayShortcutInhibitor {
     conn: Connection,
@@ -59,8 +65,9 @@ impl Drop for OverlayShortcutInhibitor {
 
 static OVERLAY_INHIBITOR: Mutex<Option<OverlayShortcutInhibitor>> = Mutex::new(None);
 static PENDING_PIN_POS: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+static NEXT_PIN: AtomicU64 = AtomicU64::new(1);
 
-fn install_shortcut_inhibitor(window: &Window) -> Option<OverlayShortcutInhibitor> {
+fn wayland_surface(window: &Window) -> Option<(Connection, WlSurface)> {
     let RawDisplayHandle::Wayland(display_handle) = window.display_handle().ok()?.as_raw() else {
         return None;
     };
@@ -73,12 +80,84 @@ fn install_shortcut_inhibitor(window: &Window) -> Option<OverlayShortcutInhibito
         return None;
     }
 
+    // Both handles belong to the same live winit window. Protocol requests
+    // borrow its display and surface and never take ownership of either.
     let backend = unsafe { Backend::from_foreign_display(display_ptr.cast()) };
     let conn = Connection::from_backend(backend);
     let obj_id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface_ptr.cast()) }.ok()?;
     let surface = WlSurface::from_id(&conn, obj_id).ok()?;
 
-    let (globals, queue) = registry_queue_init::<InhibitorState>(&conn).ok()?;
+    Some((conn, surface))
+}
+
+fn logical_input_region(rect: RectI, scale: f64) -> RectI {
+    let x = (f64::from(rect.x) / scale).floor() as i32;
+    let y = (f64::from(rect.y) / scale).floor() as i32;
+    let right = (f64::from(rect.right()) / scale).ceil() as i32;
+    let bottom = (f64::from(rect.bottom()) / scale).ceil() as i32;
+    RectI::new(x, y, right - x, bottom - y)
+}
+
+fn restrict_pin_input(window: &Window, rect: RectI) -> Option<()> {
+    let (conn, surface) = wayland_surface(window)?;
+    let rect = logical_input_region(rect, window.scale_factor());
+    if rect.is_empty() {
+        return None;
+    }
+    let (globals, queue) = registry_queue_init::<SurfaceState>(&conn).ok()?;
+    let qh = queue.handle();
+    let compositor: WlCompositor = globals.bind(&qh, 1..=1, ()).ok()?;
+    let region = compositor.create_region(&qh, ());
+    region.add(rect.x, rect.y, rect.w, rect.h);
+    surface.set_input_region(Some(&region));
+    region.destroy();
+    // The host's next present commits the input region along with the bar.
+    window.request_redraw();
+    Some(())
+}
+
+fn x11_pin_input(window: &Window, exit: Option<RectI>) -> Option<()> {
+    use x11rb::protocol::shape::{ConnectionExt, SK, SO};
+    use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
+
+    let id = match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok()?,
+        RawWindowHandle::Xcb(handle) => handle.window.get(),
+        _ => return None,
+    };
+    let (conn, _) = x11rb::connect(None).ok()?;
+    if let Some(rect) = exit {
+        let shape = Rectangle {
+            x: rect.x.try_into().ok()?,
+            y: rect.y.try_into().ok()?,
+            width: rect.w.try_into().ok()?,
+            height: rect.h.try_into().ok()?,
+        };
+        conn.shape_rectangles(
+            SO::SET,
+            SK::INPUT,
+            ClipOrdering::UNSORTED,
+            id,
+            0,
+            0,
+            &[shape],
+        )
+        .ok()?
+        .check()
+        .ok()?;
+    } else {
+        // Remove the restriction so the default input shape follows resizes.
+        conn.shape_mask(SO::SET, SK::INPUT, id, 0, 0, x11rb::NONE)
+            .ok()?
+            .check()
+            .ok()?;
+    }
+    Some(())
+}
+
+fn install_shortcut_inhibitor(window: &Window) -> Option<OverlayShortcutInhibitor> {
+    let (conn, surface) = wayland_surface(window)?;
+    let (globals, queue) = registry_queue_init::<SurfaceState>(&conn).ok()?;
     let qh = queue.handle();
     let manager: ZwpKeyboardShortcutsInhibitManagerV1 = globals.bind(&qh, 1..=1, ()).ok()?;
     let seat: WlSeat = globals.bind(&qh, 1..=5, ()).ok()?;
@@ -205,8 +284,12 @@ impl WindowOps for LinuxWindowOps {
         }
     }
 
-    fn native_handle(&self, _window: &Window) -> Option<isize> {
-        None
+    fn native_handle(&self, window: &Window) -> Option<isize> {
+        match window.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Xlib(h) => Some(h.window as isize),
+            RawWindowHandle::Xcb(h) => Some(h.window.get() as isize),
+            _ => None,
+        }
     }
 
     fn trim_memory(&self) {
@@ -227,7 +310,7 @@ impl WindowOps for LinuxWindowOps {
     }
 
     fn can_present_before_show(&self) -> bool {
-        false
+        crate::is_x11()
     }
 
     fn supports_window_parking(&self) -> bool {
@@ -242,13 +325,40 @@ impl WindowOps for LinuxWindowOps {
         let _ = window.set_cursor_hittest(!enabled);
     }
 
+    fn set_pin_input_region(&self, window: &Window, exit: Option<RectI>) -> bool {
+        if !is_wayland_window(window) {
+            return x11_pin_input(window, exit).is_some();
+        }
+        match exit {
+            Some(rect) => restrict_pin_input(window, rect).is_some(),
+            None => window.set_cursor_hittest(true).is_ok(),
+        }
+    }
+
+    fn set_pin_topmost(&self, window: &Window, enabled: bool) -> bool {
+        if is_wayland_window(window) {
+            return crate::wm::set_pin_topmost(&window.title(), enabled);
+        }
+        window.set_window_level(if enabled {
+            winit::window::WindowLevel::AlwaysOnTop
+        } else {
+            winit::window::WindowLevel::Normal
+        });
+        true
+    }
+
     fn pin_window_scale(&self) -> f64 {
         // Clear any stale target from a previous pin before resolving this one.
         *PENDING_PIN_POS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-        crate::display::monitor_at_pointer()
-            .or_else(|| crate::display::monitors().into_iter().next())
+        let monitor = if crate::is_x11() {
+            crate::x11::monitor_at_pointer().or_else(|| crate::x11::monitors().into_iter().next())
+        } else {
+            crate::display::monitor_at_pointer()
+                .or_else(|| crate::display::monitors().into_iter().next())
+        };
+        monitor
             .map(|monitor| f64::from(monitor.scale))
             .unwrap_or(1.0)
     }
@@ -266,12 +376,23 @@ impl WindowOps for LinuxWindowOps {
         crate::cursor_position().map(|(x, y)| winit::dpi::PhysicalPosition::new(x, y))
     }
 
-    fn floating_window_shown(&self, _window: &Window) {
+    fn prepare_floating_window(&self, window: &Window) {
+        if is_wayland_window(window) {
+            // The app id stays stable for compositor rules. Distinguish even
+            // simultaneous new pins by their unique, non-content titles.
+            let seq = NEXT_PIN.fetch_add(1, Ordering::Relaxed);
+            window.set_title(&format!("{} #{seq}", window.title()));
+        }
+    }
+
+    fn pin_window_shown(&self, window: &Window, topmost: bool) {
         let target_pos = PENDING_PIN_POS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
-        crate::wm::spawn_pin_placement(target_pos);
+        if is_wayland_window(window) {
+            crate::wm::spawn_pin_placement(window.title(), target_pos, topmost);
+        }
     }
 
     fn show_pin_menu(
@@ -284,9 +405,29 @@ impl WindowOps for LinuxWindowOps {
     }
 }
 
+fn is_wayland_window(window: &Window) -> bool {
+    window
+        .window_handle()
+        .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_region_rounds_both_edges_outwards() {
+        let physical = RectI::new(11, 10, 51, 31);
+        assert_eq!(logical_input_region(physical, 1.0), physical);
+        assert_eq!(
+            logical_input_region(physical, 1.5),
+            RectI::new(7, 6, 35, 22)
+        );
+        assert_eq!(
+            logical_input_region(RectI::new(0, 0, 1, 1), 2.0),
+            RectI::new(0, 0, 1, 1)
+        );
+    }
 
     #[test]
     fn resolves_xdg_pictures_dir_from_env_and_user_dirs() {

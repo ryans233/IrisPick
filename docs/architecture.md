@@ -2,7 +2,7 @@
 
 IrisPick is a Rust workspace with shared canvas/UI/state code and per-platform
 capture, clipboard, window and service adapters. Windows uses D3D11 by default
-with an optional wgpu/DX12 backend; macOS uses wgpu/Metal.
+with an optional wgpu/DX12 backend. macOS uses wgpu/Metal and Linux uses wgpu/Vulkan.
 
 ## Crates
 
@@ -16,6 +16,7 @@ with an optional wgpu/DX12 backend; macOS uses wgpu/Metal.
 | `iris-platform` | `Capture`, `Clipboard`, `WindowOps`, `AppService` and `Platform` seams | none |
 | `iris-platform-win` | WGC/DXGI capture, shared-texture import, clipboard, DWM/DPI/taskbar, tray and element detection | Windows only |
 | `iris-platform-mac` | ScreenCaptureKit capture, IOSurface/Metal import, NSPasteboard, AppKit window hooks, status item/hotkey and element detection | macOS only |
+| `iris-platform-linux` | Wayland and X11 capture, DMA-BUF import, window detection, clipboard ownership, tray, shortcuts and IPC | Linux only |
 | `iris-gpu-api` | `SharedTextureImporter` seam between platform importers and the wgpu renderer | none |
 | `iris-fonts` | CJK system-font discovery and embedded toolbar icon-font subset | `cfg` only |
 | `iris-render-api` | `OverlayRenderer`, `RendererHost`, `RendererInit`, `SimpleUi`/`SimpleWindowHost`, shared About/settings UI | none |
@@ -40,7 +41,7 @@ with an optional wgpu/DX12 backend; macOS uses wgpu/Metal.
   `iris-ui` or the app.
 - `CompositeOp`, `MaskBlend` and `CanvasInfo` have one definition in
   `iris-core::render`; both backends consume them.
-- Platform-specific code belongs in `iris-platform-win` / `iris-platform-mac`
+- Platform-specific code belongs in `iris-platform-win`, `iris-platform-mac` or `iris-platform-linux`
   (or backend crates for GPU work). `iris-native` is the only target selection
   point; do not add OS branches inside `iris-ui`.
 - OCR lives only in `iris-ocr`; platform crates do not contain OCR engines.
@@ -58,8 +59,7 @@ with an optional wgpu/DX12 backend; macOS uses wgpu/Metal.
   (default on) retains it for 5 minutes after park expiry; expired devices are
   recreated lazily. The device is kept because it avoids repeated device
   creation on repeat screenshots.
-- **wgpu (macOS and Windows `--win-backend wgpu`)**: DX12 on Windows, Metal on
-  macOS. The host caches adapter/device per monitor; `wgpu_keep_gpu` (default
+- **wgpu** uses Vulkan on Linux, Metal on macOS and DX12 on Windows. The host caches adapter/device per monitor; `wgpu_keep_gpu` (default
   on) retains the device/queue for 5 minutes after park expiry, otherwise only
   the adapter is cached for 60 seconds. Device loss recreates the overlay.
 - Overlay windows report the capture monitor, window handle and adapter LUID
@@ -74,10 +74,12 @@ through `SimpleWindowHost`:
   `SimpleWindowOptions` for title, size, resizability and Esc behavior.
 - One `SimpleWindowHost` is retained per process, but its device is separate
   from the overlay renderer's device.
-- Pins are borderless top-most tool windows: create hidden, apply
-  `WindowOps::prepare_floating_window`, prime one frame, show, then call
-  `WindowOps::floating_window_shown`. All native properties go through
-  `WindowOps`; do not write `#[cfg(windows)]` window styling in `iris-ui`.
+- Pins use hidden borderless windows. Apply native styles, prime a frame
+  when supported, show the window and call `WindowOps::pin_window_shown`.
+  Its default implementation forwards to `floating_window_shown`.
+  Wayland hides a pin by dropping the native window and retaining its UI.
+  Restoring it recreates the window through the same host and invalidates
+  textures tied to the old egui context.
 - A new window must not directly import a GPU backend.
 
 Overlay dialogs and panels must use `iris-ui::overlay_window` (foreground
@@ -101,6 +103,13 @@ annotations, swapchain, egui, clipboard and exported images — is 8-bit sRGB.
   Metal without a CPU readback. HDR capture is Apple Silicon only; Intel Macs
   use SDR. On an HDR display, one-shot `SCScreenshotManager` is used; the SDR
   fast path uses `CGDisplayCreateImageForRect`.
+- **Linux** uses physical SDR pixels from X11 or direct Wayland protocols.
+  Compatible Wayland DMA-BUF frames can be imported into Vulkan. Interactive
+  capture runs off the event thread, with one request in flight. The resident
+  prepares the overlay on the monitor identified by the frame. Each ScreenCast
+  request closes its session after capture. The PipeWire path converts
+  PQ/BT.2020 to linear FP16 scRGB on the CPU and can renegotiate SDR using a
+  fresh remote. Cancelled or denied requests end without another prompt.
 - `IRISPICK_FORCE_SDR=1` forces the SDR path. Capture falls back from FP16 to
   BGRA8 when the FP16 path is unavailable and logs the fallback explicitly.
 - A single tone-map pass (`tonemap.wgsl` on wgpu, `tonemap_ps.hlsl` followed by
@@ -196,26 +205,24 @@ contains the menu rectangle table and top-level window filter pipeline.
 - **macOS**: `CGWindowListCopyWindowInfo` snapshot, then `AXUIElement` tree
   descent for hit tests and wheel parent/child navigation. Requires
   Accessibility permission.
-- **Linux**: compositor window snapshots (Niri/Hyprland/Sway/KWin IPC or the
-  GNOME Shell helper extension over D-Bus) refined with an AT-SPI2 control tree
-  translated from window-local logical coordinates to physical pixels. The
-  Linux-only `linux_elements` setting gates this path and is ignored on other
-  platforms. On GNOME startup the platform layer writes and enables the
-  embedded helper extension in the user's extension directory
-  (`~/.local/share/gnome-shell/extensions/`, system-wide `pkexec` install only
-  when that directory is not writable) and falls back to disabling the
-  preference when installation fails or is declined.
+- **Linux** uses EWMH or QueryTree on X11. On Wayland, window snapshots come
+  from Niri, Hyprland, Sway, KWin or the GNOME Shell extension. The platform
+  maps output-local logical coordinates into a shared physical pixel layout.
+  The Linux element preference gates detection. A control query opens AT-SPI
+  lazily when refinement is enabled. GNOME Wayland extension setup requires
+  consent and leaves the shell's global extension switch unchanged.
 - Coordinates are physical screen pixels with exclusive right/bottom edges.
   Detection only previews an element until the user clicks to confirm it.
 
 ## OCR
 
-Both platforms use the same local `iris-ocr` engine: PP-OCRv6 small detector
+All platforms use the same local `iris-ocr` engine: PP-OCRv6 small detector
 and recognizer with ONNX Runtime (`ort`, CPU, statically linked). Weights are
 fetched by `scripts/fetch-ocr-models.py` and verified against
 `crates/iris-ocr/models.lock.json`; they are not committed to Git. Packaged
-builds ship them under `ocr/ppocrv6-small/` next to `irispick.exe` or in
-`IrisPick.app/Contents/Resources/ocr/ppocrv6-small`.
+builds ship them under `ocr/ppocrv6-small/` next to `irispick.exe`, in
+`IrisPick.app/Contents/Resources/ocr/ppocrv6-small` or in
+`<prefix>/share/irispick/ocr/ppocrv6-small` on Linux.
 
 Result contracts are `OcrDocument { width, height, lines }` →
 `OcrLine { text, quad, confidence, chars }` →

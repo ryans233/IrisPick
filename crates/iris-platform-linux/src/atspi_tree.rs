@@ -10,7 +10,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use atspi::proxy::accessible::AccessibleProxy;
-use atspi::proxy::bus::{BusProxy, StatusProxy};
+use atspi::proxy::bus::BusProxy;
 use atspi::proxy::component::ComponentProxy;
 use atspi::{CoordType, ObjectRefOwned, State};
 use iris_core::frame::MonitorInfo;
@@ -44,7 +44,43 @@ struct RawExtents {
 
 impl RawExtents {
     fn is_valid(self) -> bool {
-        self.w > 0 && self.h > 0 && self.x > i32::MIN / 2 && self.y > i32::MIN / 2
+        self.w > 0
+            && self.h > 0
+            && [self.x, self.y, self.w, self.h]
+                .into_iter()
+                .all(|v| v.unsigned_abs() < (i32::MAX / 16) as u32)
+    }
+
+    fn projects_from_screen(self, monitors: &[MonitorInfo]) -> bool {
+        // X11 uses root coordinates. Wayland toolkits often use (0, 0)
+        // for the frame and return all its descendants relative to it.
+        monitors.is_empty() || self.x.abs() > 2 || self.y.abs() > 2
+    }
+
+    fn project(
+        self,
+        from_screen: bool,
+        client: RectI,
+        scale: f64,
+        monitors: &[MonitorInfo],
+    ) -> RectI {
+        if from_screen {
+            return crate::ui_detect::project_window(
+                monitors,
+                self.x.into(),
+                self.y.into(),
+                self.w.into(),
+                self.h.into(),
+            )
+            .0;
+        }
+        let px = |v: i32| (f64::from(v) * scale).round() as i32;
+        RectI::new(
+            client.x + px(self.x),
+            client.y + px(self.y),
+            px(self.x + self.w) - px(self.x),
+            px(self.y + self.h) - px(self.y),
+        )
     }
 }
 
@@ -63,17 +99,14 @@ where
 }
 
 impl AtspiClient {
-    /// Connect to the accessibility bus (starting it if necessary) and ensure
-    /// toolkits expose their accessibility trees.
+    /// Connect to the accessibility bus (starting it if necessary) without changing
+    /// the desktop accessibility preference.
     pub fn connect() -> Option<Self> {
         block_on_timeout(ATSPI_TIMEOUT * 2, Self::connect_async()).flatten()
     }
 
     async fn connect_async() -> Option<Self> {
         let session = zbus::Connection::session().await.ok()?;
-        if let Ok(status) = StatusProxy::new(&session).await {
-            let _ = status.set_is_enabled(true).await;
-        }
         let bus = BusProxy::new(&session).await.ok()?;
         let address = bus.get_address().await.ok()?;
         let parsed = address.parse::<zbus::Address>().ok()?;
@@ -154,15 +187,6 @@ impl AtspiClient {
         } else {
             1.0
         };
-        let logical_point = (
-            (point.x - window.client_rect.x) as f64 / scale,
-            (point.y - window.client_rect.y) as f64 / scale,
-        );
-        let logical_size = (
-            window.client_rect.w as f64 / scale,
-            window.client_rect.h as f64 / scale,
-        );
-
         // Pick the app frame matching this compositor window.
         let mut frame: Option<(ObjectRefOwned, RawExtents)> = None;
         let mut best_score = f64::INFINITY;
@@ -179,20 +203,27 @@ impl AtspiClient {
             if !extents.is_valid() {
                 continue;
             }
-            let size_diff = (extents.w as f64 - logical_size.0).abs()
-                + (extents.h as f64 - logical_size.1).abs();
-            let local_contains = logical_point.0 >= extents.x as f64
-                && logical_point.0 < (extents.x + extents.w) as f64
-                && logical_point.1 >= extents.y as f64
-                && logical_point.1 < (extents.y + extents.h) as f64;
-            let score = size_diff + if local_contains { 0.0 } else { 100_000.0 };
+            let candidate = extents.project(
+                extents.projects_from_screen(monitors),
+                window.client_rect,
+                scale,
+                monitors,
+            );
+            let size_diff = f64::from((candidate.w - window.client_rect.w).abs())
+                + f64::from((candidate.h - window.client_rect.h).abs());
+            let score = size_diff
+                + if candidate.contains(point.x, point.y) {
+                    0.0
+                } else {
+                    100_000.0
+                };
             if score < best_score {
                 best_score = score;
                 frame = Some((child, extents));
             }
         }
         let (frame_ref, frame_extents) = frame?;
-        let global_local = frame_extents.x.abs() > 2 || frame_extents.y.abs() > 2;
+        let from_screen = frame_extents.projects_from_screen(monitors);
         let frame_proxy = self.object_accessible(&frame_ref).await?;
 
         let mut candidates = Vec::new();
@@ -209,20 +240,9 @@ impl AtspiClient {
             };
             let valid = extents.is_valid();
             let rect = if valid {
-                let rect = if global_local {
-                    let x = (extents.x as f64 * scale).round() as i32;
-                    let y = (extents.y as f64 * scale).round() as i32;
-                    let w = (extents.w as f64 * scale).round() as i32;
-                    let h = (extents.h as f64 * scale).round() as i32;
-                    logical_to_physical(RectI::new(x, y, w, h), monitors)
-                } else {
-                    let x = window.client_rect.x + (extents.x as f64 * scale).round() as i32;
-                    let y = window.client_rect.y + (extents.y as f64 * scale).round() as i32;
-                    let w = (extents.w as f64 * scale).round() as i32;
-                    let h = (extents.h as f64 * scale).round() as i32;
-                    RectI::new(x, y, w, h)
-                }
-                .intersect(&window.rect);
+                let rect = extents
+                    .project(from_screen, window.client_rect, scale, monitors)
+                    .intersect(&window.rect);
                 (!rect.is_empty()).then_some(rect)
             } else {
                 None
@@ -297,29 +317,50 @@ impl AtspiClient {
     }
 }
 
-fn logical_to_physical(rect: RectI, monitors: &[MonitorInfo]) -> RectI {
-    let cx = rect.x as f64 + rect.w as f64 * 0.5;
-    let cy = rect.y as f64 + rect.h as f64 * 0.5;
-    for monitor in monitors {
-        let scale = f64::from(monitor.scale.max(0.5));
-        let logical = RectI::new(
-            (f64::from(monitor.bounds_phys.x) / scale).round() as i32,
-            (f64::from(monitor.bounds_phys.y) / scale).round() as i32,
-            (f64::from(monitor.bounds_phys.w) / scale).round() as i32,
-            (f64::from(monitor.bounds_phys.h) / scale).round() as i32,
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_and_client_extents_are_scaled_only_once() {
+        let bounds = RectI::new(0, 0, 3840, 2160);
+        let monitor = MonitorInfo {
+            id: 0,
+            device_name: "test-atspi".into(),
+            bounds_phys: bounds,
+            work_phys: bounds,
+            scale: 2.0,
+            hdr: None,
+            native_handle: 1,
+            adapter_luid: 0,
+        };
+        let client = RectI::new(200, 100, 800, 600);
+        let child = RawExtents {
+            x: 120,
+            y: 70,
+            w: 100,
+            h: 40,
+        };
+        let monitors = &[monitor];
+        assert!(child.projects_from_screen(monitors));
+        assert_eq!(
+            child.project(true, client, 2.0, monitors),
+            RectI::new(240, 140, 200, 80)
         );
-        if logical.contains(cx as i32, cy as i32) {
-            let origin_x = monitor.bounds_phys.x as f64;
-            let origin_y = monitor.bounds_phys.y as f64;
-            let logical_origin_x = origin_x / scale;
-            let logical_origin_y = origin_y / scale;
-            return RectI::new(
-                (origin_x + (f64::from(rect.x) - logical_origin_x) * scale).round() as i32,
-                (origin_y + (f64::from(rect.y) - logical_origin_y) * scale).round() as i32,
-                (f64::from(rect.w) * scale).round() as i32,
-                (f64::from(rect.h) * scale).round() as i32,
-            );
-        }
+        let local = RawExtents {
+            x: 0,
+            y: 0,
+            ..child
+        };
+        assert!(!local.projects_from_screen(monitors));
+        assert_eq!(
+            child.project(false, client, 2.0, monitors),
+            RectI::new(440, 240, 200, 80)
+        );
+        assert!(local.projects_from_screen(&[]));
+        assert_eq!(
+            child.project(true, client, 2.0, &[]),
+            RectI::new(120, 70, 100, 40)
+        );
     }
-    rect
 }

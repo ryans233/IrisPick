@@ -90,7 +90,7 @@ impl SimpleUi for AboutUi {
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(iris_i18n::t(
-                                "Windows / macOS · Local OCR · HDR screenshot",
+                                "Windows / macOS / Linux · Local OCR · HDR screenshot",
                             ))
                             .size(11.0)
                             .color(MUTED),

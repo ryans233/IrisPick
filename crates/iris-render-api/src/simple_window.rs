@@ -16,6 +16,14 @@ use winit::window::{Window, WindowId};
 /// One backend-neutral egui window body. The host owns the platform window,
 /// surface, input state and presenter.
 pub trait SimpleUi {
+    /// Invalidate resources belonging to the previous window and egui context.
+    fn on_window_recreated(&mut self) {}
+
+    /// Restore the user's stacking preference when remapping a floating pin.
+    fn pin_topmost(&self) -> bool {
+        true
+    }
+
     /// Draw one frame. `close` means the window should be dropped after this
     /// frame (the host also closes on `CloseRequested` / Esc).
     fn show(&mut self, ctx: &Context, raw: RawInput) -> (FullOutput, bool);
@@ -37,6 +45,29 @@ pub trait SimpleUi {
     /// native window-wide opacity (e.g. Wayland premultiplied transparency).
     fn surface_opacity(&self) -> f32 {
         1.0
+    }
+}
+
+/// A remappable window keeps its UI alive when the compositor requires
+/// destroying the native window to hide it. All access is on the UI thread.
+impl<T: SimpleUi> SimpleUi for std::rc::Rc<std::cell::RefCell<T>> {
+    fn show(&mut self, ctx: &Context, raw: RawInput) -> (FullOutput, bool) {
+        self.borrow_mut().show(ctx, raw)
+    }
+    fn on_window_event(&mut self, window: &Window, event: &WindowEvent) {
+        self.borrow_mut().on_window_event(window, event);
+    }
+    fn allow_close(&mut self) -> bool {
+        self.borrow_mut().allow_close()
+    }
+    fn surface_opacity(&self) -> f32 {
+        self.borrow().surface_opacity()
+    }
+    fn pin_topmost(&self) -> bool {
+        self.borrow().pin_topmost()
+    }
+    fn on_window_recreated(&mut self) {
+        self.borrow_mut().on_window_recreated();
     }
 }
 

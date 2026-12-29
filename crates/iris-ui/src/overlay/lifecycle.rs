@@ -304,7 +304,7 @@ impl OverlaySession {
             t_init.elapsed().as_millis()
         );
 
-        let mut state = Self {
+        let state = Self {
             window,
             renderer,
             platform,
@@ -322,7 +322,8 @@ impl OverlaySession {
             raster: MaskRasterizer::new(),
             raster_cache: Vec::new(),
             win_uia: false,
-            elements_enabled: true,
+            // Detector setup needs the user's runtime preferences first.
+            elements_enabled: false,
             annotations: Vec::new(),
             history: Vec::new(),
             redo: Vec::new(),
@@ -397,7 +398,6 @@ impl OverlaySession {
             popup_rect: None,
             deadline: None,
         };
-        state.configure_detector();
 
         Ok(state)
     }

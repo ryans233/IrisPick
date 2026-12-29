@@ -2,7 +2,7 @@
 pkgname=irispick-git
 pkgver=1.0.0.r0.g0000000
 pkgrel=1
-pkgdesc='HDR screenshot, annotation, OCR and floating pin tool for Wayland'
+pkgdesc='Screenshot, annotation, OCR and floating pin tool for Wayland and X11'
 arch=('x86_64' 'aarch64')
 url='https://github.com/ryans233/IrisPick'
 license=('MIT')
@@ -11,6 +11,7 @@ depends=(
   'glibc'
   'wayland'
   'libxkbcommon'
+  'libxkbcommon-x11'
   'vulkan-icd-loader'
   'libglvnd'
   'fontconfig'

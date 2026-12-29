@@ -4,12 +4,14 @@
 //!    (DMA-BUF zero-copy when `shared == true`, otherwise `wl_shm`)
 //! 2. `wlr-screencopy-unstable-v1` (DMA-BUF v3 when `shared == true`,
 //!    otherwise `wl_shm`, v1–v3)
-//! 3. `xdg-desktop-portal` (`ScreenCast` + `gst-launch-1.0` PipeWire snapshot
-//!    with persisted `restore_token`, falling back to `Screenshot` portal)
+//! 3. KWin ScreenShot2 on Plasma
+//! 4. `xdg-desktop-portal` (ScreenCast with native PipeWire and optional
+//!    GStreamer, falling back to Screenshot on technical failures)
 //!
 //! `IRISPICK_LINUX_CAPTURE=auto|ext|wlr|portal` selects or pins a backend.
 
-use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use iris_core::color::ColorState;
 use iris_core::frame::{CapturedFrame, FrameFormat, MonitorInfo};
+use iris_core::geometry::RectI;
 use iris_core::pin::decode_image_bytes;
 use iris_platform::{Capture, CaptureError};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -57,10 +60,11 @@ use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::Z
 use crate::gpu::{DmabufAllocator, DmabufOffer};
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const SHUTDOWN_JOIN_TIMEOUT: Duration = Duration::from_millis(250);
 const KWIN_DBUS_TIMEOUT: Duration = Duration::from_secs(5);
 const KWIN_PIPE_TIMEOUT: Duration = Duration::from_secs(2);
-const PORTAL_TIMEOUT: Duration = Duration::from_secs(12);
+const PORTAL_AUTH_TIMEOUT: Duration = Duration::from_secs(100);
 const GST_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CAPTURE_BYTES: usize = 64 * 1024 * 1024;
 static WORKER_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -69,15 +73,48 @@ fn block_on_timeout<T>(
     timeout: Duration,
     fut: impl std::future::Future<Output = Result<T, CaptureError>>,
 ) -> Result<T, CaptureError> {
-    let (tx, rx) = async_channel::bounded::<()>(1);
-    std::thread::spawn(move || {
-        std::thread::sleep(timeout);
-        let _ = tx.try_send(());
-    });
     futures_lite::future::block_on(futures_lite::future::or(fut, async move {
-        let _ = rx.recv().await;
+        async_io::Timer::after(timeout).await;
         Err(CaptureError::Timeout)
     }))
+}
+
+/// A plain blocking_dispatch can wait forever on a silent compositor.
+/// Leave expiration to the caller's loop so it can destroy its frame, buffer
+/// and pool through the same cleanup path as any other deadline expiration.
+fn dispatch_before<S>(
+    queue: &mut wayland_client::EventQueue<S>,
+    state: &mut S,
+    deadline: Instant,
+) -> Result<(), String> {
+    if queue.dispatch_pending(state).map_err(|e| e.to_string())? > 0 {
+        return Ok(());
+    }
+    queue.flush().map_err(|e| e.to_string())?;
+    let Some(guard) = queue.prepare_read() else {
+        return Ok(());
+    };
+    let mut poll_fd = libc::pollfd {
+        fd: guard.connection_fd().as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let wait = deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis()
+        .clamp(1, i32::MAX as u128) as i32;
+    // The read guard owns the live borrowed fd for this poll call.
+    let result = unsafe { libc::poll(&mut poll_fd, 1, wait) };
+    if result < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::Interrupted {
+            return Err(err.to_string());
+        }
+    } else if result > 0 {
+        guard.read().map_err(|e| e.to_string())?;
+        queue.dispatch_pending(state).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn read_limited<R: std::io::Read>(
@@ -184,11 +221,13 @@ impl CaptureMode {
 struct CaptureRequest {
     monitor: MonitorInfo,
     shared: bool,
+    deadline: Instant,
     reply: SyncSender<Result<CapturedFrame, CaptureError>>,
 }
 
 enum Job {
     Capture(Box<CaptureRequest>),
+    WarmPortal,
     Release,
 }
 
@@ -275,6 +314,20 @@ impl Drop for LinuxCapture {
 }
 
 impl Capture for LinuxCapture {
+    fn warm_up(&self) {
+        if matches!(
+            CaptureMode::from_env(),
+            CaptureMode::Auto | CaptureMode::Portal
+        ) && let Ok((_, tx)) = self.ensure_worker()
+        {
+            let _ = tx.send(Job::WarmPortal);
+        }
+    }
+
+    fn interactive_capture(&self) -> bool {
+        true
+    }
+
     fn monitors(&self) -> Vec<MonitorInfo> {
         crate::display::monitors()
     }
@@ -284,18 +337,20 @@ impl Capture for LinuxCapture {
     }
 
     fn capture(&self, monitor: &MonitorInfo, shared: bool) -> Result<CapturedFrame, CaptureError> {
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
         let (worker_id, tx) = self.ensure_worker()?;
         let (reply, rx) = mpsc::sync_channel(1);
         tx.send(Job::Capture(Box::new(CaptureRequest {
             monitor: monitor.clone(),
             shared,
+            deadline,
             reply,
         })))
         .map_err(|_| {
             self.detach_worker(worker_id);
             CaptureError::Backend("capture worker stopped".into())
         })?;
-        match rx.recv_timeout(CAPTURE_TIMEOUT) {
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(result) => result,
             Err(_) => {
                 self.detach_worker(worker_id);
@@ -324,12 +379,26 @@ type AllocatorSlot = ();
 struct WaylandCaptureCache {
     ext: Option<ExtConn>,
     wlr: Option<WlrConn>,
+    // Cache only the D-Bus interface. A live ScreenCast session, PipeWire
+    // remote or stream must never outlive the individual capture request.
+    portal: Option<ashpd::desktop::screencast::Screencast<'static>>,
 }
 
 impl WaylandCaptureCache {
     fn clear(&mut self) {
-        self.ext = None;
-        self.wlr = None;
+        *self = Self::default();
+    }
+
+    async fn prepare_portal(&mut self) -> Result<(), CaptureError> {
+        if self.portal.is_none() {
+            crate::service::register_host_portal_app().await;
+            self.portal = Some(
+                ashpd::desktop::screencast::Screencast::new()
+                    .await
+                    .map_err(|err| portal_error("screencast proxy", err))?,
+            );
+        }
+        Ok(())
     }
 }
 
@@ -341,12 +410,20 @@ fn worker_loop(rx: Receiver<Job>) {
     let mut allocator: AllocatorSlot = ();
     for job in rx {
         match job {
+            Job::WarmPortal => {
+                if CaptureMode::from_env() == CaptureMode::Portal
+                    || crate::gnome_extension::is_gnome_session()
+                {
+                    let _ = block_on_timeout(Duration::from_millis(750), wl_cache.prepare_portal());
+                }
+            }
             Job::Capture(request) => {
                 let result = capture_once(
                     &request.monitor,
                     request.shared,
                     &mut wl_cache,
                     &mut allocator,
+                    request.deadline,
                 );
                 let _ = request.reply.send(result);
             }
@@ -417,7 +494,11 @@ fn capture_once(
     shared: bool,
     wl_cache: &mut WaylandCaptureCache,
     allocator: &mut AllocatorSlot,
+    deadline: Instant,
 ) -> Result<CapturedFrame, CaptureError> {
+    if Instant::now() >= deadline {
+        return Err(CaptureError::Timeout);
+    }
     let mode = CaptureMode::from_env();
     let started = Instant::now();
 
@@ -436,8 +517,9 @@ fn capture_once(
                     frame.height,
                     started.elapsed().as_millis()
                 );
-                return Ok(frame);
+                return finish_capture("ext-image-copy-capture", frame);
             }
+            Err(CaptureError::NoMonitor) => return Err(CaptureError::NoMonitor),
             Err(err) if mode == CaptureMode::Ext => return Err(err),
             Err(err) => {
                 log::debug!("ext-image-copy-capture unavailable ({err}); trying next backend");
@@ -460,8 +542,9 @@ fn capture_once(
                     frame.height,
                     started.elapsed().as_millis()
                 );
-                return Ok(frame);
+                return finish_capture("wlr-screencopy", frame);
             }
+            Err(CaptureError::NoMonitor) => return Err(CaptureError::NoMonitor),
             Err(err) if mode == CaptureMode::Wlr => return Err(err),
             Err(err) => {
                 log::debug!("wlr-screencopy unavailable ({err}); trying next backend");
@@ -479,7 +562,7 @@ fn capture_once(
                     frame.height,
                     started.elapsed().as_millis()
                 );
-                return Ok(frame);
+                return finish_capture("KWin ScreenShot2", frame);
             }
             Err(err) => {
                 log::debug!("kwin-screenshot2 unavailable ({err}); falling back to portal");
@@ -487,14 +570,32 @@ fn capture_once(
         }
     }
 
-    let frame = capture_portal(monitor)?;
+    let frame = capture_portal(monitor, deadline, wl_cache)?;
     log::info!(
         "capture (xdg-desktop-portal): {} {}x{} in {} ms",
-        monitor.device_name,
+        frame.monitor.device_name,
         frame.width,
         frame.height,
         started.elapsed().as_millis()
     );
+    Ok(frame)
+}
+
+fn finish_capture(name: &str, frame: CapturedFrame) -> Result<CapturedFrame, CaptureError> {
+    let bounds = frame.monitor.bounds_phys;
+    if (frame.width, frame.height) != (bounds.width_u32(), bounds.height_u32()) {
+        log::warn!(
+            "{} returned {}x{} for {} (expected {}x{})",
+            name,
+            frame.width,
+            frame.height,
+            frame.monitor.device_name,
+            bounds.w,
+            bounds.h
+        );
+        return Err(CaptureError::NoMonitor);
+    }
+    crate::service::record_capture(name, &frame);
     Ok(frame)
 }
 
@@ -778,14 +879,15 @@ struct OutputInfo {
 fn find_target_output(outputs: &[OutputInfo], target: &MonitorInfo) -> Option<WlOutput> {
     outputs
         .iter()
-        .find(|entry| entry.name.as_deref() == Some(target.device_name.as_str()))
-        .or_else(|| {
-            outputs
-                .iter()
-                .find(|entry| entry.global_name as isize == target.native_handle)
-        })
-        .or_else(|| outputs.first())
+        .find(|entry| output_matches(entry.name.as_deref(), entry.global_name, target))
         .map(|entry| entry.output.clone())
+}
+
+fn output_matches(name: Option<&str>, global_name: u32, target: &MonitorInfo) -> bool {
+    // Reconnecting the same connector creates a new global. Re-enumerate
+    // instead of reusing a stale output object with the same name.
+    global_name as isize == target.native_handle
+        && name.is_none_or(|name| name == target.device_name)
 }
 
 // ---------------------------------------------------------------------------
@@ -989,8 +1091,7 @@ fn try_ext_dmabuf_capture(
             params.destroy();
             return Err("DMA-BUF wl_buffer creation timed out".into());
         }
-        queue
-            .blocking_dispatch(state)
+        dispatch_before(queue, state, deadline)
             .map_err(|err| format!("DMA-BUF buffer dispatch: {err}"))?;
     }
     params.destroy();
@@ -1013,8 +1114,7 @@ fn try_ext_dmabuf_capture(
             buffer.destroy();
             return Err("ext DMA-BUF capture timed out".into());
         }
-        queue
-            .blocking_dispatch(state)
+        dispatch_before(queue, state, deadline)
             .map_err(|err| format!("ext DMA-BUF wait: {err}"))?;
     }
     frame.destroy();
@@ -1190,7 +1290,11 @@ fn capture_ext_image_copy(
     wl_cache: &mut WaylandCaptureCache,
     allocator_slot: &mut AllocatorSlot,
 ) -> Result<CapturedFrame, CaptureError> {
-    if wl_cache.ext.is_none() {
+    if wl_cache
+        .ext
+        .as_ref()
+        .is_none_or(|ext| find_target_output(&ext.state.outputs, monitor).is_none())
+    {
         wl_cache.ext = Some(ExtConn::connect(shared)?);
     }
     #[cfg(feature = "wgpu-backend")]
@@ -1221,7 +1325,7 @@ fn capture_ext_image_copy(
             if Instant::now() >= deadline {
                 return Err(CaptureError::Timeout);
             }
-            ext.queue.blocking_dispatch(&mut ext.state).map_err(|err| {
+            dispatch_before(&mut ext.queue, &mut ext.state, deadline).map_err(|err| {
                 fatal_conn = true;
                 CaptureError::Backend(format!("ext constraints: {err}"))
             })?;
@@ -1289,7 +1393,7 @@ fn capture_ext_image_copy(
                 pool.destroy();
                 return Err(CaptureError::Timeout);
             }
-            ext.queue.blocking_dispatch(&mut ext.state).map_err(|err| {
+            dispatch_before(&mut ext.queue, &mut ext.state, deadline).map_err(|err| {
                 fatal_conn = true;
                 CaptureError::Backend(format!("ext capture wait: {err}"))
             })?;
@@ -1317,7 +1421,7 @@ fn capture_ext_image_copy(
     session.destroy();
     source.destroy();
     let _ = ext.conn.flush();
-    if fatal_conn {
+    if fatal_conn || matches!(result, Err(CaptureError::Timeout)) {
         wl_cache.ext = None;
     }
     result
@@ -1564,8 +1668,7 @@ fn try_wlr_dmabuf_capture(
             params.destroy();
             return Err("wlr DMA-BUF wl_buffer creation timed out".into());
         }
-        queue
-            .blocking_dispatch(state)
+        dispatch_before(queue, state, deadline)
             .map_err(|err| format!("wlr DMA-BUF buffer dispatch: {err}"))?;
     }
     params.destroy();
@@ -1584,8 +1687,7 @@ fn try_wlr_dmabuf_capture(
             buffer.destroy();
             return Err("wlr DMA-BUF capture timed out".into());
         }
-        queue
-            .blocking_dispatch(state)
+        dispatch_before(queue, state, deadline)
             .map_err(|err| format!("wlr DMA-BUF wait: {err}"))?;
     }
     buffer.destroy();
@@ -1740,7 +1842,11 @@ fn capture_wlr_screencopy(
     wl_cache: &mut WaylandCaptureCache,
     allocator_slot: &mut AllocatorSlot,
 ) -> Result<CapturedFrame, CaptureError> {
-    if wl_cache.wlr.is_none() {
+    if wl_cache
+        .wlr
+        .as_ref()
+        .is_none_or(|wlr| find_target_output(&wlr.state.outputs, monitor).is_none())
+    {
         wl_cache.wlr = Some(WlrConn::connect(shared)?);
     }
     #[cfg(feature = "wgpu-backend")]
@@ -1771,7 +1877,7 @@ fn capture_wlr_screencopy(
                 if Instant::now() >= deadline {
                     return Err(CaptureError::Timeout);
                 }
-                wlr.queue.blocking_dispatch(&mut wlr.state).map_err(|err| {
+                dispatch_before(&mut wlr.queue, &mut wlr.state, deadline).map_err(|err| {
                     fatal_conn = true;
                     CaptureError::Backend(format!("wlr buffer_done: {err}"))
                 })?;
@@ -1810,10 +1916,12 @@ fn capture_wlr_screencopy(
                             if Instant::now() >= deadline {
                                 return Err(CaptureError::Timeout);
                             }
-                            wlr.queue.blocking_dispatch(&mut wlr.state).map_err(|e| {
-                                fatal_conn = true;
-                                CaptureError::Backend(format!("wlr shm retry buffer_done: {e}"))
-                            })?;
+                            dispatch_before(&mut wlr.queue, &mut wlr.state, deadline).map_err(
+                                |e| {
+                                    fatal_conn = true;
+                                    CaptureError::Backend(format!("wlr shm retry buffer_done: {e}"))
+                                },
+                            )?;
                         }
                     } else {
                         wlr.queue.roundtrip(&mut wlr.state).map_err(|e| {
@@ -1865,7 +1973,7 @@ fn capture_wlr_screencopy(
                 pool.destroy();
                 return Err(CaptureError::Timeout);
             }
-            wlr.queue.blocking_dispatch(&mut wlr.state).map_err(|err| {
+            dispatch_before(&mut wlr.queue, &mut wlr.state, deadline).map_err(|err| {
                 fatal_conn = true;
                 CaptureError::Backend(format!("wlr capture wait: {err}"))
             })?;
@@ -1891,7 +1999,7 @@ fn capture_wlr_screencopy(
 
     frame.destroy();
     let _ = wlr.conn.flush();
-    if fatal_conn {
+    if fatal_conn || matches!(result, Err(CaptureError::Timeout)) {
         wl_cache.wlr = None;
     }
     result
@@ -2027,157 +2135,246 @@ fn try_capture_kwin_screenshot2(monitor: &MonitorInfo) -> Result<CapturedFrame, 
 // Tier 3: xdg-desktop-portal (ScreenCast/PipeWire or Screenshot)
 // ---------------------------------------------------------------------------
 
-fn screencast_token_path() -> Option<PathBuf> {
-    iris_core::color::app_data_dir().map(|dir| dir.join("screencast_token"))
+fn screencast_token_path(monitor: &MonitorInfo, single: bool) -> Option<PathBuf> {
+    let dir = iris_core::color::app_data_dir()?;
+    if single {
+        return Some(dir.join("screencast_token"));
+    }
+    // Connector names come from the compositor. Encode the bytes to keep
+    // each grant scoped to a single output without interpreting path syntax.
+    let key: String = monitor
+        .device_name
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Some(dir.join(format!("screencast_token_{key}")))
 }
 
-fn load_screencast_token() -> Option<String> {
-    let path = screencast_token_path()?;
-    let token = std::fs::read_to_string(path).ok()?;
+fn load_screencast_token(path: Option<&PathBuf>) -> Option<String> {
+    let token = std::fs::read_to_string(path?).ok()?;
     let token = token.trim();
     (!token.is_empty()).then(|| token.to_owned())
 }
 
-fn save_screencast_token(token: &str) {
-    if let Some(path) = screencast_token_path() {
+fn save_screencast_token(path: Option<PathBuf>, token: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(path) = path {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(path, token);
-    }
-}
-
-fn clear_screencast_token() {
-    if let Some(path) = screencast_token_path() {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-fn dup_owned_fd(fd: std::os::fd::RawFd) -> Result<OwnedFd, String> {
-    let dup = unsafe { libc::dup(fd) };
-    if dup < 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-    Ok(unsafe { OwnedFd::from_raw_fd(dup) })
-}
-
-fn has_gst_launch() -> bool {
-    Command::new("gst-launch-1.0")
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-fn capture_portal(monitor: &MonitorInfo) -> Result<CapturedFrame, CaptureError> {
-    // Native PipeWire capture handles both HDR and SDR without gst-launch;
-    // only fall back to the Screenshot portal when ScreenCast itself fails.
-    match block_on_timeout(PORTAL_TIMEOUT, capture_portal_screencast(monitor)) {
-        Ok(frame) => return Ok(frame),
-        Err(err) => {
-            log::debug!(
-                "ScreenCast portal capture unavailable ({err}); falling back to Screenshot portal"
-            );
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+        {
+            let _ = file.write_all(token.as_bytes());
         }
     }
-    block_on_timeout(PORTAL_TIMEOUT, capture_portal_screenshot(monitor))
 }
 
-async fn capture_portal_screencast(monitor: &MonitorInfo) -> Result<CapturedFrame, CaptureError> {
-    use ashpd::desktop::PersistMode;
-    use ashpd::desktop::screencast::{CursorMode, Screencast, SourceType};
+fn portal_error(stage: &str, err: ashpd::Error) -> CaptureError {
+    use ashpd::{Error, PortalError, desktop::ResponseError};
+    // Some proxy calls return a raw D-Bus method error even for a known
+    // portal response. Decode it before deciding whether another API may run.
+    let err = match err {
+        Error::Zbus(e) | Error::Portal(PortalError::ZBus(e)) => Error::Portal(PortalError::from(e)),
+        err => err,
+    };
+    match &err {
+        Error::Response(ResponseError::Cancelled)
+        | Error::Portal(PortalError::Cancelled(_) | PortalError::WindowDestroyed(_)) => {
+            CaptureError::Cancelled
+        }
+        Error::Portal(PortalError::NotAllowed(_)) => CaptureError::PermissionDenied,
+        Error::Portal(PortalError::ZBus(e)) if dbus_access_denied(e) => {
+            CaptureError::PermissionDenied
+        }
+        // Code 2 represents an interaction that ended without granting access.
+        // Do not open a second permission prompt in that case.
+        Error::Response(ResponseError::Other) => CaptureError::PermissionDenied,
+        _ => CaptureError::Backend(format!("{stage}: {err}")),
+    }
+}
 
-    crate::service::register_host_portal_app().await;
-    let proxy = Screencast::new()
-        .await
-        .map_err(|err| CaptureError::Backend(format!("screencast proxy: {err}")))?;
+fn dbus_access_denied(err: &zbus::Error) -> bool {
+    match err {
+        zbus::Error::MethodError(name, ..) => {
+            name.as_str() == "org.freedesktop.DBus.Error.AccessDenied"
+        }
+        zbus::Error::FDO(inner) => matches!(**inner, zbus::fdo::Error::AccessDenied(_)),
+        _ => false,
+    }
+}
+
+fn remaining(deadline: Instant) -> Result<Duration, CaptureError> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .ok_or(CaptureError::Timeout)
+}
+
+fn capture_portal(
+    monitor: &MonitorInfo,
+    deadline: Instant,
+    cache: &mut WaylandCaptureCache,
+) -> Result<CapturedFrame, CaptureError> {
+    // The user can select another output in the portal. Keep its identity
+    // through any technical fallback and never silently switch back.
+    let mut target = monitor.clone();
+    match block_on_timeout(
+        remaining(deadline)?,
+        capture_portal_screencast(&mut target, deadline, cache),
+    ) {
+        Err(CaptureError::Backend(err)) => {
+            cache.portal = None;
+            log::debug!("ScreenCast portal capture unavailable ({err}); trying Screenshot portal");
+            block_on_timeout(
+                remaining(deadline)?.min(PORTAL_AUTH_TIMEOUT),
+                capture_portal_screenshot(&target),
+            )
+        }
+        result => result,
+    }
+}
+
+/// ScreenCast positions and sizes use compositor coordinates. A missing
+/// position is safe only when the remaining metadata identifies one output.
+/// An opaque stream or mapping ID is not a connector name.
+fn stream_monitor(
+    monitors: &[MonitorInfo],
+    position: Option<(i32, i32)>,
+    size: Option<(i32, i32)>,
+) -> Option<&MonitorInfo> {
+    let mut candidates = monitors.iter().filter(|monitor| {
+        let r = crate::display::logical_bounds(monitor);
+        position.is_none_or(|pos| pos == (r.x, r.y))
+            && size.is_none_or(|dimensions| dimensions == (r.w, r.h))
+    });
+    let selected = candidates.next()?;
+    candidates.next().is_none().then_some(selected)
+}
+
+async fn capture_portal_screencast(
+    monitor: &mut MonitorInfo,
+    deadline: Instant,
+    cache: &mut WaylandCaptureCache,
+) -> Result<CapturedFrame, CaptureError> {
+    use ashpd::desktop::PersistMode;
+    use ashpd::desktop::screencast::{CursorMode, SourceType};
+
+    cache.prepare_portal().await?;
+    let proxy = cache.portal.as_ref().expect("portal prepared");
+    // Reserve part of the same request budget for closing the session even
+    // if the picker stalls or a PipeWire remote never arrives.
+    let deadline = deadline - Duration::from_secs(2);
+    remaining(deadline)?;
     let session = proxy
         .create_session()
         .await
-        .map_err(|err| CaptureError::Backend(format!("screencast session: {err}")))?;
-    let result = async {
-        let saved_token = load_screencast_token();
-        if let Err(err) = proxy
-            .select_sources(
-                &session,
-                CursorMode::Hidden,
-                SourceType::Monitor.into(),
-                false,
-                saved_token.as_deref(),
-                PersistMode::ExplicitlyRevoked,
-            )
-            .await
+        .map_err(|err| portal_error("screencast session", err))?;
+    let capture = async {
+        let monitors = crate::display::monitors();
+        if !monitors.iter().any(|m| {
+            m.device_name == monitor.device_name && m.native_handle == monitor.native_handle
+        }) {
+            return Err(CaptureError::NoMonitor);
+        }
+        let token_path = screencast_token_path(monitor, monitors.len() == 1);
+        let saved_token = load_screencast_token(token_path.as_ref());
+        let authorize = async {
+            proxy
+                .select_sources(
+                    &session,
+                    CursorMode::Hidden,
+                    SourceType::Monitor.into(),
+                    false,
+                    saved_token.as_deref(),
+                    PersistMode::ExplicitlyRevoked,
+                )
+                .await
+                .and_then(|request| request.response())
+                .map_err(|err| portal_error("screencast select", err))?;
+            proxy
+                .start(&session, None)
+                .await
+                .and_then(|request| request.response())
+                .map_err(|err| portal_error("screencast start", err))
+        };
+        let response = futures_lite::future::or(authorize, async {
+            async_io::Timer::after(PORTAL_AUTH_TIMEOUT).await;
+            Err(CaptureError::Timeout)
+        })
+        .await;
+        // Restore tokens are single use. Store the replacement only after
+        // resolving the authorized output, including when its position changed.
+        if saved_token.is_some()
+            && let Some(path) = token_path
         {
-            if saved_token.is_some() {
-                clear_screencast_token();
-            }
-            return Err(CaptureError::Backend(format!("screencast select: {err}")));
+            let _ = std::fs::remove_file(path);
         }
-        let response = proxy
-            .start(&session, None)
-            .await
-            .map_err(|err| CaptureError::Backend(format!("screencast start: {err}")))?
-            .response()
-            .map_err(|err| {
-                if saved_token.is_some() {
-                    clear_screencast_token();
-                }
-                CaptureError::Backend(format!("screencast response: {err}"))
-            })?;
+        let response = response?;
+        let [stream] = response.streams() else {
+            return Err(CaptureError::NoMonitor);
+        };
+        if stream
+            .source_type()
+            .is_some_and(|ty| ty != SourceType::Monitor)
+        {
+            return Err(CaptureError::NoMonitor);
+        }
+        let monitors = crate::display::monitors();
+        let selected = stream_monitor(&monitors, stream.position(), stream.size())
+            .ok_or(CaptureError::NoMonitor)?;
+        if saved_token.is_some() && selected.device_name != monitor.device_name {
+            log::warn!(
+                "restored ScreenCast output differs from requested monitor; select it again"
+            );
+            return Err(CaptureError::NoMonitor);
+        }
         if let Some(token) = response.restore_token() {
-            save_screencast_token(token);
+            save_screencast_token(screencast_token_path(selected, monitors.len() == 1), token);
         }
-        let stream = response
-            .streams()
-            .first()
-            .ok_or_else(|| CaptureError::Backend("screencast returned no streams".into()))?;
+        *monitor = selected.clone();
         let node_id = stream.pipe_wire_node_id();
-        let pw_fd = proxy
-            .open_pipe_wire_remote(&session)
-            .await
-            .map_err(|err| CaptureError::Backend(format!("open_pipe_wire_remote: {err}")))?;
 
-        use std::os::fd::AsRawFd;
+        // A duplicated fd shares the same PipeWire protocol state. Reopen
+        // the remote for every new client, including SDR and GStreamer.
+        let open_remote = || async {
+            proxy
+                .open_pipe_wire_remote(&session)
+                .await
+                .map_err(|err| portal_error("open_pipe_wire_remote", err))
+        };
         let wants_hdr =
             monitor.hdr.is_some_and(|h| h.pq_bt2020) && !env_truthy("IRISPICK_FORCE_SDR");
-        let native_fd = dup_owned_fd(pw_fd.as_raw_fd())
-            .map_err(|err| CaptureError::Backend(format!("dup PipeWire fd: {err}")))?;
-        let native_result = if wants_hdr {
-            crate::pipewire_capture::capture_hdr_frame(native_fd, node_id, monitor)
-        } else {
-            crate::pipewire_capture::capture_sdr_frame(native_fd, node_id, monitor)
-        };
-        match native_result {
-            Ok(frame) => return Ok(frame),
-            Err(err) => {
-                log::debug!(
-                    "native PipeWire {} capture failed ({err}); falling back to gst-launch",
-                    if wants_hdr { "HDR" } else { "SDR" }
-                );
+        for mode in crate::pipewire_capture::CaptureMode::attempts(wants_hdr) {
+            let fd = open_remote().await?;
+            let budget = remaining(deadline)?;
+            match mode.capture(fd, node_id, monitor, budget) {
+                Ok(frame) => return finish_capture("ScreenCast / PipeWire", frame),
+                Err(err) => log::debug!("native PipeWire {} capture failed ({err})", mode.label()),
             }
         }
-        if !has_gst_launch() {
-            return Err(CaptureError::Backend(
-                "native PipeWire capture failed and gst-launch-1.0 is unavailable".into(),
-            ));
-        }
-
-        let dup_fd = unsafe { libc::dup(pw_fd.as_raw_fd()) };
-        if dup_fd < 0 {
-            return Err(CaptureError::Backend("dup pipewire fd failed".into()));
-        }
-        let dup_owned = unsafe { OwnedFd::from_raw_fd(dup_fd) };
-        let flags = unsafe { libc::fcntl(dup_fd, libc::F_GETFD) };
-        if flags >= 0 {
-            unsafe { libc::fcntl(dup_fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) };
-        }
-
+        let pw_fd = open_remote().await?;
+        let remote_fd = pw_fd.as_raw_fd();
         let mut cmd = Command::new("gst-launch-1.0");
+        // Make the portal fd inheritable only in this child, never in
+        // concurrent clipboard helpers. fcntl is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::fcntl(remote_fd, libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         cmd.args([
             "-q",
             "pipewiresrc",
-            &format!("fd={dup_fd}"),
+            &format!("fd={remote_fd}"),
             &format!("path={node_id}"),
             "num-buffers=1",
             "!",
@@ -2189,26 +2386,27 @@ async fn capture_portal_screencast(monitor: &MonitorInfo) -> Result<CapturedFram
             "fdsink",
             "fd=1",
         ]);
-        let stdout = run_command_bounded(&mut cmd, GST_TIMEOUT, MAX_CAPTURE_BYTES)
-            .map_err(|err| CaptureError::Backend(format!("gst-launch-1.0: {err}")))?;
-        drop(dup_owned);
-
-        if stdout.is_empty() {
-            return Err(CaptureError::Backend(
-                "gst-launch-1.0 produced no PNG frame".into(),
-            ));
-        }
+        let stdout = run_command_bounded(
+            &mut cmd,
+            remaining(deadline)?.min(GST_TIMEOUT),
+            MAX_CAPTURE_BYTES,
+        )
+        .map_err(|err| CaptureError::Backend(format!("gst-launch-1.0: {err}")))?;
+        drop(pw_fd);
         let image = decode_image_bytes(&stdout).map_err(CaptureError::Backend)?;
-        Ok(rgba_to_bgra_frame(
-            &image.rgba,
-            image.width,
-            image.height,
-            monitor,
-        ))
-    }
+        finish_capture(
+            "ScreenCast / GStreamer",
+            rgba_to_bgra_frame(&image.rgba, image.width, image.height, monitor),
+        )
+    };
+    let result = futures_lite::future::or(capture, async {
+        async_io::Timer::at(deadline).await;
+        Err(CaptureError::Timeout)
+    })
     .await;
-    // Always close the portal session even on early error returns.
-    let _ = session.close().await;
+    if let Err(err) = session.close().await {
+        log::debug!("closing ScreenCast session: {err}");
+    }
     result
 }
 
@@ -2216,17 +2414,21 @@ fn crop_rgba_to_monitor(
     rgba: &[u8],
     img_w: u32,
     img_h: u32,
-    bounds: iris_core::geometry::RectI,
+    bounds: RectI,
 ) -> Option<(u32, u32, Vec<u8>)> {
-    let crop_x = bounds.x.max(0) as u32;
-    let crop_y = bounds.y.max(0) as u32;
+    let crop_x = u32::try_from(bounds.x).ok()?;
+    let crop_y = u32::try_from(bounds.y).ok()?;
     let crop_w = bounds.width_u32();
     let crop_h = bounds.height_u32();
     if (img_w > crop_w || img_h > crop_h)
         && crop_w > 0
         && crop_h > 0
-        && crop_x.saturating_add(crop_w) <= img_w
-        && crop_y.saturating_add(crop_h) <= img_h
+        && crop_x.checked_add(crop_w)? <= img_w
+        && crop_y.checked_add(crop_h)? <= img_h
+        && (img_w as usize)
+            .checked_mul(img_h as usize)?
+            .checked_mul(4)?
+            <= rgba.len()
     {
         let mut cropped = vec![0u8; crop_w as usize * crop_h as usize * 4];
         let row_bytes = crop_w as usize * 4;
@@ -2241,6 +2443,40 @@ fn crop_rgba_to_monitor(
     None
 }
 
+/// A Screenshot portal image has no output metadata. Only crop when the
+/// desktop extent agrees with the pixels and this output still exists.
+fn screenshot_bounds(
+    monitors: &[MonitorInfo],
+    monitor: &MonitorInfo,
+    width: u32,
+    height: u32,
+) -> Option<RectI> {
+    let bounds = monitor.bounds_phys;
+    let current = monitors.iter().find(|m| {
+        m.device_name == monitor.device_name && m.native_handle == monitor.native_handle
+    })?;
+    if current.bounds_phys != bounds
+        || monitors.iter().any(|m| {
+            m.native_handle != monitor.native_handle && !m.bounds_phys.intersect(&bounds).is_empty()
+        })
+    {
+        return None;
+    }
+    let left = monitors.iter().map(|m| m.bounds_phys.x).min()?;
+    let top = monitors.iter().map(|m| m.bounds_phys.y).min()?;
+    let right = monitors.iter().map(|m| m.bounds_phys.right()).max()?;
+    let bottom = monitors.iter().map(|m| m.bounds_phys.bottom()).max()?;
+    if (right.abs_diff(left), bottom.abs_diff(top)) != (width, height) {
+        return None;
+    }
+    Some(RectI::new(
+        bounds.x.checked_sub(left)?,
+        bounds.y.checked_sub(top)?,
+        bounds.w,
+        bounds.h,
+    ))
+}
+
 async fn capture_portal_screenshot(monitor: &MonitorInfo) -> Result<CapturedFrame, CaptureError> {
     use ashpd::desktop::screenshot::Screenshot;
 
@@ -2250,9 +2486,8 @@ async fn capture_portal_screenshot(monitor: &MonitorInfo) -> Result<CapturedFram
         .modal(false)
         .send()
         .await
-        .map_err(|err| CaptureError::Backend(format!("screenshot portal send: {err}")))?
-        .response()
-        .map_err(|err| CaptureError::Backend(format!("screenshot portal response: {err}")))?;
+        .and_then(|request| request.response())
+        .map_err(|err| portal_error("screenshot portal", err))?;
     let path = response
         .uri()
         .to_file_path()
@@ -2262,22 +2497,144 @@ async fn capture_portal_screenshot(monitor: &MonitorInfo) -> Result<CapturedFram
     let _ = std::fs::remove_file(&path);
     let image = decode_image_bytes(&bytes).map_err(CaptureError::Backend)?;
 
-    if let Some((w, h, cropped)) =
-        crop_rgba_to_monitor(&image.rgba, image.width, image.height, monitor.bounds_phys)
-    {
-        return Ok(rgba_to_bgra_frame(&cropped, w, h, monitor));
-    }
-    Ok(rgba_to_bgra_frame(
-        &image.rgba,
+    let bounds = screenshot_bounds(
+        &crate::display::monitors(),
+        monitor,
         image.width,
         image.height,
-        monitor,
-    ))
+    )
+    .ok_or(CaptureError::NoMonitor)?;
+    let frame = if (bounds.width_u32(), bounds.height_u32()) == (image.width, image.height) {
+        rgba_to_bgra_frame(&image.rgba, image.width, image.height, monitor)
+    } else {
+        let (w, h, cropped) = crop_rgba_to_monitor(&image.rgba, image.width, image.height, bounds)
+            .ok_or(CaptureError::NoMonitor)?;
+        rgba_to_bgra_frame(&cropped, w, h, monitor)
+    };
+    finish_capture("Screenshot portal", frame)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_monitor(id: u32, bounds: RectI, scale: f32) -> MonitorInfo {
+        MonitorInfo {
+            id,
+            device_name: format!("DP-{id}"),
+            bounds_phys: bounds,
+            work_phys: bounds,
+            scale,
+            hdr: None,
+            native_handle: id as isize,
+            adapter_luid: 0,
+        }
+    }
+
+    #[test]
+    fn output_identity_requires_current_connector_and_global() {
+        let m = test_monitor(5, RectI::new(0, 0, 1280, 800), 1.0);
+        assert!(output_matches(Some("DP-5"), 5, &m));
+        assert!(output_matches(None, 5, &m));
+        assert!(!output_matches(Some("DP-5"), 6, &m));
+        assert!(!output_matches(Some("DP-6"), 5, &m));
+        assert!(!output_matches(None, 6, &m));
+    }
+
+    #[test]
+    fn portal_stream_uses_logical_coordinates_and_requires_a_unique_match() {
+        let monitors = [
+            test_monitor(1, RectI::new(0, 0, 3840, 2160), 2.0),
+            test_monitor(2, RectI::new(-1920, 0, 1920, 1080), 1.0),
+        ];
+        assert_eq!(
+            stream_monitor(&monitors, Some((-1920, 0)), Some((1920, 1080))),
+            Some(&monitors[1])
+        );
+        assert_eq!(
+            stream_monitor(&monitors, Some((0, 0)), Some((1920, 1080))),
+            Some(&monitors[0])
+        );
+        assert_eq!(
+            stream_monitor(&monitors, Some((0, 0)), Some((3840, 2160))),
+            None
+        );
+        assert_eq!(stream_monitor(&monitors, None, Some((1920, 1080))), None);
+        assert_eq!(stream_monitor(&monitors, None, None), None);
+        assert_eq!(
+            stream_monitor(&monitors[..1], None, None),
+            Some(&monitors[0])
+        );
+        assert_eq!(stream_monitor(&monitors, Some((1920, 0)), None), None);
+    }
+
+    #[test]
+    fn portal_denial_and_cancellation_do_not_request_another_grant() {
+        use ashpd::{Error, PortalError, desktop::ResponseError};
+        let call = zbus::Message::method_call("/", "Start")
+            .unwrap()
+            .build(&())
+            .unwrap();
+        let method_error = |name: &str| {
+            let reply = zbus::Message::error(&call.header(), name)
+                .unwrap()
+                .build(&"")
+                .unwrap();
+            Error::Zbus(zbus::Error::from(reply))
+        };
+        for error in [
+            Error::Response(ResponseError::Cancelled),
+            Error::Portal(PortalError::Cancelled(String::new())),
+            Error::Portal(PortalError::WindowDestroyed(String::new())),
+            method_error("org.freedesktop.portal.Error.Cancelled"),
+            method_error("org.freedesktop.portal.Error.WindowDestroyed"),
+        ] {
+            assert!(matches!(
+                portal_error("test", error),
+                CaptureError::Cancelled
+            ));
+        }
+        for error in [
+            Error::Response(ResponseError::Other),
+            Error::Portal(PortalError::NotAllowed(String::new())),
+            method_error("org.freedesktop.portal.Error.NotAllowed"),
+            method_error("org.freedesktop.DBus.Error.AccessDenied"),
+            Error::Zbus(zbus::Error::FDO(Box::new(zbus::fdo::Error::AccessDenied(
+                String::new(),
+            )))),
+        ] {
+            assert!(matches!(
+                portal_error("test", error),
+                CaptureError::PermissionDenied
+            ));
+        }
+        assert!(matches!(
+            portal_error("test", Error::RequiresVersion(4, 1)),
+            CaptureError::Backend(_)
+        ));
+    }
+
+    #[test]
+    fn screenshot_desktop_origin_includes_outputs_above_and_to_the_left() {
+        let monitors = [
+            test_monitor(1, RectI::new(0, 0, 2, 2), 1.0),
+            test_monitor(2, RectI::new(-2, -1, 2, 2), 1.0),
+        ];
+        let mut image = vec![0; 4 * 3 * 4];
+        image[24..28].copy_from_slice(&[1, 2, 3, 255]);
+        let bounds = screenshot_bounds(&monitors, &monitors[0], 4, 3).unwrap();
+        assert_eq!(bounds, RectI::new(2, 1, 2, 2));
+        let (_, _, cropped) = crop_rgba_to_monitor(&image, 4, 3, bounds).unwrap();
+        assert_eq!(&cropped[..4], &[1, 2, 3, 255]);
+        assert_eq!(
+            screenshot_bounds(&monitors, &monitors[1], 4, 3),
+            Some(RectI::new(0, 0, 2, 2))
+        );
+        assert!(screenshot_bounds(&monitors, &monitors[0], 2, 2).is_none());
+        assert!(screenshot_bounds(&monitors[..1], &monitors[1], 2, 2).is_none());
+        assert!(crop_rgba_to_monitor(&image, 4, 3, monitors[1].bounds_phys).is_none());
+        assert!(crop_rgba_to_monitor(&image[..32], 4, 3, bounds).is_none());
+    }
 
     #[test]
     fn converts_8bit_formats_with_padded_stride_and_y_invert() {

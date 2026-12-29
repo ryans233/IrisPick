@@ -469,8 +469,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Author", "作者"),
     ("Version {version}", "版本 {version}"),
     (
-        "Windows / macOS · Local OCR · HDR screenshot",
-        "Windows / macOS · 本地 OCR · HDR 截图",
+        "Windows / macOS / Linux · Local OCR · HDR screenshot",
+        "Windows / macOS / Linux · 本地 OCR · HDR 截图",
     ),
     // ── Settings window chrome ──────────────────────────────────────────
     ("Interaction", "交互"),
@@ -738,8 +738,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Enable element detection", "启用元素探测"),
     ("Use AT-SPI controls", "使用 AT-SPI 控件探测"),
     (
-        "Window detection is enabled by default. On GNOME this requires the IrisPick Shell extension, installed in your user's extension directory (administrator authentication is requested only as a fallback if that directory is not writable). Other Wayland compositors use their native window IPC. AT-SPI control refinement is off by default; enable it here or toggle it per capture with Shift+Tab.",
-        "默认启用窗口检测。GNOME 下需要 IrisPick Shell 扩展，会安装到用户扩展目录（仅在该目录不可写时才回退请求管理员授权）。其他 Wayland 合成器使用原生窗口 IPC。AT-SPI 控件细化默认关闭；可在此手动启用，或在截图时按 Shift+Tab 临时切换。",
+        "Window detection is enabled by default. On X11 IrisPick reads the window list. GNOME Wayland requires the IrisPick Shell extension, installed in your user's extension directory (administrator authentication is requested only as a fallback if that directory is not writable). Other Wayland compositors use their native window IPC. AT-SPI control refinement is off by default; enable it here or toggle it per capture with Shift+Tab.",
+        "默认启用窗口检测。X11 下直接读取窗口列表。GNOME Wayland 下需要 IrisPick Shell 扩展，会安装到用户扩展目录（仅在该目录不可写时才回退请求管理员授权）。其他 Wayland 合成器使用原生窗口 IPC。AT-SPI 控件细化默认关闭；可在此手动启用，或在截图时按 Shift+Tab 临时切换。",
     ),
     (
         "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",
@@ -1060,6 +1060,60 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Fallback", "降级回退"),
     ("Unavailable", "未启用"),
     ("Screen capture", "屏幕捕获"),
+    (
+        "Pin on top is unavailable on this desktop.",
+        "当前桌面不支持切换贴图置顶状态。",
+    ),
+    (
+        "User extensions are disabled in GNOME Shell.",
+        "GNOME Shell 已全局禁用用户扩展。",
+    ),
+    ("Global shortcuts", "全局快捷键"),
+    ("No shortcuts configured", "未设置快捷键"),
+    ("Waiting for shortcut registration", "正在等待快捷键注册"),
+    ("Shortcut session closed", "快捷键会话已关闭"),
+    ("Last capture", "最近一次截图"),
+    ("CPU upload", "通过 CPU 上传"),
+    ("Waiting for DMA-BUF import", "正在等待 DMA-BUF 导入"),
+    ("Vulkan DMA-BUF import succeeded", "Vulkan DMA-BUF 导入成功"),
+    (
+        "DMA-BUF advertised, import unverified",
+        "支持 DMA-BUF 协议，尚未验证导入",
+    ),
+    (
+        "wp-color-management-v1 · HDR metadata on {hdr} of {total} display(s)",
+        "wp-color-management-v1 · {total} 台显示器中有 {hdr} 台具备 HDR 元数据",
+    ),
+    (
+        "GNOME Shell extension (optional AT-SPI)",
+        "GNOME Shell 扩展（可选 AT-SPI）",
+    ),
+    (
+        "No data-control protocol or XWayland display",
+        "没有可用的 data-control 协议或 XWayland 显示服务",
+    ),
+    ("Resident IPC", "常驻进程通信"),
+    ("No resident response", "未收到常驻进程响应"),
+    (
+        "X11 GrabKey registration unverified",
+        "尚未验证 X11 GrabKey 快捷键注册",
+    ),
+    (
+        "GlobalShortcuts portal unavailable",
+        "GlobalShortcuts 门户不可用",
+    ),
+    (
+        "GlobalShortcuts desktop entry missing",
+        "GlobalShortcuts 所需的桌面入口缺失",
+    ),
+    (
+        "GlobalShortcuts available, binding unverified",
+        "GlobalShortcuts 可用，尚未验证实际绑定",
+    ),
+    ("Tray host", "托盘宿主"),
+    ("Disabled", "已禁用"),
+    ("No X11 connection", "未连接 X11 服务"),
+    ("OCR model files", "OCR 模型文件"),
     ("GPU zero-copy", "GPU 零拷贝导入"),
     ("HDR display metadata", "HDR 显示元数据"),
     ("Active monitor & cursor", "活动屏幕与光标定位"),
