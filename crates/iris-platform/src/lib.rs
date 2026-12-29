@@ -353,8 +353,18 @@ pub trait WindowOps: Send + Sync {
     /// window systems reset them while applying visibility flags.
     fn floating_window_shown(&self, _window: &winit::window::Window) {}
 
-    /// Apply per-pin placement and stacking when first shown or restored.
-    fn pin_window_shown(&self, window: &winit::window::Window, _topmost: bool) {
+    /// Current physical origins by unique pin title before unmapping windows.
+    fn pin_window_positions(&self) -> std::collections::HashMap<String, (f64, f64)> {
+        Default::default()
+    }
+
+    /// Apply per-pin placement in physical pixels and stacking on each map.
+    fn pin_window_shown(
+        &self,
+        window: &winit::window::Window,
+        _topmost: bool,
+        _bounds: Option<iris_core::geometry::RectF>,
+    ) {
         self.floating_window_shown(window);
     }
 

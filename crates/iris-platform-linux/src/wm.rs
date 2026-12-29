@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use iris_config::{CapabilityItem, CapabilityState, SystemDiagnostics};
 use iris_core::frame::MonitorInfo;
+use iris_core::geometry::RectF;
 #[cfg(test)]
 use iris_core::geometry::RectI;
 use serde_json::Value;
@@ -414,26 +415,29 @@ pub fn ensure_session_pin_rules() {
 /// Asynchronously auto-float, pin, and position a newly mapped pin window
 /// using the active compositor's native IPC.
 pub fn spawn_pin_placement(title: String, target_phys: Option<(f64, f64)>, topmost: bool) {
-    spawn_pin_placement_when_ready(title, target_phys, topmost, None);
+    let bounds = target_phys.map(|(x, y)| RectF::new(x as f32, y as f32, 0.0, 0.0));
+    spawn_pin_placement_when_ready(title, bounds, topmost, None);
 }
 
 pub(crate) fn spawn_pin_placement_when_ready(
     title: String,
-    target_phys: Option<(f64, f64)>,
+    bounds: Option<RectF>,
     topmost: bool,
     first_frame: Option<crate::wayland::FrameCallback>,
 ) {
     let _ = std::thread::Builder::new()
         .name("iris-pin-place".into())
         .spawn(move || {
-            let target = target_phys
-                .and_then(|(px, py)| pin_logical_target(&crate::display::monitors(), px, py));
+            let target = bounds.and_then(|rect| {
+                crate::display::physical_to_logical(&crate::display::monitors(), rect)
+            });
+            let rounded = target.map(round_pin_target);
             if let Some(sock) = niri_socket_path() {
-                place_niri_pin(&sock, &title, target);
+                place_niri_pin(&sock, &title, rounded);
             } else if let Some(sock) = hyprland_socket_path() {
-                place_hyprland_pin(&sock, &title, target);
+                place_hyprland_pin(&sock, &title, rounded);
             } else if let Some(sock) = sway_socket_path() {
-                place_sway_pin(&sock, &title, target);
+                place_sway_pin(&sock, &title, rounded);
             } else if is_kwin() || crate::gnome_extension::is_gnome_session() {
                 // Fully obscured surfaces may never receive a frame callback.
                 // Still try to place the pin if the compositor withholds it.
@@ -454,31 +458,39 @@ pub(crate) fn spawn_pin_placement_when_ready(
         });
 }
 
-/// A pinned image can have its top-left slightly outside an output because
-/// its window includes padding. Project through the nearest output in that case.
-fn pin_logical_target(monitors: &[MonitorInfo], px: f64, py: f64) -> Option<(i32, i32)> {
-    let (x, y) = crate::display::physical_to_logical(monitors, px, py).or_else(|| {
-        monitors
-            .iter()
-            .filter_map(|monitor| {
-                let bounds = monitor.bounds_phys;
-                if bounds.is_empty() {
-                    return None;
-                }
-                let x = px.clamp(f64::from(bounds.x), f64::from(bounds.right() - 1));
-                let y = py.clamp(f64::from(bounds.y), f64::from(bounds.bottom() - 1));
-                let (lx, ly) =
-                    crate::display::physical_to_logical(std::slice::from_ref(monitor), x, y)?;
-                let scale = f64::from(monitor.scale.max(0.5));
-                Some((
-                    (px - x).hypot(py - y),
-                    (lx + (px - x) / scale, ly + (py - y) / scale),
-                ))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, point)| point)
-    })?;
-    Some((x.round() as i32, y.round() as i32))
+fn round_pin_target(rect: RectF) -> (i32, i32) {
+    (rect.x.round() as i32, rect.y.round() as i32)
+}
+
+/// Wayland unmaps a hidden pin. Snapshot all of this process's current
+/// origins before destroying the windows, including pins moved by the user.
+pub(crate) fn pin_window_positions() -> std::collections::HashMap<String, (f64, f64)> {
+    if !is_kwin() {
+        return Default::default();
+    }
+    let Some(snapshot) = kwin_query_state() else {
+        return Default::default();
+    };
+    let monitors = crate::display::monitors();
+    snapshot
+        .windows
+        .into_iter()
+        .filter_map(|pin| {
+            if pin.pid != u64::from(std::process::id())
+                || !pin.class.eq_ignore_ascii_case(PIN_APP_ID)
+            {
+                return None;
+            }
+            let [x, y, w, h] = pin.frame;
+            let (cx, cy) = ((x + w * 0.5).floor() as i32, (y + h * 0.5).floor() as i32);
+            let monitor = monitors
+                .iter()
+                .find(|m| crate::display::logical_bounds(m).contains(cx, cy))?;
+            let logical = crate::display::logical_bounds(monitor);
+            let origin = crate::display::project_point(logical, monitor.bounds_phys, x, y)?;
+            Some((pin.title, origin))
+        })
+        .collect()
 }
 
 fn niri_floating_target(outputs_json: &str, x: i32, y: i32) -> Option<(String, i32, i32)> {
@@ -753,7 +765,7 @@ const KWIN_QUERY_STATE: &str = r#"
       bw: buffer && buffer.width, bh: buffer && buffer.height,
       x: g.x, y: g.y, w: g.width, h: g.height,
       class: String(w.resourceClass || ""),
-      title: String(w.caption || ""),
+      title: String(w.captionNormal || w.caption || ""),
       pid: Number(w.pid || 0)
     });
   }
@@ -875,13 +887,26 @@ enum PinUpdate {
 
 /// PID and app id identify the process's pins. Only the matching title may
 /// receive a geometry or stacking update, even when several map together.
-fn kwin_pin_script(title: &str, target: Option<(i32, i32)>, topmost: bool) -> String {
+fn kwin_pin_script(title: &str, target: Option<RectF>, topmost: bool) -> String {
     let self_pid = std::process::id();
     let caption = Value::String(title.to_owned());
     let app_id = PIN_APP_ID.to_ascii_lowercase();
-    let pos_js = target.map(|(x, y)| format!(
-        "var frame = w.frameGeometry; frame.x = {x}; frame.y = {y}; w.frameGeometry = frame;"
-    )).unwrap_or_default();
+    // KWin exposes a value type. Modifying its properties in place can leave
+    // the window unmoved. Preserve subpixel positions on fractional outputs.
+    let pos_js = target
+        .map(|RectF { x, y, w, h }| {
+            format!(
+                r#"var frame = w.frameGeometry;
+    var resize = {w} > 0 && {h} > 0 &&
+        (Math.abs(frame.width - {w}) > 1 || Math.abs(frame.height - {h}) > 1);
+    w.frameGeometry = {{ x: {x}, y: {y}, width: resize ? Math.round({w}) : frame.width,
+                         height: resize ? Math.round({h}) : frame.height }};
+    var actual = w.frameGeometry;
+    if (Math.abs(actual.x - ({x})) > 0.5 || Math.abs(actual.y - ({y})) > 0.5) break;
+    if (resize && (Math.abs(actual.width - {w}) > 1 || Math.abs(actual.height - {h}) > 1)) break;"#
+            )
+        })
+        .unwrap_or_default();
     format!(
         r#"
 (function() {{
@@ -896,8 +921,8 @@ fn kwin_pin_script(title: &str, target: Option<(i32, i32)>, topmost: bool) -> St
     if (String(w.captionNormal || w.caption || "") !== {caption}) continue;
     w.skipTaskbar = true;
     w.noBorder = true;
-    {pos_js}
     w.keepAbove = {topmost};
+    {pos_js}
     result = w.keepAbove === {topmost} ? "applied" : "unavailable";
     break;
   }}
@@ -908,7 +933,7 @@ fn kwin_pin_script(title: &str, target: Option<(i32, i32)>, topmost: bool) -> St
     )
 }
 
-fn configure_pin(title: &str, target: Option<(i32, i32)>, topmost: bool) -> PinUpdate {
+fn configure_pin(title: &str, target: Option<RectF>, topmost: bool) -> PinUpdate {
     if is_kwin() {
         let script = kwin_pin_script(title, target, topmost);
         return match run_kwin_script(&script).as_deref() {
@@ -927,7 +952,7 @@ fn configure_pin(title: &str, target: Option<(i32, i32)>, topmost: bool) -> PinU
         else {
             return PinUpdate::NotMapped;
         };
-        if let Some((x, y)) = target
+        if let Some((x, y)) = target.map(round_pin_target)
             && !crate::gnome_extension::move_pin_from_extension(id, x, y)
         {
             return PinUpdate::NotMapped;
@@ -1774,16 +1799,28 @@ mod tests {
             monitor("HDMI-A-1", 0, 2560, 1.0),
             monitor("DP-1", 5120, 3840, 2.0),
         ];
+        let project = |screens: &[MonitorInfo], x, y| {
+            crate::display::physical_to_logical(screens, RectF::new(x, y, 0., 0.))
+                .map(|r| (r.x, r.y))
+        };
+        assert_eq!(project(&screens, 5320.0, 200.0), Some((2660.0, 100.0)));
+        assert_eq!(project(&screens, 300.0, 400.0), Some((300.0, 400.0)));
+        assert_eq!(project(&screens, 5320.0, -10.0), Some((2660.0, -5.0)));
+        assert_eq!(project(&[], 300.0, 400.0), None);
+        let adjacent = [
+            monitor("left", 0, 1920, 1.5),
+            monitor("right", 1920, 1920, 1.0),
+        ];
+        // The cursor is on the right output while the outer corner is on the left.
+        let seam = RectF::new(1816., 476., 268., 148.);
         assert_eq!(
-            pin_logical_target(&screens, 5320.0, 200.0),
-            Some((2660, 100))
+            crate::display::physical_to_logical(&adjacent, seam),
+            Some(seam)
         );
-        assert_eq!(pin_logical_target(&screens, 300.0, 400.0), Some((300, 400)));
-        assert_eq!(
-            pin_logical_target(&screens, 5320.0, -10.0),
-            Some((2660, -5))
-        );
-        assert_eq!(pin_logical_target(&[], 300.0, 400.0), None);
+        let pin =
+            crate::display::physical_to_logical(&adjacent, RectF::new(190., 202., 270., 150.))
+                .unwrap();
+        assert_eq!(pin, RectF::new(190. / 1.5, 202. / 1.5, 180., 100.));
     }
 
     #[test]
@@ -1816,9 +1853,18 @@ mod tests {
 
     #[test]
     fn kwin_only_moves_the_named_pin_and_confirms_stacking() {
-        let script = kwin_pin_script("贴图 #2", Some((-85, 60)), true);
+        let script = kwin_pin_script("贴图 #2", Some(RectF::new(-85.5, 60.25, 180., 100.)), true);
         let caption = script.find(r#"!== "贴图 #2""#).unwrap();
-        assert!(script.find("frame.x = -85").unwrap() > caption);
+        assert!(
+            script
+                .find("w.frameGeometry = { x: -85.5, y: 60.25")
+                .unwrap()
+                > caption
+        );
+        assert!(script.contains("width: resize ? Math.round(180) : frame.width"));
+        assert!(script.contains("height: resize ? Math.round(100) : frame.height"));
+        assert!(script.contains("Math.abs(actual.x - (-85.5))"));
+        assert!(script.contains("Math.abs(actual.y - (60.25))"));
         assert!(script.contains("w.keepAbove === true"));
         let toggle = kwin_pin_script("Pin \"A\" #7", None, false);
         assert!(toggle.contains(r#"!== "Pin \"A\" #7""#));

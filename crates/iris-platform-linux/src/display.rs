@@ -20,7 +20,7 @@ use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, Zxdg
 
 mod kwin;
 mod layout;
-pub(crate) use layout::{logical_bounds, logical_to_physical, physical_to_logical};
+pub(crate) use layout::{logical_bounds, logical_to_physical, physical_to_logical, project_point};
 
 #[derive(Default)]
 struct ColorDescription {

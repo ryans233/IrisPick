@@ -50,7 +50,6 @@ impl Drop for OverlayShortcutInhibitor {
 }
 
 static OVERLAY_INHIBITOR: Mutex<Option<OverlayShortcutInhibitor>> = Mutex::new(None);
-static PENDING_PIN_POS: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 static NEXT_PIN: AtomicU64 = AtomicU64::new(1);
 
 fn wayland_surface(window: &Window) -> Option<(Connection, WlSurface)> {
@@ -386,10 +385,6 @@ impl WindowOps for LinuxWindowOps {
     }
 
     fn pin_window_scale(&self) -> f64 {
-        // Clear any stale target from a previous pin before resolving this one.
-        *PENDING_PIN_POS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         let monitor = if crate::is_x11() {
             crate::x11::monitor_at_pointer().or_else(|| crate::x11::monitors().into_iter().next())
         } else {
@@ -402,9 +397,6 @@ impl WindowOps for LinuxWindowOps {
     }
 
     fn pin_position_from_physical(&self, x: f64, y: f64) -> Option<winit::dpi::Position> {
-        *PENDING_PIN_POS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((x, y));
         Some(winit::dpi::Position::Physical(
             winit::dpi::PhysicalPosition::new(x.round() as i32, y.round() as i32),
         ))
@@ -423,11 +415,16 @@ impl WindowOps for LinuxWindowOps {
         }
     }
 
-    fn pin_window_shown(&self, window: &Window, topmost: bool) {
-        let target_pos = PENDING_PIN_POS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
+    fn pin_window_positions(&self) -> std::collections::HashMap<String, (f64, f64)> {
+        crate::wm::pin_window_positions()
+    }
+
+    fn pin_window_shown(
+        &self,
+        window: &Window,
+        topmost: bool,
+        bounds: Option<iris_core::geometry::RectF>,
+    ) {
         if is_wayland_window(window) {
             // Shell can list a 0×0 pin before Mutter has placed it. Its first
             // layout would overwrite a move sent at that point.
@@ -439,12 +436,7 @@ impl WindowOps for LinuxWindowOps {
             } else {
                 None
             };
-            crate::wm::spawn_pin_placement_when_ready(
-                window.title(),
-                target_pos,
-                topmost,
-                first_frame,
-            );
+            crate::wm::spawn_pin_placement_when_ready(window.title(), bounds, topmost, first_frame);
         }
     }
 

@@ -5,7 +5,7 @@
 use std::sync::RwLock;
 
 use iris_core::frame::MonitorInfo;
-use iris_core::geometry::RectI;
+use iris_core::geometry::{RectF, RectI};
 
 static OUTPUTS: RwLock<Vec<(MonitorInfo, RectI)>> = RwLock::new(Vec::new());
 
@@ -61,7 +61,12 @@ pub(super) fn publish(mut outputs: Vec<(MonitorInfo, RectI)>) -> Vec<MonitorInfo
 
 pub(crate) fn logical_bounds(monitor: &MonitorInfo) -> RectI {
     let outputs = OUTPUTS.read().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, rect)) = outputs.iter().find(|(entry, _)| entry == monitor) {
+    // HDR luminance can change independently of the output layout.
+    if let Some((_, rect)) = outputs.iter().find(|(entry, _)| {
+        entry.device_name == monitor.device_name
+            && entry.bounds_phys == monitor.bounds_phys
+            && entry.scale == monitor.scale
+    }) {
         return *rect;
     }
     // Standalone monitor descriptions lack xdg-output metadata.
@@ -70,8 +75,10 @@ pub(crate) fn logical_bounds(monitor: &MonitorInfo) -> RectI {
     RectI::new(logical(b.x), logical(b.y), logical(b.w), logical(b.h))
 }
 
-fn project(from: RectI, to: RectI, x: f64, y: f64) -> Option<(f64, f64)> {
-    if from.is_empty() || to.is_empty() || !from.contains(x.floor() as i32, y.floor() as i32) {
+/// Project through a known output. A pin's origin can lie outside that
+/// output even when its center is on it.
+pub(crate) fn project_point(from: RectI, to: RectI, x: f64, y: f64) -> Option<(f64, f64)> {
+    if from.is_empty() || to.is_empty() {
         return None;
     }
     Some((
@@ -83,7 +90,11 @@ fn project(from: RectI, to: RectI, x: f64, y: f64) -> Option<(f64, f64)> {
 pub(crate) fn logical_to_physical(monitors: &[MonitorInfo], x: f64, y: f64) -> Option<(i32, i32)> {
     monitors.iter().find_map(|monitor| {
         let bounds = monitor.bounds_phys;
-        let (px, py) = project(logical_bounds(monitor), bounds, x, y)?;
+        let logical = logical_bounds(monitor);
+        if !logical.contains(x.floor() as i32, y.floor() as i32) {
+            return None;
+        }
+        let (px, py) = project_point(logical, bounds, x, y)?;
         Some((
             (px.round() as i32).min(bounds.right() - 1),
             (py.round() as i32).min(bounds.bottom() - 1),
@@ -91,10 +102,33 @@ pub(crate) fn logical_to_physical(monitors: &[MonitorInfo], x: f64, y: f64) -> O
     })
 }
 
-pub(crate) fn physical_to_logical(monitors: &[MonitorInfo], x: f64, y: f64) -> Option<(f64, f64)> {
-    monitors
+/// Select by window center. Keep the nearest output for a partially
+/// offscreen window or an origin just outside the desktop.
+pub(crate) fn physical_to_logical(monitors: &[MonitorInfo], rect: RectF) -> Option<RectF> {
+    let cx = (rect.x + rect.w * 0.5).floor() as i32;
+    let cy = (rect.y + rect.h * 0.5).floor() as i32;
+    let monitor = monitors
         .iter()
-        .find_map(|m| project(m.bounds_phys, logical_bounds(m), x, y))
+        .filter(|m| !m.bounds_phys.is_empty())
+        .min_by_key(|m| {
+            let b = m.bounds_phys;
+            let dx = u64::from(cx.abs_diff(cx.clamp(b.x, b.right() - 1)));
+            let dy = u64::from(cy.abs_diff(cy.clamp(b.y, b.bottom() - 1)));
+            (dx * dx).saturating_add(dy * dy)
+        })?;
+    let (x, y) = project_point(
+        monitor.bounds_phys,
+        logical_bounds(monitor),
+        rect.x.into(),
+        rect.y.into(),
+    )?;
+    let scale = monitor.scale.max(0.5);
+    Some(RectF::new(
+        x as f32,
+        y as f32,
+        rect.w / scale,
+        rect.h / scale,
+    ))
 }
 
 #[cfg(test)]
@@ -119,6 +153,9 @@ mod tests {
                 RectI::new(x, 0, 1920, (1080.0 / scale) as i32),
             )
         };
+        let project = |list: &[MonitorInfo], x, y| {
+            physical_to_logical(list, RectF::new(x, y, 0., 0.)).map(|r| (r.x, r.y))
+        };
         let list = publish(vec![
             output(0, 0, 3840, 2.0),
             output(1, 1920, 1920, 1.0),
@@ -129,12 +166,25 @@ mod tests {
         assert_eq!(logical_to_physical(&list, 1920.0, 4.0), Some((3840, 4)));
         assert_eq!(logical_to_physical(&list, 1919.99, 4.0), Some((3839, 8)));
         assert_eq!(logical_to_physical(&list, -0.01, 2.0), Some((-1, 3)));
-        assert_eq!(physical_to_logical(&list, -30.0, 15.0), Some((-20.0, 10.0)));
-        assert_eq!(
-            physical_to_logical(&list, 3940.0, 15.0),
-            Some((2020.0, 15.0))
-        );
+        assert_eq!(project(&list, -30.0, 15.0), Some((-20.0, 10.0)));
+        assert_eq!(project(&list, 3940.0, 15.0), Some((2020.0, 15.0)));
         assert_eq!(logical_to_physical(&list, 3840.0, 0.0), None);
+        // The first pin straddles the seam. Its right-hand output starts
+        // at physical x=3840 and logical x=1920.
+        assert_eq!(
+            physical_to_logical(&list, RectF::new(3736., 476., 268., 148.)),
+            Some(RectF::new(1816., 476., 268., 148.))
+        );
+        let mut dimmed = list[1].clone();
+        dimmed.hdr = Some(iris_core::frame::HdrDisplayInfo {
+            min_nits: 0.005,
+            max_nits: 456.,
+            max_full_frame_nits: 456.,
+            sdr_white_nits: 46.,
+            unit_nits: 80.,
+            capture_encoding: iris_core::frame::HdrCaptureEncoding::Unspecified,
+        });
+        assert_eq!(logical_bounds(&dimmed), logical_bounds(&list[1]));
 
         // The HiDPI output is to the right and 200 logical pixels lower.
         // Its offset comes from the desktop, only local pixels scale by two.
@@ -145,10 +195,7 @@ mod tests {
         assert_eq!(logical_bounds(&list[1]), RectI::new(1920, 200, 1920, 540));
         assert_eq!(logical_to_physical(&list, 1920.0, 199.0), None);
         assert_eq!(logical_to_physical(&list, 1930.0, 220.0), Some((1940, 240)));
-        assert_eq!(
-            physical_to_logical(&list, 1940.0, 240.0),
-            Some((1930.0, 220.0))
-        );
+        assert_eq!(project(&list, 1940.0, 240.0), Some((1930.0, 220.0)));
     }
 
     #[test]

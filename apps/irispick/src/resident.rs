@@ -19,7 +19,7 @@ use iris_render::{
 use iris_ui::overlay::{OverlayAction, OverlaySession};
 use iris_ui::pin::{PinSource, PinUi};
 use winit::application::ApplicationHandler;
-use winit::dpi::{PhysicalSize, Position};
+use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
@@ -114,73 +114,41 @@ fn capture_frame(
     }
 }
 
-/// Backing scale of the display the pin will be created on. Overlay pins
-/// anchor to captured screen coordinates, which may be on a different-DPI
-/// monitor than the cursor; the other anchors follow the cursor monitor.
-fn pin_scale_for_anchor(backend: &Platform, anchor: PinAnchor) -> f64 {
-    if let PinAnchor::Image(x, y) = anchor {
-        let px = x.round() as i32;
-        let py = y.round() as i32;
-        if let Some(monitor) = backend
+/// Resolve the pointer once so the border width and placement use the same
+/// display even when the pointer crosses outputs during window creation.
+fn pin_anchor(backend: &Platform, anchor: PinAnchor) -> (Option<(f64, f64)>, f64) {
+    let point = match anchor {
+        PinAnchor::Image(x, y) => Some((x, y)),
+        PinAnchor::Cursor => backend
+            .window
+            .cursor_position()
+            .map(|p| (f64::from(p.x), f64::from(p.y))),
+        PinAnchor::Monitor => None,
+    };
+    if let Some((x, y)) = point {
+        let scale = backend
             .capture
             .monitors()
             .into_iter()
-            .find(|monitor| monitor.bounds_phys.contains(px, py))
-        {
-            return f64::from(monitor.scale);
-        }
+            .find(|m| m.bounds_phys.contains(x.floor() as i32, y.floor() as i32))
+            .map(|m| f64::from(m.scale))
+            .unwrap_or_else(|| backend.window.pin_window_scale());
+        return (point, scale);
     }
-    backend.window.pin_window_scale()
-}
-
-/// Resolve a pin anchor into the placement position for a pin window of
-/// physical `size`. Anchoring happens in global physical pixels;
-/// [`iris_platform::WindowOps::pin_position_from_physical`] converts to the
-/// platform's window-creation convention.
-fn resolve_pin_position(
-    backend: &Platform,
-    anchor: PinAnchor,
-    size: (u32, u32),
-    pad: f64,
-) -> Option<Position> {
-    let (x, y) = match anchor {
-        PinAnchor::Cursor => {
-            if let Some(point) = backend.window.cursor_position() {
-                (
-                    f64::from(point.x) - f64::from(size.0) / 2.0,
-                    f64::from(point.y) - f64::from(size.1) / 2.0,
-                )
-            } else {
-                // Compositors without global cursor queries (e.g. Niri/Sway)
-                // center the pin on the focused/active monitor.
-                let monitor = backend
-                    .capture
-                    .monitor_at_pointer()
-                    .or_else(|| backend.capture.monitors().into_iter().next())?;
-                let bounds = monitor.bounds_phys;
-                (
-                    f64::from(bounds.x) + f64::from(bounds.w) / 2.0 - f64::from(size.0) / 2.0,
-                    f64::from(bounds.y) + f64::from(bounds.h) / 2.0 - f64::from(size.1) / 2.0,
-                )
-            }
-        }
-        PinAnchor::Monitor => {
-            let monitor = backend
-                .capture
-                .monitor_at_pointer()
-                .or_else(|| backend.capture.monitors().into_iter().next())?;
-            let bounds = monitor.bounds_phys;
-            (
-                f64::from(bounds.x) + f64::from(bounds.w) / 2.0 - f64::from(size.0) / 2.0,
-                f64::from(bounds.y) + f64::from(bounds.h) / 2.0 - f64::from(size.1) / 2.0,
-            )
-        }
-        // The pinned image is inset by half the window padding, so shifting
-        // the window top-left by the same amount lands the pixels exactly on
-        // the requested screen coordinates.
-        PinAnchor::Image(x, y) => (x - pad / 2.0, y - pad / 2.0),
-    };
-    backend.window.pin_position_from_physical(x, y)
+    // Compositors without global cursor queries use the active monitor.
+    if let Some(monitor) = backend
+        .capture
+        .monitor_at_pointer()
+        .or_else(|| backend.capture.monitors().into_iter().next())
+    {
+        let b = monitor.bounds_phys;
+        let center = (
+            f64::from(b.x) + f64::from(b.w) / 2.0,
+            f64::from(b.y) + f64::from(b.h) / 2.0,
+        );
+        return (Some(center), f64::from(monitor.scale));
+    }
+    (None, backend.window.pin_window_scale())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -394,7 +362,7 @@ struct PinWindow {
     window: Option<Box<dyn SimpleWindow>>,
     ui: Rc<RefCell<PinUi>>,
     options: SimpleWindowOptions,
-    position: Option<Position>,
+    position: Option<(f64, f64)>,
 }
 
 impl PinWindow {
@@ -407,7 +375,9 @@ impl PinWindow {
         let topmost = self.ui.pin_topmost();
         let options = self.options.clone().always_on_top(topmost);
         let mut window = host.create(event_loop, options, Box::new(self.ui.clone()))?;
-        if let Some(position) = self.position {
+        if let Some((x, y)) = self.position
+            && let Some(position) = platform.window.pin_position_from_physical(x, y)
+        {
             window.window().set_outer_position(position);
         }
         platform.window.prepare_floating_window(window.window());
@@ -415,7 +385,13 @@ impl PinWindow {
             window.paint_once();
         }
         window.window().set_visible(true);
-        platform.window.pin_window_shown(window.window(), topmost);
+        let (width, height) = self.options.size;
+        let bounds = self.position.map(|(x, y)| {
+            iris_core::geometry::RectF::new(x as f32, y as f32, width as f32, height as f32)
+        });
+        platform
+            .window
+            .pin_window_shown(window.window(), topmost, bounds);
         window.window().request_redraw();
         self.window = Some(window);
         Ok(())
@@ -1397,8 +1373,8 @@ impl Resident {
         let Some(backend) = self.backend_or_make() else {
             return;
         };
-        let pin_scale = pin_scale_for_anchor(&backend, anchor) as f32;
-        let pad = pin_image_padding_px(pin_scale);
+        let (point, pin_scale) = pin_anchor(&backend, anchor);
+        let pad = pin_image_padding_px(pin_scale as f32);
         let (title, size) = match &source {
             PinSource::Image(image) => {
                 // Initial pin is 100%: one image pixel per physical screen
@@ -1432,7 +1408,10 @@ impl Resident {
         // position is applied after creation, since winit's creation path
         // converts positions with the main display's scale on macOS and
         // misplaces pins on other monitors.
-        let position = resolve_pin_position(&backend, anchor, size, f64::from(pad));
+        let position = point.map(|(x, y)| match anchor {
+            PinAnchor::Image(..) => (x - f64::from(pad) / 2.0, y - f64::from(pad) / 2.0),
+            _ => (x - f64::from(size.0) / 2.0, y - f64::from(size.1) / 2.0),
+        });
         if let Some(position) = &position {
             log::debug!("pin {anchor:?} placed at {position:?}");
         }
@@ -1516,9 +1495,14 @@ impl Resident {
             return;
         };
         self.pins_hidden = !self.pins_hidden;
+        let unmap = self.pins_hidden && !backend.window.supports_hidden_windows();
+        let positions = unmap.then(|| backend.window.pin_window_positions());
         for pin in &mut self.pins {
             if let Some(window) = &pin.window {
-                if self.pins_hidden && !backend.window.supports_hidden_windows() {
+                if let Some(positions) = &positions {
+                    if let Some(&origin) = positions.get(&window.window().title()) {
+                        pin.position = Some(origin);
+                    }
                     let size = window.window().inner_size();
                     pin.options.size = (size.width.max(1), size.height.max(1));
                     pin.window = None;
@@ -1526,15 +1510,10 @@ impl Resident {
                 } else {
                     window.window().set_visible(!self.pins_hidden);
                 }
-            } else if !self.pins_hidden {
-                if let Some(Position::Physical(position)) = pin.position {
-                    backend
-                        .window
-                        .pin_position_from_physical(position.x.into(), position.y.into());
-                }
-                if let Err(err) = pin.map(event_loop, self.window_host.as_mut(), &backend) {
-                    log::error!("restore pin {}: {err}", pin.id);
-                }
+            } else if !self.pins_hidden
+                && let Err(err) = pin.map(event_loop, self.window_host.as_mut(), &backend)
+            {
+                log::error!("restore pin {}: {err}", pin.id);
             }
         }
         log::info!("pins {}", if self.pins_hidden { "hidden" } else { "shown" });
