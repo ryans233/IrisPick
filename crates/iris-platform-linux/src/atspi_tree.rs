@@ -51,14 +51,36 @@ impl RawExtents {
                 .all(|v| v.unsigned_abs() < (i32::MAX / 16) as u32)
     }
 
-    fn projects_from_screen(self, monitors: &[MonitorInfo]) -> bool {
-        // X11 uses root coordinates. Wayland toolkits often use (0, 0)
-        // for the frame and return all its descendants relative to it.
-        monitors.is_empty() || self.x.abs() > 2 || self.y.abs() > 2
+    fn coordinates(self, monitors: &[MonitorInfo]) -> CoordType {
+        // X11 uses root coordinates. On Wayland the screen position can be
+        // (0, 0) for every control, even with accurate window coordinates.
+        if monitors.is_empty() || self.x.abs() > 2 || self.y.abs() > 2 {
+            CoordType::Screen
+        } else {
+            CoordType::Window
+        }
     }
 
-    fn project(self, from_screen: bool, client: RectI, scale: f64, output: OutputRect) -> RectI {
-        if from_screen {
+    /// Some toolkits include client-drawn shadows in the accessible frame.
+    /// Choose the surface only when its dimensions match better than the
+    /// visible client, keeping both origins unclipped on spanning windows.
+    fn local_bounds(self, client: RectI, buffer: Option<RectI>, scale: f64) -> RectI {
+        let width = (f64::from(self.w) * scale).round() as i32;
+        let height = (f64::from(self.h) * scale).round() as i32;
+        let distance = |rect: RectI| rect.w.abs_diff(width) + rect.h.abs_diff(height);
+        buffer
+            .filter(|&rect| distance(rect) < distance(client))
+            .unwrap_or(client)
+    }
+
+    fn project(
+        self,
+        coordinates: CoordType,
+        client: RectI,
+        scale: f64,
+        output: OutputRect,
+    ) -> RectI {
+        if coordinates == CoordType::Screen {
             return output.unclipped([self.x.into(), self.y.into(), self.w.into(), self.h.into()]);
         }
         let px = |v: i32| (f64::from(v) * scale).round() as i32;
@@ -176,7 +198,7 @@ impl AtspiClient {
         };
         let output = OutputRect::at_point(monitors, point);
         // Pick the app frame matching this compositor window.
-        let mut frame: Option<(ObjectRefOwned, RawExtents)> = None;
+        let mut frame = None;
         let mut best_score = f64::INFINITY;
         for child in children {
             if child.is_null() {
@@ -185,20 +207,21 @@ impl AtspiClient {
             let Some(proxy) = self.object_accessible(&child).await else {
                 continue;
             };
-            let Some(extents) = self.extents(&proxy).await else {
+            let Some(extents) = self.extents(&proxy, CoordType::Screen).await else {
                 continue;
             };
             if !extents.is_valid() {
                 continue;
             }
-            let candidate = extents.project(
-                extents.projects_from_screen(monitors),
-                window.client_rect,
-                scale,
-                output,
-            );
-            let size_diff = f64::from((candidate.w - window.client_rect.w).abs())
-                + f64::from((candidate.h - window.client_rect.h).abs());
+            let coordinates = extents.coordinates(monitors);
+            let bounds = if coordinates == CoordType::Screen {
+                window.client_rect
+            } else {
+                extents.local_bounds(window.client_rect, window.buffer_rect, scale)
+            };
+            let candidate = extents.project(coordinates, bounds, scale, output);
+            let size_diff = f64::from(candidate.w.abs_diff(bounds.w))
+                + f64::from(candidate.h.abs_diff(bounds.h));
             let score = size_diff
                 + if candidate.contains(point.x, point.y) {
                     0.0
@@ -207,11 +230,10 @@ impl AtspiClient {
                 };
             if score < best_score {
                 best_score = score;
-                frame = Some((child, extents));
+                frame = Some((child, coordinates, bounds));
             }
         }
-        let (frame_ref, frame_extents) = frame?;
-        let from_screen = frame_extents.projects_from_screen(monitors);
+        let (frame_ref, coordinates, bounds) = frame?;
         let frame_proxy = self.object_accessible(&frame_ref).await?;
 
         let mut candidates = Vec::new();
@@ -222,14 +244,14 @@ impl AtspiClient {
                 break;
             }
             visited += 1;
-            let extents = match self.extents(&proxy).await {
+            let extents = match self.extents(&proxy, coordinates).await {
                 Some(extents) => extents,
                 _ => continue,
             };
             let valid = extents.is_valid();
             let rect = if valid {
                 let rect = extents
-                    .project(from_screen, window.client_rect, scale, output)
+                    .project(coordinates, bounds, scale, output)
                     .intersect(&window.rect);
                 (!rect.is_empty()).then_some(rect)
             } else {
@@ -288,7 +310,11 @@ impl AtspiClient {
         state.contains(State::Showing)
     }
 
-    async fn extents(&self, accessible: &AccessibleProxy<'_>) -> Option<RawExtents> {
+    async fn extents(
+        &self,
+        accessible: &AccessibleProxy<'_>,
+        coordinates: CoordType,
+    ) -> Option<RawExtents> {
         let destination = accessible.inner().destination().clone();
         let path = accessible.inner().path().clone();
         let component = ComponentProxy::builder(&self.conn)
@@ -300,7 +326,13 @@ impl AtspiClient {
             .build()
             .await
             .ok()?;
-        let (x, y, w, h) = component.get_extents(CoordType::Screen).await.ok()?;
+        let (x, y, w, h) = match component.get_extents(coordinates).await {
+            Ok(bounds) => bounds,
+            Err(_) if coordinates == CoordType::Window => {
+                component.get_extents(CoordType::Screen).await.ok()?
+            }
+            Err(_) => return None,
+        };
         Some(RawExtents { x, y, w, h })
     }
 }
@@ -308,6 +340,54 @@ impl AtspiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_coordinates_follow_the_accessible_frame_at_fractional_scale() {
+        let point = PointI { x: 825, y: 527 };
+        let output = OutputRect::at_point(&[], point);
+        let frame = RawExtents {
+            x: 0,
+            y: 0,
+            w: 532,
+            h: 399,
+        };
+        let client = RectI::new(600, 339, 720, 520);
+        let buffer = RectI::new(561, 304, 798, 599);
+        let bounds = frame.local_bounds(client, Some(buffer), 1.5);
+        assert_eq!(bounds, buffer);
+        assert_eq!(frame.local_bounds(client, None, 1.5), client);
+        let button = RawExtents {
+            x: 96,
+            y: 124,
+            w: 160,
+            h: 50,
+        };
+        assert_eq!(
+            button.project(CoordType::Window, bounds, 1.5, output),
+            RectI::new(705, 490, 240, 75)
+        );
+
+        // Other clients exclude the shadow from their accessible frame.
+        let frame = RawExtents {
+            x: 0,
+            y: 0,
+            w: 480,
+            h: 300,
+        };
+        let client = RectI::new(600, 375, 720, 450);
+        let buffer = RectI::new(579, 357, 762, 494);
+        assert_eq!(frame.local_bounds(client, Some(buffer), 1.5), client);
+        let entry = RawExtents {
+            x: 202,
+            y: 213,
+            w: 210,
+            h: 40,
+        };
+        assert_eq!(
+            entry.project(CoordType::Window, client, 1.5, output),
+            RectI::new(903, 695, 315, 60)
+        );
+    }
 
     #[test]
     fn screen_and_client_extents_are_scaled_only_once() {
@@ -332,9 +412,9 @@ mod tests {
         let monitors = &[monitor];
         let point = PointI { x: 240, y: 140 };
         let output = OutputRect::at_point(monitors, point);
-        assert!(child.projects_from_screen(monitors));
+        assert_eq!(child.coordinates(monitors), CoordType::Screen);
         assert_eq!(
-            child.project(true, client, 2.0, output),
+            child.project(CoordType::Screen, client, 2.0, output),
             RectI::new(240, 140, 200, 80)
         );
         // The child centre is on a different output from the pointer.
@@ -345,14 +425,17 @@ mod tests {
             h: 40,
         };
         let client_origin = RectI::new(-200, 100, 400, 300);
-        let screen = crossing.project(true, client_origin, 2.0, output);
+        let screen = crossing.project(CoordType::Screen, client_origin, 2.0, output);
         assert_eq!(screen, RectI::new(-180, 140, 200, 80));
         let relative = RawExtents {
             x: 10,
             y: 20,
             ..crossing
         };
-        assert_eq!(relative.project(false, client_origin, 2.0, output), screen);
+        assert_eq!(
+            relative.project(CoordType::Window, client_origin, 2.0, output),
+            screen
+        );
         assert_eq!(screen.intersect(&bounds), RectI::new(0, 140, 20, 80));
 
         let local = RawExtents {
@@ -360,14 +443,19 @@ mod tests {
             y: 0,
             ..child
         };
-        assert!(!local.projects_from_screen(monitors));
+        assert_eq!(local.coordinates(monitors), CoordType::Window);
         assert_eq!(
-            child.project(false, client, 2.0, output),
+            child.project(CoordType::Window, client, 2.0, output),
             RectI::new(440, 240, 200, 80)
         );
-        assert!(local.projects_from_screen(&[]));
+        assert_eq!(local.coordinates(&[]), CoordType::Screen);
         assert_eq!(
-            child.project(true, client, 2.0, OutputRect::at_point(&[], point)),
+            child.project(
+                CoordType::Screen,
+                client,
+                2.0,
+                OutputRect::at_point(&[], point)
+            ),
             RectI::new(120, 70, 100, 40)
         );
     }

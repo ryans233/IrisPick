@@ -642,6 +642,7 @@ pub(crate) struct KWinWindow {
     pub id: u64,
     frame: [f64; 4],
     client: [f64; 4],
+    buffer: Option<[f64; 4]>,
     pub class: String,
     pub title: String,
     pub pid: u64,
@@ -744,9 +745,12 @@ const KWIN_QUERY_STATE: &str = r#"
     var g = w.frameGeometry;
     if (!g || g.width <= 1 || g.height <= 1) continue;
     var client = w.clientGeometry || g;
+    var buffer = w.bufferGeometry;
     out.push({
       id: i + 1,
       cx: client.x, cy: client.y, cw: client.width, ch: client.height,
+      bx: buffer && buffer.x, by: buffer && buffer.y,
+      bw: buffer && buffer.width, bh: buffer && buffer.height,
       x: g.x, y: g.y, w: g.width, h: g.height,
       class: String(w.resourceClass || ""),
       title: String(w.caption || ""),
@@ -770,6 +774,16 @@ pub(crate) fn kwin_query_state() -> Option<KWinSnapshot> {
 }
 
 pub(crate) fn parse_kwin_snapshot(json: &str) -> Option<KWinSnapshot> {
+    fn rect(item: &Value, [x, y, w, h]: [&str; 4]) -> Option<[f64; 4]> {
+        let (width, height) = (item[w].as_f64()?, item[h].as_f64()?);
+        (width > 0.0 && height > 0.0).then_some([
+            item[x].as_f64()?,
+            item[y].as_f64()?,
+            width,
+            height,
+        ])
+    }
+
     let val: Value = serde_json::from_str(json).ok()?;
     let cursor_logical = val
         .get("cursor")
@@ -779,23 +793,14 @@ pub(crate) fn parse_kwin_snapshot(json: &str) -> Option<KWinSnapshot> {
     let mut windows = Vec::new();
     if let Some(arr) = val.get("windows").and_then(Value::as_array) {
         for item in arr {
-            let (Some(lx), Some(ly), Some(lw), Some(lh)) = (
-                item.get("x").and_then(Value::as_f64),
-                item.get("y").and_then(Value::as_f64),
-                item.get("w").and_then(Value::as_f64),
-                item.get("h").and_then(Value::as_f64),
-            ) else {
+            let Some(frame) = rect(item, ["x", "y", "w", "h"]) else {
                 continue;
             };
             windows.push(KWinWindow {
                 id: item.get("id").and_then(Value::as_u64).unwrap_or(0),
-                frame: [lx, ly, lw, lh],
-                client: [
-                    item["cx"].as_f64().unwrap_or(lx),
-                    item["cy"].as_f64().unwrap_or(ly),
-                    item["cw"].as_f64().unwrap_or(lw),
-                    item["ch"].as_f64().unwrap_or(lh),
-                ],
+                frame,
+                client: rect(item, ["cx", "cy", "cw", "ch"]).unwrap_or(frame),
+                buffer: rect(item, ["bx", "by", "bw", "bh"]),
                 class: item
                     .get("class")
                     .and_then(Value::as_str)
@@ -838,12 +843,15 @@ fn kwin_entries(
         {
             continue;
         }
-        for part in crate::ui_detect::window_parts(monitors, 1.0, w.frame, w.client) {
+        for part in
+            crate::ui_detect::window_parts_with_buffer(monitors, 1.0, w.frame, w.client, w.buffer)
+        {
             entries.push(crate::ui_detect::WindowEntry {
                 id: w.id,
                 rect: part.rect,
                 scale: part.scale,
                 client_rect: part.client_rect,
+                buffer_rect: part.buffer_rect,
                 pid: w.pid as u32,
                 process: if w.pid > 0 {
                     format!("pid:{}", w.pid)
@@ -1694,6 +1702,7 @@ mod tests {
         assert_eq!(snap.cursor_logical, Some((100.5, 200.0)));
         assert_eq!(snap.windows.len(), 1);
         assert_eq!(snap.windows[0].class, "org.kde.konsole");
+        assert_eq!(snap.windows[0].buffer, None);
 
         let monitors = vec![MonitorInfo {
             id: 0,
@@ -1709,6 +1718,41 @@ mod tests {
             kwin_entries(snap, &[], &monitors).first().map(|w| w.rect),
             Some(RectI::new(20, 40, 1600, 1200))
         );
+    }
+
+    #[test]
+    fn kwin_hit_order_preserves_overlaps_and_unclipped_buffers() {
+        let snap = parse_kwin_snapshot(
+            r#"{"windows":[
+                {"id":5,"x":0,"y":0,"w":200,"h":180,"class":"io.github.irispick.IrisPick.pin"},
+                {"id":4,"x":0,"y":0,"w":200,"h":180},
+                {"id":3,"x":-4.25,"y":16,"w":280,"h":200,
+                  "cx":-3,"cy":36.5,"cw":274,"ch":176,
+                  "bx":-20.25,"by":-1.5,"bw":313.5,"bh":234},
+                {"id":2,"x":0,"y":0,"w":480,"h":320,"bx":0,"by":0,"bw":0,"bh":320},
+                {"id":1,"x":0,"y":0,"w":200,"h":180,"bx":12}
+            ]}"#,
+        )
+        .unwrap();
+        let bounds = RectI::new(0, 0, 1920, 1200);
+        let monitor = MonitorInfo {
+            id: 0,
+            device_name: "test-kwin".into(),
+            bounds_phys: bounds,
+            work_phys: bounds,
+            scale: 1.5,
+            hdr: None,
+            native_handle: 1,
+            adapter_luid: 0,
+        };
+        let entries = kwin_entries(snap, &[4], &[monitor]);
+        assert_eq!(entries.iter().map(|w| w.id).collect::<Vec<_>>(), [3, 2, 1]);
+        let top = entries.iter().find(|w| w.rect.contains(120, 120)).unwrap();
+        assert_eq!(top.rect, RectI::new(0, 24, 414, 300));
+        assert_eq!(top.client_rect, RectI::new(-5, 55, 412, 264));
+        assert_eq!(top.buffer_rect, Some(RectI::new(-30, -2, 470, 351)));
+        assert_eq!(entries[1].buffer_rect, None);
+        assert_eq!(entries[2].buffer_rect, None);
     }
 
     #[test]

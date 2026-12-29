@@ -353,6 +353,7 @@ impl Snapshot<'_> {
             id: id.into(),
             rect,
             client_rect,
+            buffer_rect: None,
             scale: 1.0,
             pid,
             process: if pid > 0 {

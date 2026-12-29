@@ -26,6 +26,8 @@ pub(crate) struct WindowEntry {
     /// Client content origin/size in physical pixels; used to map AT-SPI
     /// window-local logical rectangles.
     pub client_rect: RectI,
+    /// Unclipped surface bounds, including any client-drawn shadows.
+    pub buffer_rect: Option<RectI>,
     pub scale: f64,
     pub pid: u32,
     pub process: String,
@@ -320,6 +322,7 @@ fn parse_gnome_windows(
                 id,
                 rect: part.rect,
                 client_rect: part.client_rect,
+                buffer_rect: part.buffer_rect,
                 scale: part.scale,
                 pid,
                 process: if pid > 0 {
@@ -432,7 +435,12 @@ impl OutputRect {
         self.clip(self.unclipped([x, y, w, h]))
     }
 
-    fn part(self, frame: [f64; 4], client: [f64; 4]) -> Option<WindowPart> {
+    fn part(
+        self,
+        frame: [f64; 4],
+        client: [f64; 4],
+        buffer: Option<[f64; 4]>,
+    ) -> Option<WindowPart> {
         let full = self.unclipped(frame);
         let rect = self.clip(full);
         if rect.is_empty() {
@@ -446,6 +454,7 @@ impl OutputRect {
             } else {
                 client_rect
             },
+            buffer_rect: buffer.map(|b| self.unclipped(b)).filter(|r| !r.is_empty()),
             scale: self.scale,
         })
     }
@@ -454,22 +463,33 @@ impl OutputRect {
 pub(crate) struct WindowPart {
     pub rect: RectI,
     pub client_rect: RectI,
+    pub buffer_rect: Option<RectI>,
     pub scale: f64,
 }
 
 /// A spanning window has one hit region per output. Project its complete
 /// client rectangle in each output's coordinates for window-local AT-SPI.
-pub(crate) fn window_parts(
+fn window_parts(
     monitors: &[MonitorInfo],
     scale: f64,
     frame: [f64; 4],
     client: [f64; 4],
 ) -> impl Iterator<Item = WindowPart> {
+    window_parts_with_buffer(monitors, scale, frame, client, None)
+}
+
+pub(crate) fn window_parts_with_buffer(
+    monitors: &[MonitorInfo],
+    scale: f64,
+    frame: [f64; 4],
+    client: [f64; 4],
+    buffer: Option<[f64; 4]>,
+) -> impl Iterator<Item = WindowPart> {
     monitors
         .iter()
         .map(OutputRect::from_monitor)
         .chain(monitors.is_empty().then(|| OutputRect::standalone(scale)))
-        .filter_map(move |out| out.part(frame, client))
+        .filter_map(move |out| out.part(frame, client, buffer))
 }
 
 /// Returns `Some(true)` if non-floating Niri windows expose
@@ -668,6 +688,7 @@ fn parse_niri_windows(
                 id,
                 rect,
                 client_rect,
+                buffer_rect: None,
                 scale: out.scale,
                 pid,
                 process,
@@ -860,7 +881,10 @@ fn parse_hyprland_scene(
         } else {
             vec![output]
         };
-        for part in outputs.into_iter().filter_map(|out| out.part(frame, frame)) {
+        for part in outputs
+            .into_iter()
+            .filter_map(|out| out.part(frame, frame, None))
+        {
             ranked.push(Ranked {
                 special,
                 pinned,
@@ -870,6 +894,7 @@ fn parse_hyprland_scene(
                     id,
                     rect: part.rect,
                     client_rect: part.client_rect,
+                    buffer_rect: part.buffer_rect,
                     scale: part.scale,
                     pid,
                     process: process.clone(),
@@ -926,6 +951,7 @@ fn parse_hyprland_scene(
                         id: next_layer_id,
                         rect,
                         client_rect: rect,
+                        buffer_rect: None,
                         scale,
                         pid: 0,
                         process: "layer-shell".into(),
@@ -1029,6 +1055,7 @@ fn collect_sway_leaves(
                     id: node.get("id").and_then(Value::as_u64).unwrap_or(0),
                     rect,
                     client_rect: rect,
+                    buffer_rect: None,
                     scale,
                     pid: 0,
                     process: "sway-container".into(),
@@ -1110,6 +1137,7 @@ fn collect_sway_leaves(
             id,
             rect: part.rect,
             client_rect: part.client_rect,
+            buffer_rect: part.buffer_rect,
             scale: part.scale,
             pid,
             process: if pid > 0 {
@@ -1123,7 +1151,7 @@ fn collect_sway_leaves(
     };
     if floating {
         window_parts(layout, scale, frame, client).for_each(push);
-    } else if let Some(part) = output.part(frame, client) {
+    } else if let Some(part) = output.part(frame, client, None) {
         push(part);
     }
 }
@@ -1239,6 +1267,20 @@ mod tests {
         assert!(!list[0].rect.contains(0, 60));
         assert!(list[1].rect.contains(0, 60));
         assert!(parse_gnome_windows(&items, &[7], &layout).is_empty());
+    }
+
+    #[test]
+    fn spanning_window_keeps_the_unclipped_buffer_for_each_output() {
+        let frame = [-120.0, 20.0, 200.0, 300.0];
+        let buffer = [-145.0, -3.0, 250.0, 352.0];
+        let layout = adjacent_monitors();
+        let parts: Vec<_> =
+            window_parts_with_buffer(&layout, 1.0, frame, frame, Some(buffer)).collect();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].rect, RectI::new(-120, 20, 120, 300));
+        assert_eq!(parts[0].buffer_rect, Some(RectI::new(-145, -3, 250, 352)));
+        assert_eq!(parts[1].rect, RectI::new(0, 40, 160, 600));
+        assert_eq!(parts[1].buffer_rect, Some(RectI::new(-290, -6, 500, 704)));
     }
 
     #[test]
