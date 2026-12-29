@@ -228,6 +228,7 @@ export default class IrisPickWindowListExtension extends Extension {
     enable() {
         this._busOwner = 0;
         this._activeMenu = null;
+        this._menuManager = new PopupMenu.PopupMenuManager(this);
         this._dbus = Gio.DBusExportedObject.wrapJSObject(INTERFACE_XML, {
             ListWindows: () => JSON.stringify({windows: listWindows()}),
             ShowMenu: itemsJson => this._showMenu(itemsJson),
@@ -272,6 +273,8 @@ export default class IrisPickWindowListExtension extends Extension {
         menu.actor.add_style_class_name('irispick-pin-menu');
         Main.layoutManager.uiGroup.add_child(menu.actor);
         menu.actor.hide();
+        // Shell handles outside clicks and Escape while the menu is open.
+        this._menuManager.addMenu(menu);
 
         const entry = {
             done: false,
@@ -282,7 +285,11 @@ export default class IrisPickWindowListExtension extends Extension {
                 if (this._activeMenu === entry)
                     this._activeMenu = null;
                 menu.close({animate: false});
-                menu.destroy();
+                // Shell still updates the pressed item after activation returns.
+                GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                    menu.destroy();
+                    return GLib.SOURCE_REMOVE;
+                });
                 this._dbus?.emit_signal('MenuClosed', new GLib.Variant('(s)', [value]));
             },
         };
@@ -306,6 +313,7 @@ export default class IrisPickWindowListExtension extends Extension {
     disable() {
         if (this._activeMenu)
             this._activeMenu.finish('');
+        this._menuManager = null;
         if (this._busOwner) {
             Gio.bus_unown_name(this._busOwner);
             this._busOwner = 0;
