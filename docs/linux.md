@@ -42,12 +42,10 @@ its origin is on a different display. X11 servers without RandR 1.5 use the root
 ## Capture and color
 
 Automatic Wayland capture tries the direct protocols, KWin on Plasma and then
-the desktop portal. Direct capture can import a compatible DMA-BUF into Vulkan.
-The advertised protocol alone does not guarantee a successful import. Shared
-memory and CPU upload are available when the compositor or driver cannot
-provide a compatible texture. A shared import failure triggers one CPU retry.
-Direct capture applies the output transform before selection. XRGB padding
-is discarded so the captured pixels are opaque. The portal and X11 paths use CPU pixels.
+the desktop portal. Direct capture applies the output transform before
+selection and discards XRGB padding so the captured pixels are opaque.
+It can import a compatible DMA-BUF into Vulkan. If direct import fails,
+IrisPick retries once with CPU pixels.
 
 The ScreenCast portal may ask you to select a display. If offered, check
 **Remember this selection** to allow reuse. Keep the packaged
@@ -57,10 +55,16 @@ frame. A saved grant can be reused on the corresponding output. A layout change
 or an expired grant may require a new selection. Canceling or denying access
 ends the request without opening a second permission dialog.
 
-IrisPick reads PipeWire frames directly. If negotiation fails, it can use
-`gst-launch-1.0` with the PipeWire plugin. The Screenshot portal can handle
-technical failures when available. A desktop image is cropped only when its
-geometry can be matched to the selected display.
+On GNOME Wayland, ScreenCast can use GPU zero-copy even when diagnostics
+label portal capture as a fallback. With `zero_copy` enabled, IrisPick can
+import a compatible linear PipeWire DMA-BUF into Vulkan and convert the
+frame on the GPU. If import is unavailable, the CPU converts the same frame
+without another screen picker.
+
+If PipeWire negotiation fails, IrisPick can use `gst-launch-1.0` with the
+PipeWire plugin, then the Screenshot portal when available. These paths and
+X11 use CPU pixels. A desktop image is cropped only when its geometry can
+be matched to the selected display.
 
 Wayland HDR needs color metadata from `wp_color_manager_v1` and a compatible
 frame. Direct capture uses FP16 scRGB only on extended-linear outputs
@@ -140,9 +144,14 @@ Open **Settings → System → Diagnostics** or run `irispick --diagnostics-prob
 The report shows the session, compositor, tray host, launch-at-login state,
 clipboard path and OCR files. When the resident app responds, it also reports
 the actual shortcut bindings and, after a capture, the last successful backend,
-output, pixel dimensions and frame format. Check **GPU zero-copy** after taking
-a screenshot to see whether the DMA-BUF import succeeded. An advertised
-protocol alone cannot confirm an import or shortcut grant.
+output, pixel dimensions and frame format.
+
+After taking a screenshot, check **Last capture** for the backend and
+**GPU zero-copy** for the result. An active Vulkan DMA-BUF import confirms
+that capture avoided a CPU upload. To compare the imported texture with a
+separate CPU capture, run `irispick --zero-copy-probe` on a static desktop.
+Choose the same display for both captures if prompted. The probe reports an
+error if the first capture falls back to CPU pixels.
 
 ## Installation
 

@@ -7,7 +7,7 @@
 //! run `--zero-copy-probe` on an HDR display before shipping.
 
 use iris_core::frame::SharedTexture;
-use iris_gpu_api::SharedTextureImporter;
+use iris_gpu_api::{ImportedFrame, SharedTextureImporter};
 
 /// Imports an NT-shared capture texture (FP16 scRGB or BGRA8 sRGB) as a wgpu
 /// texture; `SharedTexture::format` picks the descriptor format.
@@ -17,10 +17,11 @@ impl SharedTextureImporter for WindowsImporter {
     fn import(
         &self,
         device: &wgpu::Device,
+        _queue: &wgpu::Queue,
         shared: SharedTexture,
         width: u32,
         height: u32,
-    ) -> Result<wgpu::Texture, String> {
+    ) -> Result<ImportedFrame, String> {
         use windows::Win32::Foundation::HANDLE;
         use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 
@@ -64,12 +65,12 @@ impl SharedTextureImporter for WindowsImporter {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         };
-        Ok(unsafe {
+        Ok(ImportedFrame::Texture(unsafe {
             device.create_texture_from_hal::<wgpu::hal::dx12::Api>(
                 hal_texture,
                 &desc,
                 wgpu::TextureUses::UNINITIALIZED,
             )
-        })
+        }))
     }
 }

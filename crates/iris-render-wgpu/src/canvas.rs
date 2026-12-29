@@ -2264,12 +2264,22 @@ fn upload_textures(
     size: wgpu::Extent3d,
 ) -> Result<Option<wgpu::Texture>, String> {
     let (base, composite) = (targets.base, targets.composite);
+    let imported = if let Some(shared) = frame.shared.take() {
+        match importer.import(&gpu.device, &gpu.queue, shared, frame.width, frame.height)? {
+            iris_gpu_api::ImportedFrame::Texture(texture) => Some(texture),
+            iris_gpu_api::ImportedFrame::CpuFallback { bytes, reason } => {
+                log::warn!("Shared import failed ({reason}), uploading the original frame");
+                frame.bytes = bytes;
+                None
+            }
+        }
+    } else {
+        None
+    };
     if frame.format == FrameFormat::Bgra8Srgb
-        && let Some(shared) = frame.shared.take()
+        && let Some(imported) = &imported
     {
-        // Zero-copy SDR: both textures are Bgra8UnormSrgb, so a plain GPU
-        // copy lands the shared pixels in the base without any tone pass.
-        let imported = importer.import(&gpu.device, shared, frame.width, frame.height)?;
+        // Both textures are Bgra8UnormSrgb, so a plain GPU copy suffices.
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -2283,10 +2293,9 @@ fn upload_textures(
         return Ok(None);
     }
     if frame.format == FrameFormat::Rgba16FloatScRgb {
-        if let Some(shared) = frame.shared.take() {
+        if let Some(imported) = imported {
             // Zero-copy: tone-map straight from the shared scRGB texture and
             // keep it alive so the curve panel can re-run the pass.
-            let imported = importer.import(&gpu.device, shared, frame.width, frame.height)?;
             let source = imported.create_view(&wgpu::TextureViewDescriptor::default());
             let target = base.create_view(&wgpu::TextureViewDescriptor::default());
             let mut encoder = gpu

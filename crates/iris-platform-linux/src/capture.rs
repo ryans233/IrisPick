@@ -198,11 +198,13 @@ impl CaptureMode {
     }
 }
 
+pub(crate) type CaptureReply = SyncSender<Result<CapturedFrame, CaptureError>>;
+
 struct CaptureRequest {
     monitor: MonitorInfo,
     shared: bool,
     deadline: Instant,
-    reply: SyncSender<Result<CapturedFrame, CaptureError>>,
+    reply: CaptureReply,
 }
 
 enum Job {
@@ -398,14 +400,13 @@ fn worker_loop(rx: Receiver<Job>) {
                 }
             }
             Job::Capture(request) => {
-                let result = capture_once(
-                    &request.monitor,
-                    request.shared,
-                    &mut wl_cache,
-                    &mut allocator,
-                    request.deadline,
-                );
-                let _ = request.reply.send(result);
+                // A shared PipeWire frame is delivered while the worker
+                // still holds its buffer. All other paths reply here.
+                if let Some(result) =
+                    capture_once(&request, &mut wl_cache, &mut allocator).transpose()
+                {
+                    let _ = request.reply.send(result);
+                }
             }
             Job::Release => {
                 wl_cache.clear();
@@ -470,12 +471,13 @@ fn ensure_allocator(
 }
 
 fn capture_once(
-    monitor: &MonitorInfo,
-    shared: bool,
+    request: &CaptureRequest,
     wl_cache: &mut WaylandCaptureCache,
     allocator: &mut AllocatorSlot,
-    deadline: Instant,
-) -> Result<CapturedFrame, CaptureError> {
+) -> Result<Option<CapturedFrame>, CaptureError> {
+    let monitor = &request.monitor;
+    let shared = request.shared;
+    let deadline = request.deadline;
     if Instant::now() >= deadline {
         return Err(CaptureError::Timeout);
     }
@@ -503,7 +505,7 @@ fn capture_once(
                     frame.height,
                     started.elapsed().as_millis()
                 );
-                return finish_capture("ext-image-copy-capture", frame);
+                return finish_capture("ext-image-copy-capture", frame).map(Some);
             }
             Err(err @ (CaptureError::NoMonitor | CaptureError::Timeout)) => return Err(err),
             Err(err) if mode == CaptureMode::Ext => return Err(err),
@@ -534,7 +536,7 @@ fn capture_once(
                     frame.height,
                     started.elapsed().as_millis()
                 );
-                return finish_capture("wlr-screencopy", frame);
+                return finish_capture("wlr-screencopy", frame).map(Some);
             }
             Err(err @ (CaptureError::NoMonitor | CaptureError::Timeout)) => return Err(err),
             Err(err) if mode == CaptureMode::Wlr => return Err(err),
@@ -554,7 +556,7 @@ fn capture_once(
                     frame.height,
                     started.elapsed().as_millis()
                 );
-                return finish_capture("KWin ScreenShot2", frame);
+                return finish_capture("KWin ScreenShot2", frame).map(Some);
             }
             Err(err) => {
                 log::debug!("kwin-screenshot2 unavailable ({err}); falling back to portal");
@@ -562,18 +564,20 @@ fn capture_once(
         }
     }
 
-    let frame = capture_portal(monitor, deadline, wl_cache)?;
+    let handoff = (shared && cfg!(feature = "wgpu-backend")).then_some(&request.reply);
+    let frame = capture_portal(monitor, deadline, wl_cache, handoff)?;
     log::info!(
-        "capture (xdg-desktop-portal): {} {}x{} in {} ms",
-        frame.monitor.device_name,
-        frame.width,
-        frame.height,
+        "capture (xdg-desktop-portal): {} in {} ms",
+        if frame.is_none() { "DMA-BUF" } else { "CPU" },
         started.elapsed().as_millis()
     );
     Ok(frame)
 }
 
-fn finish_capture(name: &str, frame: CapturedFrame) -> Result<CapturedFrame, CaptureError> {
+pub(crate) fn finish_capture(
+    name: &str,
+    frame: CapturedFrame,
+) -> Result<CapturedFrame, CaptureError> {
     let bounds = frame.monitor.bounds_phys;
     if (frame.width, frame.height) != (bounds.width_u32(), bounds.height_u32()) {
         log::warn!(
@@ -712,15 +716,14 @@ fn sync_dmabuf_read(fd: RawFd, end: bool, deadline: Instant) -> Result<(), Strin
     }
 }
 
-/// Map one linear plane only for the duration of the CPU copy. mapoffset
-/// locates the mapping in the fd, while a chunk offset is relative to it.
-pub(crate) fn read_dmabuf<T>(
+/// Check the producer fence and allocation bounds before either Vulkan
+/// import or CPU mapping of a PipeWire plane.
+pub(crate) fn validate_dmabuf(
     fd: RawFd,
     mapoffset: u32,
     len: usize,
     deadline: Instant,
-    copy: impl FnOnce(&[u8]) -> Result<T, String>,
-) -> Result<T, String> {
+) -> Result<(), String> {
     if len == 0 || len > isize::MAX as usize {
         return Err("invalid DMA-BUF size".into());
     }
@@ -740,6 +743,19 @@ pub(crate) fn read_dmabuf<T>(
     if unsafe { stat.assume_init() }.st_size < end as libc::off_t {
         return Err("DMA-BUF mapping exceeds allocation".into());
     }
+    Ok(())
+}
+
+/// Map one linear plane only for the duration of the CPU copy. mapoffset
+/// locates the mapping in the fd, while a chunk offset is relative to it.
+pub(crate) fn read_dmabuf<T>(
+    fd: RawFd,
+    mapoffset: u32,
+    len: usize,
+    deadline: Instant,
+    copy: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Result<T, String> {
+    validate_dmabuf(fd, mapoffset, len, deadline)?;
     // The mapping is held until after CPU access has ended. Only the
     // negotiated linear plane is read, never padding outside the plane.
     let ptr = unsafe {
@@ -2386,13 +2402,14 @@ fn capture_portal(
     monitor: &MonitorInfo,
     deadline: Instant,
     cache: &mut WaylandCaptureCache,
-) -> Result<CapturedFrame, CaptureError> {
+    handoff: Option<&CaptureReply>,
+) -> Result<Option<CapturedFrame>, CaptureError> {
     // The user can select another output in the portal. Keep its identity
     // through any technical fallback and never silently switch back.
     let mut target = monitor.clone();
     let result = block_on_timeout(
         remaining(deadline)?,
-        capture_portal_screencast(&mut target, deadline, cache),
+        capture_portal_screencast(&mut target, deadline, cache, handoff),
     );
     if result.is_err() {
         cache.portal = None;
@@ -2405,6 +2422,7 @@ fn capture_portal(
                 remaining(deadline)?,
                 capture_portal_screenshot(&target, deadline),
             )
+            .map(Some)
         }
         result => result,
     }
@@ -2431,7 +2449,8 @@ async fn capture_portal_screencast(
     monitor: &mut MonitorInfo,
     deadline: Instant,
     cache: &mut WaylandCaptureCache,
-) -> Result<CapturedFrame, CaptureError> {
+    handoff: Option<&CaptureReply>,
+) -> Result<Option<CapturedFrame>, CaptureError> {
     use ashpd::desktop::PersistMode;
     use ashpd::desktop::screencast::{CursorMode, SourceType};
 
@@ -2536,8 +2555,11 @@ async fn capture_portal_screencast(
         for mode in crate::pipewire_capture::CaptureMode::attempts(wants_hdr) {
             let fd = open_remote().await?;
             let budget = remaining(deadline)?;
-            match mode.capture(fd, node_id, monitor, budget) {
-                Ok(frame) => return finish_capture("ScreenCast / PipeWire", frame),
+            match crate::pipewire_capture::capture(*mode, fd, node_id, monitor, budget, handoff)
+                .await
+            {
+                Ok(Some(frame)) => return finish_capture("ScreenCast / PipeWire", frame).map(Some),
+                Ok(None) => return Ok(None),
                 Err(err) => log::debug!("native PipeWire {} capture failed ({err})", mode.label()),
             }
         }
@@ -2581,6 +2603,7 @@ async fn capture_portal_screencast(
             "ScreenCast / GStreamer",
             rgba_to_bgra_frame(&image.rgba, image.width, image.height, monitor),
         )
+        .map(Some)
     };
     let watch = async {
         let mut closed = crate::portal::session_closed(proxy, &session)
@@ -2595,7 +2618,9 @@ async fn capture_portal_screencast(
                 let result = capture.await;
                 // PipeWire and GStreamer perform a bounded synchronous read.
                 // Drain revocations queued during it before deciding to retry.
-                futures_lite::future::yield_now().await;
+                if !matches!(result, Ok(None)) {
+                    futures_lite::future::yield_now().await;
+                }
                 result
             },
         )

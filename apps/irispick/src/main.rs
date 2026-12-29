@@ -523,7 +523,7 @@ fn ui_element_probe(
     Ok(())
 }
 
-/// Capture through the shared NT-handle path, import it into wgpu, then exit.
+/// Capture through the platform shared-texture path and import into wgpu.
 /// This is the headless regression check for the zero-copy pipeline. It works
 /// on any display: the shared capture is imported, read back through wgpu,
 /// and byte-compared against a CPU capture of the same screen.
@@ -600,13 +600,14 @@ fn zero_copy_probe_run(event_loop: &ActiveEventLoop) -> anyhow::Result<Vec<Strin
         .take()
         .ok_or_else(|| anyhow!("capture returned CPU pixels; shared path was not exercised"))?;
     let texture = iris_native::importer()
-        .import(&gpu.device, shared, width, height)
+        .import(&gpu.device, &gpu.queue, shared, width, height)
+        .and_then(|result| result.into_texture())
         .map_err(|e| anyhow!("import: {e}"))?;
     let imported_format = texture.format();
 
     // Read the imported texture back and diff it against a plain CPU capture
-    // of the same screen. A static desktop matches byte-for-byte; anything
-    // else is content that changed between the two captures (clock, cursor).
+    // of the same screen. FP16 rounding can differ by one step even on a
+    // static desktop. The clock or cursor may change between captures.
     let shared_bytes = iris_render::read_texture_bytes(
         &gpu,
         &texture,
@@ -643,12 +644,32 @@ fn zero_copy_probe_run(event_loop: &ActiveEventLoop) -> anyhow::Result<Vec<Strin
     let row = width as usize * bpp;
     let mut differing_pixels = 0usize;
     let mut max_delta = 0u8;
+    let mut beyond_rounding = 0usize;
+    // FP16 is sign-magnitude. Map both signed zeros to the same rank.
+    let half_rank = |value: [u8; 2]| {
+        let bits = u16::from_le_bytes(value);
+        let magnitude = (bits & 0x7fff) as i16;
+        if bits & 0x8000 == 0 {
+            magnitude
+        } else {
+            -magnitude
+        }
+    };
     for y in 0..height as usize {
         let shared_row = &shared_bytes[y * row..(y + 1) * row];
         let cpu_row = &cpu.bytes[y * cpu.stride..y * cpu.stride + row];
         for (s, c) in shared_row.chunks_exact(bpp).zip(cpu_row.chunks_exact(bpp)) {
             if s != c {
                 differing_pixels += 1;
+                if format.is_hdr()
+                    && s.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .zip(c.as_chunks::<2>().0)
+                        .any(|(&a, &b)| half_rank(a).abs_diff(half_rank(b)) > 1)
+                {
+                    beyond_rounding += 1;
+                }
             }
             for (a, b) in s.iter().zip(c) {
                 max_delta = max_delta.max(a.abs_diff(*b));
@@ -663,6 +684,12 @@ fn zero_copy_probe_run(event_loop: &ActiveEventLoop) -> anyhow::Result<Vec<Strin
         differing_pixels as f64 / total as f64 * 100.0,
         max_delta
     ));
+    if format.is_hdr() {
+        report.push(format!(
+            "pixels differing by more than one FP16 step: {beyond_rounding}/{total} ({:.4}%)",
+            beyond_rounding as f64 / total as f64 * 100.0,
+        ));
+    }
     Ok(report)
 }
 

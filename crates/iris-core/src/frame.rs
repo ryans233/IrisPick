@@ -80,9 +80,8 @@ pub struct MonitorInfo {
 pub struct SharedTexture {
     raw: isize,
     close: unsafe fn(isize),
-    /// Pixel layout of the shared resource; the wgpu importer maps it to a
-    /// matching `wgpu::TextureFormat` so SDR (BGRA8 sRGB) and HDR (FP16
-    /// scRGB) handles import without caller-side guessing.
+    /// Pixel layout after import. Platform importers normalize native
+    /// formats to BGRA8 sRGB or FP16 scRGB before returning a texture.
     format: FrameFormat,
 }
 

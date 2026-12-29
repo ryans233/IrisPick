@@ -6,12 +6,16 @@
 //! them into `wgpu` via `wgpu::hal::vulkan::Device::texture_from_dmabuf_fd`.
 
 use std::ffi::CStr;
-use std::os::fd::{FromRawFd, OwnedFd};
-use std::sync::Mutex;
+use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
+use std::sync::{Mutex, mpsc};
+
+mod normalize;
+#[cfg(test)]
+mod tests;
 
 use ash::vk;
 use iris_core::frame::{FrameFormat, SharedTexture};
-use iris_gpu_api::SharedTextureImporter;
+use iris_gpu_api::{ImportedFrame, SharedTextureImporter};
 
 pub const DRM_FORMAT_ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 pub const DRM_FORMAT_XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
@@ -20,23 +24,59 @@ pub const DRM_FORMAT_ABGR16161616F: u32 = u32::from_le_bytes(*b"AB4H");
 pub const DRM_FORMAT_MOD_LINEAR: u64 = 0;
 pub const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
-/// Heap-boxed payload stored inside `iris_core::frame::SharedTexture::raw`.
-///
-/// The `OwnedFd` stays alive until either [`LinuxImporter::import`] takes and
-/// hands ownership to Vulkan or `SharedTexture` drops.
-pub struct DmabufPayload {
-    pub fd: Mutex<Option<OwnedFd>>,
-    pub drm_modifier: u64,
-    pub stride: u64,
-    pub offset: u64,
+/// Direct capture owns an allocation. For PipeWire the stream owns it, so
+/// the importer sends the renderer handles back to the waiting capture worker.
+enum DmabufPayload {
+    Direct {
+        fd: OwnedFd,
+        drm_modifier: u64,
+        stride: u64,
+        offset: u64,
+    },
+    PipeWire(mpsc::SyncSender<ImportRequest>),
 }
 
-unsafe fn close_dmabuf_payload(raw: isize) {
-    if raw != 0 {
-        unsafe {
-            drop(Box::from_raw(raw as *mut DmabufPayload));
-        }
+pub(crate) struct ImportRequest {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    reply: mpsc::SyncSender<Result<ImportedFrame, String>>,
+}
+
+impl ImportRequest {
+    pub(crate) fn finish(
+        self,
+        result: Result<wgpu::Texture, String>,
+        read: impl FnOnce() -> Result<Vec<u8>, String>,
+    ) {
+        let result = result.map(ImportedFrame::Texture).or_else(|reason| {
+            read().map(|bytes| ImportedFrame::CpuFallback {
+                bytes: bytes.into(),
+                reason,
+            })
+        });
+        let _ = self.reply.send(result);
     }
+}
+
+type SharedPayload = Mutex<Option<DmabufPayload>>;
+
+unsafe fn close_dmabuf_payload(raw: isize) {
+    // SAFETY: wrap_payload allocated exactly one box per SharedTexture.
+    unsafe { drop(Box::from_raw(raw as *mut SharedPayload)) };
+}
+
+fn wrap_payload(payload: DmabufPayload, format: FrameFormat) -> SharedTexture {
+    let raw = Box::into_raw(Box::new(Mutex::new(Some(payload)))) as isize;
+    unsafe { SharedTexture::from_raw(raw, close_dmabuf_payload, format) }
+}
+
+pub(crate) fn pipewire_texture(
+    format: FrameFormat,
+) -> (SharedTexture, mpsc::Receiver<ImportRequest>) {
+    // Rendezvous with the worker. Dropping an unused frame wakes it, and an
+    // expired offer can never access a buffer already returned to PipeWire.
+    let (tx, rx) = mpsc::sync_channel(0);
+    (wrap_payload(DmabufPayload::PipeWire(tx), format), rx)
 }
 
 /// Wrap an exported DMA-BUF fd and its single-plane layout into an
@@ -48,14 +88,15 @@ pub fn wrap_dmabuf_shared_texture(
     offset: u64,
     format: FrameFormat,
 ) -> SharedTexture {
-    let payload = Box::new(DmabufPayload {
-        fd: Mutex::new(Some(fd)),
-        drm_modifier,
-        stride,
-        offset,
-    });
-    let raw = Box::into_raw(payload) as isize;
-    unsafe { SharedTexture::from_raw(raw, close_dmabuf_payload, format) }
+    wrap_payload(
+        DmabufPayload::Direct {
+            fd,
+            drm_modifier,
+            stride,
+            offset,
+        },
+        format,
+    )
 }
 
 /// Imports a single-plane Linux DMA-BUF into a `wgpu::Texture` on Vulkan.
@@ -65,83 +106,147 @@ impl SharedTextureImporter for LinuxImporter {
     fn import(
         &self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         shared: SharedTexture,
         width: u32,
         height: u32,
-    ) -> Result<wgpu::Texture, String> {
-        if !device
-            .features()
-            .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
-        {
-            return Err("Vulkan DMA-BUF imports unavailable on the renderer device".into());
-        }
-        let format = match shared.format() {
-            FrameFormat::Rgba16FloatScRgb => wgpu::TextureFormat::Rgba16Float,
-            FrameFormat::Bgra8Srgb => wgpu::TextureFormat::Bgra8UnormSrgb,
-        };
+    ) -> Result<ImportedFrame, String> {
         let raw = shared.raw();
         if raw == 0 {
             return Err("empty DMA-BUF payload".into());
         }
-        let payload = unsafe { &*(raw as *const DmabufPayload) };
-        let fd = payload
-            .fd
+        // SAFETY: both Linux capture paths exclusively use wrap_payload.
+        let payload = unsafe { &*(raw as *const SharedPayload) }
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take()
-            .ok_or_else(|| "DMA-BUF fd already consumed".to_string())?;
-        let drm_modifier = payload.drm_modifier;
-        let stride = payload.stride;
-        let offset = payload.offset;
-
-        let hal_device = unsafe { device.as_hal::<wgpu::hal::vulkan::Api>() }
-            .ok_or_else(|| "device has no Vulkan hal".to_string())?;
-
-        let size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
+            .ok_or("DMA-BUF already consumed")?;
+        let imported = match payload {
+            DmabufPayload::Direct {
+                fd,
+                drm_modifier,
+                stride,
+                offset,
+            } => {
+                let format = match shared.format() {
+                    FrameFormat::Rgba16FloatScRgb => wgpu::TextureFormat::Rgba16Float,
+                    FrameFormat::Bgra8Srgb => wgpu::TextureFormat::Bgra8UnormSrgb,
+                };
+                ImportedFrame::Texture(import_dmabuf(
+                    device,
+                    fd,
+                    (width, height),
+                    format,
+                    drm_modifier,
+                    stride,
+                    offset,
+                )?)
+            }
+            DmabufPayload::PipeWire(tx) => {
+                let (reply, rx) = mpsc::sync_channel(1);
+                tx.send(ImportRequest {
+                    device: device.clone(),
+                    queue: queue.clone(),
+                    reply,
+                })
+                .map_err(|_| "PipeWire frame expired before import")?;
+                // A stalled driver must not pin the UI thread. The worker still
+                // owns the buffer and waits for GPU completion on its own.
+                rx.recv_timeout(std::time::Duration::from_secs(10))
+                    .map_err(|err| format!("PipeWire import: {err}"))??
+            }
         };
-        let hal_desc = wgpu::hal::TextureDescriptor {
-            label: Some("shared-dmabuf-frame"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
-            memory_flags: wgpu::hal::MemoryFlags::empty(),
-            view_formats: Vec::new(),
-        };
-        let hal_texture = unsafe {
-            hal_device.texture_from_dmabuf_fd(fd, &hal_desc, drm_modifier, stride, offset)
-        }
-        .map_err(|err| format!("texture_from_dmabuf_fd: {err}"))?;
-
-        let desc = wgpu::TextureDescriptor {
-            label: Some("shared-dmabuf-frame"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        };
-        // Passing both RESOURCE and COPY_SRC maps to VK_IMAGE_LAYOUT_GENERAL,
-        // preserving compositor-written contents (UNINITIALIZED would discard
-        // them on tiled/DCC drivers like RADV).
-        let texture = unsafe {
-            device.create_texture_from_hal::<wgpu::hal::vulkan::Api>(
-                hal_texture,
-                &desc,
-                wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
-            )
-        };
-        crate::service::record_import();
-        drop(shared);
-        Ok(texture)
+        crate::service::record_import(matches!(imported, ImportedFrame::Texture(_)));
+        Ok(imported)
     }
+}
+
+pub(crate) fn import_pipewire(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    fd: BorrowedFd<'_>,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    stride: u64,
+    offset: u64,
+) -> Result<wgpu::Texture, String> {
+    let fd = fd
+        .try_clone_to_owned()
+        .map_err(|e| format!("duplicate PipeWire DMA-BUF: {e}"))?;
+    let plane = import_dmabuf(
+        device,
+        fd,
+        size,
+        format,
+        DRM_FORMAT_MOD_LINEAR,
+        stride,
+        offset,
+    )?;
+    normalize::normalize(device, queue, &plane)
+}
+
+fn import_dmabuf(
+    device: &wgpu::Device,
+    fd: OwnedFd,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+    drm_modifier: u64,
+    stride: u64,
+    offset: u64,
+) -> Result<wgpu::Texture, String> {
+    if !device
+        .features()
+        .contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
+    {
+        return Err("Vulkan DMA-BUF imports unavailable on the renderer device".into());
+    }
+    if width.max(height) > device.limits().max_texture_dimension_2d {
+        return Err("DMA-BUF exceeds renderer texture size limit".into());
+    }
+    let hal_device = unsafe { device.as_hal::<wgpu::hal::vulkan::Api>() }
+        .ok_or_else(|| "device has no Vulkan hal".to_string())?;
+
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let hal_desc = wgpu::hal::TextureDescriptor {
+        label: Some("shared-dmabuf-frame"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
+        memory_flags: wgpu::hal::MemoryFlags::empty(),
+        view_formats: Vec::new(),
+    };
+    let hal_texture =
+        unsafe { hal_device.texture_from_dmabuf_fd(fd, &hal_desc, drm_modifier, stride, offset) }
+            .map_err(|err| format!("texture_from_dmabuf_fd: {err}"))?;
+
+    let desc = wgpu::TextureDescriptor {
+        label: Some("shared-dmabuf-frame"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    };
+    // Passing both RESOURCE and COPY_SRC maps to VK_IMAGE_LAYOUT_GENERAL,
+    // preserving compositor-written contents (UNINITIALIZED would discard
+    // them on tiled/DCC drivers like RADV).
+    let texture = unsafe {
+        device.create_texture_from_hal::<wgpu::hal::vulkan::Api>(
+            hal_texture,
+            &desc,
+            wgpu::TextureUses::RESOURCE | wgpu::TextureUses::COPY_SRC,
+        )
+    };
+    Ok(texture)
 }
 
 /// Offered `(drm_fourcc, modifiers)` pair from a Wayland capture session.
@@ -501,21 +606,18 @@ impl DmabufAllocator {
                 .contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE)
     }
 
-    fn find_memory_type(&self, type_bits: u32) -> Option<u32> {
+    fn find_memory_type(&self, type_bits: u32, required: vk::MemoryPropertyFlags) -> Option<u32> {
         let count = self.mem_props.memory_type_count as usize;
         // Prefer device-local memory for true GPU zero-copy.
-        for (i, mem_type) in self.mem_props.memory_types.iter().enumerate().take(count) {
-            if (type_bits & (1 << i)) != 0
-                && mem_type
-                    .property_flags
+        self.mem_props.memory_types[..count]
+            .iter()
+            .enumerate()
+            .filter(|(i, ty)| type_bits & (1 << i) != 0 && ty.property_flags.contains(required))
+            .min_by_key(|(_, ty)| {
+                !ty.property_flags
                     .contains(vk::MemoryPropertyFlags::DEVICE_LOCAL)
-            {
-                return Some(i as u32);
-            }
-        }
-        (0..count)
-            .find(|&i| (type_bits & (1 << i)) != 0)
-            .map(|i| i as u32)
+            })
+            .map(|(i, _)| i as u32)
     }
 
     /// Allocate one exportable single-plane DMA-BUF matching one of the
@@ -569,6 +671,7 @@ impl DmabufAllocator {
                     frame_format,
                     usage,
                     modifier,
+                    vk::MemoryPropertyFlags::empty(),
                 ) {
                     Ok(alloc) => return Ok(alloc),
                     Err(err) => {
@@ -593,6 +696,7 @@ impl DmabufAllocator {
         frame_format: FrameFormat,
         usage: vk::ImageUsageFlags,
         modifier: u64,
+        required_memory: vk::MemoryPropertyFlags,
     ) -> Result<AllocatedDmabuf, String> {
         let modifiers = [modifier];
         let mut mod_list =
@@ -621,7 +725,8 @@ impl DmabufAllocator {
             .map_err(|err| format!("vkCreateImage: {err}"))?;
 
         let req = unsafe { self.device.get_image_memory_requirements(image) };
-        let Some(mem_type_index) = self.find_memory_type(req.memory_type_bits) else {
+        let Some(mem_type_index) = self.find_memory_type(req.memory_type_bits, required_memory)
+        else {
             unsafe { self.device.destroy_image(image, None) };
             return Err("no compatible memory type".into());
         };
@@ -710,7 +815,7 @@ impl DmabufAllocator {
 }
 
 #[cfg(test)]
-mod tests {
+mod allocator_tests {
     use super::*;
 
     #[test]

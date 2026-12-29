@@ -111,10 +111,16 @@ annotations, swapchain, egui, clipboard and exported images — is 8-bit sRGB.
   descriptor. Headless probes consume the descriptor once and reuse it.
   The resident runs interactive capture off the event thread, with one
   request in flight. It prepares the overlay on the monitor identified by
-  the frame. Each ScreenCast
-  request closes its session after capture. The PipeWire path converts
-  PQ/BT.2020 to linear FP16 scRGB on the CPU and can renegotiate SDR using a
-  fresh remote. Cancelled or denied requests end without another prompt.
+  the frame. Each ScreenCast request closes its session after capture.
+  PipeWire can renegotiate SDR using a fresh remote. Cancelled or denied
+  requests end without another prompt.
+- With zero-copy enabled, the renderer can import a single-plane PipeWire
+  DMA-BUF with an explicit linear modifier and positive stride into Vulkan.
+  The GPU converts PQ/BT.2020 `xBGR_210LE` to linear FP16 scRGB for the
+  existing tone-map pass, or `RGBx`, `RGBA`, `BGRx` and `BGRA` to opaque BGRA8.
+  The renderer owns the resulting texture. IrisPick holds the PipeWire buffer
+  until the GPU finishes reading it. If import fails, the CPU converts the
+  same frame.
 - `IRISPICK_FORCE_SDR=1` forces the SDR path. Capture falls back from FP16 to
   BGRA8 when the FP16 path is unavailable and logs the fallback explicitly.
 - A single tone-map pass (`tonemap.wgsl` on wgpu, `tonemap_ps.hlsl` followed by

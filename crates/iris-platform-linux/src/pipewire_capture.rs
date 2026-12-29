@@ -19,6 +19,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use crate::capture::CaptureReply;
 use half::f16;
 use iris_core::frame::{CapturedFrame, FrameFormat, MonitorInfo};
 use pipewire as pw;
@@ -32,7 +33,7 @@ const SPA_VIDEO_TRANSFER_SMPTE2084: u32 = 14;
 const SCRGB_NITS_PER_UNIT: f32 = 80.0;
 const PQ_MAX_NITS: f32 = 10_000.0;
 
-static PQ_LUT: LazyLock<[f32; 1024]> = LazyLock::new(|| {
+pub(crate) static PQ_LUT: LazyLock<[f32; 1024]> = LazyLock::new(|| {
     let mut lut = [0f32; 1024];
     for (code, slot) in lut.iter_mut().enumerate() {
         *slot = pq_eotf(code as f32 / 1023.0);
@@ -72,19 +73,10 @@ fn explicit_linear_modifier(flags: u32, modifier: u64) -> bool {
     flags & MODIFIER != 0 && modifier == 0
 }
 
-struct RawFrame {
-    width: u32,
-    height: u32,
-    stride: usize,
-    data: Vec<u8>,
-}
-
 #[derive(Default)]
 struct CaptureState {
     format: Option<FormatInfo>,
-    frame: Option<RawFrame>,
     error: Option<String>,
-    done: bool,
 }
 
 impl CaptureMode {
@@ -96,14 +88,7 @@ impl CaptureMode {
         }
     }
 
-    pub(crate) fn capture(
-        self,
-        fd: OwnedFd,
-        node_id: u32,
-        monitor: &MonitorInfo,
-        budget: Duration,
-    ) -> Result<CapturedFrame, String> {
-        let raw = capture_raw_frame(fd, node_id, budget.min(CAPTURE_TIMEOUT), self)?;
+    fn frame(self, monitor: &MonitorInfo, info: FormatInfo, data: Vec<u8>) -> CapturedFrame {
         let format = match self {
             Self::Hdr => FrameFormat::Rgba16FloatScRgb,
             Self::Sdr => FrameFormat::Bgra8Srgb,
@@ -113,25 +98,32 @@ impl CaptureMode {
             .filter(|h| self == Self::Hdr && h.pq_bt2020)
             .map(|h| h.color_state())
             .unwrap_or_else(|| format.default_color_state());
-        Ok(CapturedFrame {
-            width: raw.width,
-            height: raw.height,
-            stride: raw.stride,
+        CapturedFrame {
+            width: info.width,
+            height: info.height,
+            stride: info.width as usize * format.bytes_per_pixel(),
             format,
-            bytes: raw.data.into(),
+            bytes: data.into(),
             shared: None,
             monitor: monitor.clone(),
             color_state,
-        })
+        }
     }
 }
 
-fn capture_raw_frame(
+/// A shared frame goes to the renderer before the stream closes. Returning
+/// None tells the portal worker the reply has already been sent.
+pub(crate) async fn capture(
+    mode: CaptureMode,
     fd: OwnedFd,
     node_id: u32,
-    timeout: Duration,
-    mode: CaptureMode,
-) -> Result<RawFrame, String> {
+    monitor: &MonitorInfo,
+    budget: Duration,
+    handoff: Option<&CaptureReply>,
+) -> Result<Option<CapturedFrame>, String> {
+    let timeout = budget.min(CAPTURE_TIMEOUT);
+    #[cfg(feature = "wgpu-backend")]
+    let request_deadline = Instant::now() + budget;
     let deadline = Instant::now() + timeout;
     pw::init();
     let mainloop =
@@ -161,7 +153,6 @@ fn capture_raw_frame(
     let _listener = {
         let state_changed = state.clone();
         let state_param = state.clone();
-        let state_process = state.clone();
         let ml_param = mainloop.clone();
         let ml_process = mainloop.clone();
         let ml_state = mainloop.clone();
@@ -170,9 +161,8 @@ fn capture_raw_frame(
             .state_changed(move |_, _, _, new_state| {
                 if let pw::stream::StreamState::Error(err) = new_state {
                     let mut st = state_changed.borrow_mut();
-                    if !st.done {
+                    if st.error.is_none() {
                         st.error = Some(format!("PipeWire stream error: {err}"));
-                        st.done = true;
                         drop(st);
                         ml_state.quit();
                     }
@@ -199,7 +189,6 @@ fn capture_raw_frame(
                 if let Err(err) = info.parse(param) {
                     let mut st = state_param.borrow_mut();
                     st.error = Some(format!("parse PipeWire video format: {err}"));
-                    st.done = true;
                     drop(st);
                     ml_param.quit();
                     return;
@@ -240,12 +229,11 @@ fn capture_raw_frame(
                 };
                 if !accepted {
                     let mut st = state_param.borrow_mut();
-                    if !st.done {
+                    if st.error.is_none() {
                         st.error = Some(format!(
                             "unexpected PipeWire {} format {format:?} primaries={primaries} transfer={transfer} modifier=0x{modifier:016x}",
                             mode.label()
                         ));
-                        st.done = true;
                         drop(st);
                         ml_param.quit();
                     }
@@ -253,19 +241,18 @@ fn capture_raw_frame(
                 }
                 if size.width == 0 || size.height == 0 {
                     let mut st = state_param.borrow_mut();
-                    if !st.done {
+                    if st.error.is_none() {
                         st.error = Some(format!(
                             "PipeWire {} format has zero size",
                             mode.label()
                         ));
-                        st.done = true;
                         drop(st);
                         ml_param.quit();
                     }
                     return;
                 }
                 let mut st = state_param.borrow_mut();
-                if !st.done {
+                if st.error.is_none() {
                     st.format = Some(FormatInfo {
                         width: size.width,
                         height: size.height,
@@ -274,12 +261,9 @@ fn capture_raw_frame(
                     });
                 }
             })
-            .process(move |stream, _| {
-                let quit = process_frame(stream, &state_process, mode, deadline);
-                if quit {
-                    ml_process.quit();
-                }
-            })
+            // No RT_PROCESS flag. Dequeue on this same thread after run()
+            // returns so that the buffer can stay borrowed across handoff.
+            .process(move |_, _| ml_process.quit())
             .register()
             .map_err(|e| format!("PipeWire listener: {e}"))?
     };
@@ -288,12 +272,11 @@ fn capture_raw_frame(
     let timer_ml = mainloop.clone();
     let timer = mainloop.loop_().add_timer(move |_| {
         let mut st = timer_state.borrow_mut();
-        if !st.done {
+        if st.error.is_none() {
             st.error = Some(format!(
                 "PipeWire {} capture timed out after {timeout:?}",
                 mode.label()
             ));
-            st.done = true;
             drop(st);
             timer_ml.quit();
         }
@@ -312,7 +295,7 @@ fn capture_raw_frame(
         .map_err(|e| format!("PipeWire capture timer: {e:?}"))?;
 
     let mut serialized = Vec::new();
-    for params_obj in format_objects(mode) {
+    for params_obj in format_objects(mode, handoff.is_some()) {
         let values =
             pw::spa::pod::serialize::PodSerializer::serialize(Cursor::new(Vec::new()), &params_obj)
                 .map_err(|e| format!("serialize PipeWire format: {e}"))?
@@ -337,18 +320,42 @@ fn capture_raw_frame(
         )
         .map_err(|e| format!("PipeWire connect: {e}"))?;
 
-    mainloop.run();
-
-    let mut st = state.borrow_mut();
-    if let Some(err) = st.error.take() {
-        return Err(err);
+    loop {
+        mainloop.run();
+        if let Some(err) = state.borrow_mut().error.take() {
+            return Err(err);
+        }
+        let Some(info) = state.borrow().format else {
+            continue;
+        };
+        let Some(mut buffer) = stream.dequeue_buffer() else {
+            continue;
+        };
+        let Some(plane) = Plane::from_buffer(&mut buffer, info, mode) else {
+            continue;
+        };
+        if plane.data.type_() == spa::buffer::DataType::DmaBuf && !info.linear_dmabuf {
+            return Err("PipeWire DMA-BUF lacks a fixed linear modifier".into());
+        }
+        #[cfg(feature = "wgpu-backend")]
+        if let Some(reply) = handoff
+            && let Some(format) = plane.import_format()
+        {
+            crate::capture::validate_dmabuf(
+                plane.data.fd(),
+                plane.data.as_raw().mapoffset,
+                plane.data.as_raw().maxsize as usize,
+                deadline,
+            )?;
+            // Let the portal watcher observe revocations queued during run()
+            // before exposing the frame to the renderer.
+            futures_lite::future::yield_now().await;
+            plane.deliver(monitor, reply, format, request_deadline);
+            return Ok(None);
+        }
+        let bytes = plane.read(deadline)?;
+        return Ok(Some(mode.frame(monitor, info, bytes)));
     }
-    let raw = st
-        .frame
-        .take()
-        .ok_or_else(|| format!("PipeWire {} stream produced no frame", mode.label()))?;
-    drop(st);
-    Ok(raw)
 }
 
 fn linear_modifier_property() -> spa::pod::Property {
@@ -365,7 +372,7 @@ fn linear_modifier_property() -> spa::pod::Property {
     }
 }
 
-fn format_objects(mode: CaptureMode) -> Vec<pw::spa::pod::Value> {
+fn format_objects(mode: CaptureMode, prefer_dmabuf: bool) -> Vec<pw::spa::pod::Value> {
     match mode {
         CaptureMode::Hdr => {
             let primaries = pw::spa::pod::Value::Id(spa::utils::Id(
@@ -431,10 +438,14 @@ fn format_objects(mode: CaptureMode) -> Vec<pw::spa::pod::Value> {
             );
             let mut dmabuf = shm.clone();
             dmabuf.properties.push(linear_modifier_property());
-            vec![
+            let mut offers = vec![
                 spa::pod::Value::Object(shm),
                 spa::pod::Value::Object(dmabuf),
-            ]
+            ];
+            if prefer_dmabuf {
+                offers.reverse();
+            }
+            offers
         }
     }
 }
@@ -460,103 +471,177 @@ fn valid_chunk(
     Some(start as usize..end as usize)
 }
 
-fn process_frame(
-    stream: &pw::stream::Stream,
-    state: &Rc<RefCell<CaptureState>>,
+/// Borrow the original stream buffer until the last CPU or GPU read.
+struct Plane<'a> {
+    data: &'a mut spa::buffer::Data,
+    info: FormatInfo,
     mode: CaptureMode,
-    deadline: Instant,
-) -> bool {
-    use spa::buffer::meta::{MetaHeader, MetaHeaderFlags};
-    let mut st = state.borrow_mut();
-    if st.done {
-        return false;
-    }
-    let Some(format) = st.format else {
-        return false;
-    };
-    let Some(mut buffer) = stream.dequeue_buffer() else {
-        return false;
-    };
-    if buffer.find_meta::<MetaHeader>().is_some_and(|header| {
-        header
-            .flags()
-            .intersects(MetaHeaderFlags::CORRUPTED | MetaHeaderFlags::GAP)
-    }) {
-        return false;
-    }
-    let Some(data) = buffer.datas_mut().first_mut() else {
-        return false;
-    };
-    if data.as_raw().chunk.is_null() {
-        return false;
-    }
-    let chunk = data.chunk();
-    let capacity = data.as_raw().maxsize;
-    let Some(range) = valid_chunk(capacity, chunk.offset(), chunk.size(), chunk.flags().bits())
-    else {
-        return false;
-    };
-    let stride = chunk.stride();
-    let width = format.width as usize;
-    let height = format.height as usize;
-    if row_layout(range.len(), 0, stride, width, height).is_err() {
+    range: std::ops::Range<usize>,
+    stride: i32,
+    #[cfg(feature = "wgpu-backend")]
+    single_plane: bool,
+}
+
+impl<'a> Plane<'a> {
+    fn from_buffer(
+        buffer: &'a mut pw::buffer::Buffer<'_>,
+        info: FormatInfo,
+        mode: CaptureMode,
+    ) -> Option<Self> {
+        use spa::buffer::meta::{MetaHeader, MetaHeaderFlags};
+        if buffer.find_meta::<MetaHeader>().is_some_and(|header| {
+            header
+                .flags()
+                .intersects(MetaHeaderFlags::CORRUPTED | MetaHeaderFlags::GAP)
+        }) {
+            return None;
+        }
+        let planes = buffer.datas_mut();
+        #[cfg(feature = "wgpu-backend")]
+        let single_plane = planes.len() == 1;
+        let data = planes.first_mut()?;
+        if data.as_raw().chunk.is_null() {
+            return None;
+        }
+        let chunk = data.chunk();
+        let range = valid_chunk(
+            data.as_raw().maxsize,
+            chunk.offset(),
+            chunk.size(),
+            chunk.flags().bits(),
+        )?;
+        let stride = chunk.stride();
         // A cursor-only or partially written buffer may precede the image.
-        return false;
-    }
-    let convert =
-        |bytes: &[u8]| convert_frame(&bytes[range], 0, stride, width, height, format.format, mode);
-    let data_type = data.type_();
-    let convert_started = Instant::now();
-    let converted = if data_type == spa::buffer::DataType::DmaBuf {
-        if !format.linear_dmabuf {
-            return fail(&mut st, "PipeWire DMA-BUF lacks a fixed linear modifier");
-        }
-        crate::capture::read_dmabuf(
-            data.fd(),
-            data.as_raw().mapoffset,
-            capacity as usize,
-            deadline,
-            convert,
+        row_layout(
+            range.len(),
+            0,
+            stride,
+            info.width as usize,
+            info.height as usize,
         )
-    } else if mode == CaptureMode::Hdr {
-        return fail(&mut st, "PipeWire HDR requires a linear DMA-BUF");
-    } else if data_type == spa::buffer::DataType::MemFd
-        || data_type == spa::buffer::DataType::MemPtr
-    {
-        let Some(bytes) = data.data() else {
-            return fail(&mut st, "PipeWire buffer has no mapped data");
+        .ok()?;
+        Some(Self {
+            data,
+            info,
+            mode,
+            range,
+            stride,
+            #[cfg(feature = "wgpu-backend")]
+            single_plane,
+        })
+    }
+
+    fn read(self, deadline: Instant) -> Result<Vec<u8>, String> {
+        let convert = |bytes: &[u8]| {
+            convert_frame(
+                &bytes[self.range],
+                0,
+                self.stride,
+                self.info.width as usize,
+                self.info.height as usize,
+                self.info.format,
+                self.mode,
+            )
         };
-        convert(bytes)
-    } else {
-        return fail(
-            &mut st,
-            &format!("unsupported PipeWire buffer type {data_type:?}"),
-        );
-    };
-    drop(buffer);
-    log::debug!(
-        "PipeWire {} {:?} frame converted in {:?}",
-        mode.label(),
-        data_type,
-        convert_started.elapsed()
-    );
-    match converted {
-        Ok(output) => {
-            let stride = width * if mode == CaptureMode::Hdr { 8 } else { 4 };
-            st.frame = Some(RawFrame {
-                width: format.width,
-                height: format.height,
-                stride,
-                data: output,
-            });
-            st.done = true;
-            true
+        let data_type = self.data.type_();
+        if data_type == spa::buffer::DataType::DmaBuf {
+            crate::capture::read_dmabuf(
+                self.data.fd(),
+                self.data.as_raw().mapoffset,
+                self.data.as_raw().maxsize as usize,
+                deadline,
+                convert,
+            )
+        } else if self.mode == CaptureMode::Hdr {
+            Err("PipeWire HDR requires a linear DMA-BUF".into())
+        } else if data_type == spa::buffer::DataType::MemFd
+            || data_type == spa::buffer::DataType::MemPtr
+        {
+            convert(
+                self.data
+                    .data()
+                    .ok_or("PipeWire buffer has no mapped data")?,
+            )
+        } else {
+            Err(format!("unsupported PipeWire buffer type {data_type:?}"))
         }
-        Err(err) => fail(&mut st, &err),
+    }
+
+    #[cfg(feature = "wgpu-backend")]
+    fn import_format(&self) -> Option<wgpu::TextureFormat> {
+        if !self.single_plane
+            || self.data.type_() != spa::buffer::DataType::DmaBuf
+            || self.stride <= 0
+            || self.stride % 4 != 0
+            || !self.offset().is_multiple_of(4)
+        {
+            return None;
+        }
+        match (self.mode, self.info.format) {
+            (CaptureMode::Hdr, VideoFormat::xBGR_210LE) => Some(wgpu::TextureFormat::Rgb10a2Unorm),
+            (CaptureMode::Sdr, VideoFormat::BGRx | VideoFormat::BGRA) => {
+                Some(wgpu::TextureFormat::Bgra8Unorm)
+            }
+            (CaptureMode::Sdr, VideoFormat::RGBx | VideoFormat::RGBA) => {
+                Some(wgpu::TextureFormat::Rgba8Unorm)
+            }
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "wgpu-backend")]
+    fn offset(&self) -> u64 {
+        u64::from(self.data.as_raw().mapoffset) + self.range.start as u64
+    }
+
+    #[cfg(feature = "wgpu-backend")]
+    fn deliver(
+        self,
+        monitor: &MonitorInfo,
+        reply: &CaptureReply,
+        format: wgpu::TextureFormat,
+        deadline: Instant,
+    ) {
+        use std::os::fd::BorrowedFd;
+        let mut frame = self.mode.frame(monitor, self.info, Vec::new());
+        let (shared, rx) = crate::gpu::pipewire_texture(frame.format);
+        frame.shared = Some(shared);
+        if reply
+            .send(crate::capture::finish_capture(
+                "ScreenCast / PipeWire",
+                frame,
+            ))
+            .is_err()
+        {
+            return;
+        }
+        // Only the initial offer expires. Once claimed, the renderer gets a
+        // private texture and PipeWire cannot recycle this buffer until the
+        // conversion submission has completed.
+        let Ok(request) = rx.recv_timeout(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(CAPTURE_TIMEOUT),
+        ) else {
+            return;
+        };
+        // SAFETY: the plane belongs to the dequeued buffer on this stack.
+        // validate_dmabuf checked the descriptor before we sent the offer.
+        let fd = unsafe { BorrowedFd::borrow_raw(self.data.fd()) };
+        let result = crate::gpu::import_pipewire(
+            &request.device,
+            &request.queue,
+            fd,
+            (self.info.width, self.info.height),
+            format,
+            self.stride as u64,
+            self.offset(),
+        );
+        request.finish(result, || self.read(Instant::now() + CAPTURE_TIMEOUT));
     }
 }
 
-fn convert_frame(
+pub(crate) fn convert_frame(
     bytes: &[u8],
     offset: usize,
     stride: i32,
@@ -607,14 +692,6 @@ fn row_layout(
         ));
     }
     Ok((row_bytes, src_stride))
-}
-
-fn fail(st: &mut CaptureState, err: &str) -> bool {
-    if !st.done {
-        st.error = Some(err.to_string());
-        st.done = true;
-    }
-    true
 }
 
 fn pq_eotf(signal: f32) -> f32 {
@@ -793,8 +870,26 @@ mod tests {
     }
 
     #[test]
+    fn sdr_prefers_linear_dmabuf_only_for_shared_capture() {
+        for shared in [true, false] {
+            let transports: Vec<_> = format_objects(CaptureMode::Sdr, shared)
+                .into_iter()
+                .map(|offer| {
+                    let spa::pod::Value::Object(obj) = offer else {
+                        panic!("expected SPA format object");
+                    };
+                    obj.properties.iter().any(|p| {
+                        p.key == spa::param::format::FormatProperties::VideoModifier.as_raw()
+                    })
+                })
+                .collect();
+            assert_eq!(transports, [shared, !shared]);
+        }
+    }
+
+    #[test]
     fn sdr_lists_bgrx_as_an_alternative_in_both_offers() {
-        let offers = format_objects(CaptureMode::Sdr);
+        let offers = format_objects(CaptureMode::Sdr, false);
         assert_eq!(offers.len(), 2);
         for offer in offers {
             let spa::pod::Value::Object(obj) = offer else {
@@ -837,7 +932,7 @@ mod tests {
                 .0
                 .into_inner()
         };
-        for offer in format_objects(CaptureMode::Sdr) {
+        for offer in format_objects(CaptureMode::Sdr, false) {
             let advertised = serialize(&offer);
             let Value::Object(mut source) = offer else {
                 unreachable!()
