@@ -1122,6 +1122,27 @@ fn desktop_file_installed() -> bool {
     Path::new("/usr/local/share").join(rel).is_file() || Path::new("/usr/share").join(rel).is_file()
 }
 
+/// Query whether the session bus exposes the GlobalShortcuts portal. This
+/// checks the portal interface itself rather than assuming a compositor or
+/// its desktop entry is enough.
+fn global_shortcuts_portal_available() -> bool {
+    crate::gnome_extension::block_on_timeout(Duration::from_millis(600), async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let proxy = zbus::Proxy::new(
+            &conn,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.GlobalShortcuts",
+        )
+        .await
+        .ok()?;
+        let version: u32 = proxy.get_property("version").await.ok()?;
+        Some(version >= 1)
+    })
+    .flatten()
+    .unwrap_or(false)
+}
+
 fn query_niri_version(socket: &Path) -> Option<String> {
     let line = niri_request(socket, "\"Version\"\n")?;
     let val: Value = serde_json::from_str(&line).ok()?;
@@ -1247,18 +1268,42 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
             state: CapabilityState::Unavailable,
             detail: iris_i18n::t("no Wayland connection").into(),
         },
-        Some(g) if g.wp_color_manager => CapabilityItem {
-            name: iris_i18n::t("HDR display metadata").into(),
-            state: CapabilityState::Active,
-            detail: iris_i18n::t(
-                "wp-color-management-v1 (ExtLinear+sRGB scRGB; PQ/HLG degrades to 8-bit sRGB)",
-            )
-            .into(),
-        },
+        Some(g) if g.wp_color_manager => {
+            let monitors = crate::display::monitors();
+            let hdr_count = monitors
+                .iter()
+                .filter(|monitor| monitor.hdr.is_some())
+                .count();
+            if hdr_count > 0 {
+                CapabilityItem {
+                    name: iris_i18n::t("HDR display metadata").into(),
+                    state: CapabilityState::Active,
+                    detail: iris_i18n::tf(
+                        "wp-color-management-v1 (ExtLinear+sRGB scRGB; PQ/HLG degrades to 8-bit sRGB); HDR metadata on {hdr} of {total} display(s)",
+                        &[
+                            ("hdr", &hdr_count.to_string()),
+                            ("total", &monitors.len().to_string()),
+                        ],
+                    ),
+                }
+            } else {
+                CapabilityItem {
+                    name: iris_i18n::t("HDR display metadata").into(),
+                    state: CapabilityState::Unavailable,
+                    detail: iris_i18n::t(
+                        "no HDR display detected (compositor advertises wp_color_manager_v1)",
+                    )
+                    .into(),
+                }
+            }
+        }
         Some(_) => CapabilityItem {
             name: iris_i18n::t("HDR display metadata").into(),
             state: CapabilityState::Unavailable,
-            detail: iris_i18n::t("compositor does not advertise wp_color_manager_v1").into(),
+            detail: iris_i18n::t(
+                "compositor does not advertise wp_color_manager_v1 (HDR display metadata unavailable)",
+            )
+            .into(),
         },
     };
     capabilities.push(hdr_item);
@@ -1458,19 +1503,30 @@ pub fn collect_diagnostics() -> SystemDiagnostics {
     capabilities.push(clip_item);
 
     // 9. Global shortcuts & IPC
+    let portal_ok = global_shortcuts_portal_available();
     let desktop_ok = desktop_file_installed();
+    let (shortcuts_state, shortcuts_detail) = match (portal_ok, desktop_ok) {
+        (true, true) => (
+            CapabilityState::Active,
+            iris_i18n::t("GlobalShortcuts portal + Unix socket IPC"),
+        ),
+        (true, false) => (
+            CapabilityState::Fallback,
+            iris_i18n::t(
+                "GlobalShortcuts portal available but desktop entry missing; Unix socket IPC only",
+            ),
+        ),
+        (false, _) => (
+            CapabilityState::Fallback,
+            iris_i18n::t(
+                "Unix socket IPC only (GlobalShortcuts portal unavailable; bind hotkeys in compositor)",
+            ),
+        ),
+    };
     capabilities.push(CapabilityItem {
         name: iris_i18n::t("Global shortcuts & IPC").into(),
-        state: if desktop_ok {
-            CapabilityState::Active
-        } else {
-            CapabilityState::Fallback
-        },
-        detail: if desktop_ok {
-            iris_i18n::t("GlobalShortcuts Portal (.desktop installed) + Unix socket IPC").into()
-        } else {
-            iris_i18n::t("Unix socket IPC only (.desktop missing for GlobalShortcuts)").into()
-        },
+        state: shortcuts_state,
+        detail: shortcuts_detail.into(),
     });
 
     SystemDiagnostics {

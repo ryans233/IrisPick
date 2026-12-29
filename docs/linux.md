@@ -33,11 +33,20 @@ stored `GlobalShortcuts` entries before binding, so changed hotkeys take effect
 after restarting IrisPick.
 
 Global hotkeys rely on the `org.freedesktop.portal.GlobalShortcuts` portal,
-which GNOME and KDE Plasma provide. Compositors that do not implement it
-(typically Sway, Hyprland and Niri) receive no global hotkeys; bind the keys
-in the compositor config as shown in
-[Compositor keybinding examples](#compositor-keybinding-examples) instead
-(and optionally set `IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1` to skip the portal).
+which GNOME and KDE Plasma provide. Compositors without a working portal
+backend receive no global hotkeys; bind the keys in the compositor config as
+shown in [Compositor keybinding examples](#compositor-keybinding-examples)
+instead (and optionally set `IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1` to skip the
+portal). **Settings → System → Diagnostics** probes the portal interface on
+the session bus instead of assuming a compositor: it reports whether the
+portal is reachable, and whether the packaged `.desktop` entry (required for
+the portal app id) is installed. The Unix socket IPC command interface is
+always available independently of the portal.
+
+HDR display metadata requires the compositor to advertise
+`wp_color_manager_v1`; Niri upstream does not expose that protocol, so the
+Diagnostics page reports HDR metadata as unavailable there even on an HDR
+display. SDR displays need no action.
 
 GNOME does not expose a window list to ordinary Wayland clients. For window
 and accessibility element detection, IrisPick ships an embedded GNOME Shell
@@ -89,7 +98,7 @@ Common across supported Wayland compositors:
   the resident daemon creates no persistent hidden/taskbar window. Windows appear
   only for an active overlay, pin, Settings or About view, and the dock does not
   keep a leftover IrisPick entry between captures.
-- **Diagnostics page**: open **Settings → System → Diagnostics** (or run `irispick --diagnostics-probe`) to inspect the detected platform, session, compositor, detection source, and every active enhancement or fallback.
+- **Diagnostics page**: open **Settings → System → Diagnostics** (or run `irispick --diagnostics-probe`) to inspect the detected platform, session, compositor, detection source, and every active enhancement or fallback. On Linux, the global-shortcut row probes the `GlobalShortcuts` portal on the session bus and checks the `.desktop` entry separately; the HDR row reports whether your compositor advertises `wp_color_manager_v1` and whether a monitor exposes HDR metadata.
 
 > **Standalone WM environment note:** `irispick.service` starts after `graphical-session.target` when `WAYLAND_DISPLAY` is set. On compositors that do not import session variables automatically, run `dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP NIRI_SOCKET HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK` (and start `graphical-session.target` if needed) during compositor startup. The unit passes `--daemon`, which exits quietly if another instance already holds the lock.
 

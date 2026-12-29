@@ -1221,6 +1221,30 @@ pub const CATALOG: &[(&str, &str)] = &[
         "仅 Unix socket IPC（缺少 GlobalShortcuts 所需的 .desktop 文件）",
     ),
     (
+        "GlobalShortcuts portal + Unix socket IPC",
+        "GlobalShortcuts portal + Unix socket IPC",
+    ),
+    (
+        "GlobalShortcuts portal available but desktop entry missing; Unix socket IPC only",
+        "GlobalShortcuts portal 可用但缺少桌面入口文件；仅 Unix socket IPC",
+    ),
+    (
+        "Unix socket IPC only (GlobalShortcuts portal unavailable; bind hotkeys in compositor)",
+        "仅 Unix socket IPC（GlobalShortcuts portal 不可用；请在合成器配置中绑定热键）",
+    ),
+    (
+        "no HDR display detected (compositor advertises wp_color_manager_v1)",
+        "未检测到 HDR 显示器（合成器提供 wp_color_manager_v1）",
+    ),
+    (
+        "wp-color-management-v1 (ExtLinear+sRGB scRGB; PQ/HLG degrades to 8-bit sRGB); HDR metadata on {hdr} of {total} display(s)",
+        "wp-color-management-v1（ExtLinear+sRGB scRGB；PQ/HLG 降级为 8 位 sRGB）；{total} 台显示器中有 {hdr} 台具备 HDR 元数据",
+    ),
+    (
+        "compositor does not advertise wp_color_manager_v1 (HDR display metadata unavailable)",
+        "合成器未提供 wp_color_manager_v1（无法获取 HDR 显示元数据）",
+    ),
+    (
         "Vulkan DMA-BUF (zwp_linux_dmabuf_v1)",
         "Vulkan DMA-BUF（zwp_linux_dmabuf_v1）",
     ),

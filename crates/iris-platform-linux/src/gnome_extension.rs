@@ -187,7 +187,7 @@ async fn query_extension_info() -> Option<HashMap<String, OwnedValue>> {
     (!info.is_empty()).then_some(info)
 }
 
-fn block_on_timeout<F, T>(duration: Duration, future: F) -> Option<T>
+pub(crate) fn block_on_timeout<F, T>(duration: Duration, future: F) -> Option<T>
 where
     F: Future<Output = T>,
 {
