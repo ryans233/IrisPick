@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{
-    Button, Color32, ColorImage, Context, FontId, Frame, FullOutput, Image, Margin, Pos2, Rect,
-    RichText, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2, pos2, vec2,
+    Button, Color32, ColorImage, Context, FontId, Frame, FullOutput, Margin, Pos2, Rect, RichText,
+    Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2, pos2, vec2,
 };
 use iris_config::save::{SaveAfter, SaveContext, SaveSettings, expand};
 use iris_core::export::{SaveFormat, encode_image};
@@ -19,7 +19,7 @@ use iris_core::pin::{
 };
 use iris_platform::{PinMenuAction, PinMenuResult, Platform};
 use iris_render_api::SimpleUi;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{ResizeDirection, Window};
@@ -56,6 +56,34 @@ static NEXT_PIN_ID: AtomicU64 = AtomicU64::new(1);
 
 fn full_uv() -> Rect {
     Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
+}
+
+// A compositor may round the requested window size to whole logical units.
+// Absorb the rounding in the trailing border so the first image pixel stays
+// at the selection origin and the texture keeps its original sampling grid.
+fn native_image_fits(window_px: Vec2, image_px: Vec2, scale: f32) -> bool {
+    let delta = window_px - image_px - Vec2::splat(pin_image_padding_px(scale));
+    delta.abs().max_elem() <= (scale * 0.5).round()
+}
+
+fn image_fit(size: PhysicalSize<u32>, image: &PinImage, scale: f32) -> f32 {
+    let window = vec2(size.width as f32, size.height as f32);
+    let pixels = vec2(image.width.max(1) as f32, image.height.max(1) as f32);
+    if native_image_fits(window, pixels, scale) {
+        return 1.0;
+    }
+    let inner = window - Vec2::splat(pin_image_padding_px(scale));
+    (inner.max(Vec2::splat(1.0)) / pixels).min_elem()
+}
+
+fn image_rect(bounds: Rect, pixels: Vec2, scale: f32, fit: f32, pan: Vec2) -> Rect {
+    let size = pixels * (fit / scale);
+    if fit == 1.0 && native_image_fits((bounds.size() * scale).round(), pixels, scale) {
+        let inset = Vec2::splat(pin_image_padding_px(scale) * 0.5 / scale);
+        Rect::from_min_size(bounds.min + inset + pan, size)
+    } else {
+        Rect::from_center_size(bounds.center() + pan, size)
+    }
 }
 
 /// Keep the buffer exactly `width * height * 4` bytes so texture upload can
@@ -253,14 +281,9 @@ impl PinUi {
         if !self.base_ready
             && let PinSource::Image(image) = &self.source
         {
-            let size = window.inner_size();
-            let pad = pin_image_padding_px(window.scale_factor() as f32);
-            let fit = ((size.width as f32 - pad).max(1.0) / image.width.max(1) as f32)
-                .min((size.height as f32 - pad).max(1.0) / image.height.max(1) as f32);
-            if fit.is_finite() && fit > 0.0 {
-                self.base_fit = fit.min(4.0);
-                self.base_ready = true;
-            }
+            self.base_fit =
+                image_fit(window.inner_size(), image, window.scale_factor() as f32).min(4.0);
+            self.base_ready = true;
         }
     }
 
@@ -827,31 +850,36 @@ impl PinUi {
         };
 
         let available = ui.available_size() - vec2(6.0, 6.0);
-        let size = if self.thumbnail {
+        let rect = if self.thumbnail {
             let region_w = (self.region.width() * iw).max(1.0);
             let region_h = (self.region.height() * ih).max(1.0);
             let aspect = (region_w / region_h).max(0.001);
             let available_aspect = (available.x / available.y.max(1.0)).max(0.001);
-            if aspect > available_aspect {
+            let size = if aspect > available_aspect {
                 vec2(available.x, available.x / aspect)
             } else {
                 vec2(available.y * aspect, available.y)
-            }
+            };
+            Rect::from_center_size(ui.max_rect().center() + self.pan, size)
         } else {
             // `base_fit` is physical pixels per image pixel; egui sizes are
             // logical points. Convert so the image keeps the same on-screen
             // size when the window moves between displays with different
             // backing scales.
-            let scale = self.base_fit * self.zoom / ctx.pixels_per_point();
-            vec2(iw * scale, ih * scale)
+            image_rect(
+                ui.max_rect(),
+                vec2(iw, ih),
+                ctx.pixels_per_point(),
+                self.base_fit * self.zoom,
+                self.pan,
+            )
         };
-        let rect = Rect::from_center_size(ui.max_rect().center() + self.pan, size);
         let uv = if self.thumbnail {
             self.region
         } else {
             full_uv()
         };
-        ui.put(rect, Image::from_texture((texture.id(), size)).uv(uv));
+        ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
         ui.painter().rect_stroke(
             rect,
             0.0,
@@ -1306,13 +1334,9 @@ impl SimpleUi for PinUi {
                     && size.width > 16
                     && size.height > 16
                 {
-                    let pad = pin_image_padding_px(window.scale_factor() as f32);
-                    let fit = ((size.width as f32 - pad).max(1.0) / image.width.max(1) as f32)
-                        .min((size.height as f32 - pad).max(1.0) / image.height.max(1) as f32);
-                    if fit.is_finite() && fit > 0.0 {
-                        self.base_fit = fit / self.zoom.max(0.01);
-                        self.base_ready = true;
-                    }
+                    let fit = image_fit(*size, image, window.scale_factor() as f32);
+                    self.base_fit = fit / self.zoom.max(0.01);
+                    self.base_ready = true;
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -1388,5 +1412,37 @@ impl SimpleUi for PinUi {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounded_window_edges_do_not_resample_or_shift_the_pin() {
+        let image = PinImage {
+            width: 505,
+            height: 247,
+            rgba: Vec::new(),
+        };
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let pad = pin_image_padding_px(scale);
+            for (dx, dy) in [(0., 0.), (1., -1.), (-1., 1.)] {
+                let pixels = vec2(image.width as f32, image.height as f32);
+                let size = pixels + vec2(pad + dx, pad + dy);
+                let fit = image_fit(
+                    PhysicalSize::new(size.x as u32, size.y as u32),
+                    &image,
+                    scale,
+                );
+                assert_eq!(fit, 1.);
+                let bounds = Rect::from_min_size(Pos2::ZERO, size / scale);
+                let rect = image_rect(bounds, pixels, scale, fit, Vec2::ZERO);
+                assert_eq!((rect.min.to_vec2() * scale).round(), Vec2::splat(pad * 0.5));
+                assert_eq!((rect.size() * scale).round(), pixels);
+            }
+        }
+        assert_eq!(image_fit(PhysicalSize::new(1014, 498), &image, 1.5), 2.0);
     }
 }

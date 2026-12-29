@@ -302,8 +302,14 @@ impl WgpuSimpleWindow {
             None,
             Some(gpu.device.limits().max_texture_dimension_2d as usize),
         );
-        let renderer =
-            egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
+        let renderer = egui_wgpu::Renderer::new(
+            &gpu.device,
+            format,
+            egui_wgpu::RendererOptions {
+                dithering: options.dithering,
+                ..Default::default()
+            },
+        );
 
         Ok(Self {
             window,

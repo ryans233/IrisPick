@@ -1397,6 +1397,8 @@ impl Resident {
             }
         };
         let options = SimpleWindowOptions::new(title, size)
+            // Image pins already contain quantized sRGB pixels.
+            .dithering(!matches!(source, PinSource::Image(_)))
             .always_on_top(true)
             .decorations(false)
             .resizable(true)

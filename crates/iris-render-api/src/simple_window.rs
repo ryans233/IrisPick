@@ -116,6 +116,8 @@ pub struct SimpleWindowOptions {
     pub visible: bool,
     /// Request a transparent window backing and premultiplied surface alpha.
     pub transparent: bool,
+    /// Allow dithering when reducing gradients to the surface bit depth.
+    pub dithering: bool,
     /// Optional platform application ID (e.g. Wayland `xdg_toplevel.app_id`).
     pub app_id: Option<String>,
 }
@@ -133,6 +135,7 @@ impl SimpleWindowOptions {
             position: None,
             visible: true,
             transparent: false,
+            dithering: true,
             app_id: None,
         }
     }
@@ -182,6 +185,11 @@ impl SimpleWindowOptions {
     /// Request a transparent window backing (see [`Self::transparent`]).
     pub fn transparent(mut self, transparent: bool) -> Self {
         self.transparent = transparent;
+        self
+    }
+
+    pub fn dithering(mut self, enabled: bool) -> Self {
+        self.dithering = enabled;
         self
     }
 
