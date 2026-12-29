@@ -592,6 +592,9 @@ fn zero_copy_probe_run(event_loop: &ActiveEventLoop) -> anyhow::Result<Vec<Strin
         .capture(&target, true)
         .map_err(|e| anyhow!("capture: {e}"))?;
     platform.capture.end_capture();
+    // The ScreenCast picker can select another output. Compare that
+    // display even when the CPU capture uses a different backend.
+    let target = frame.monitor.clone();
     let format = frame.format;
     let width = frame.width;
     let height = frame.height;
@@ -633,12 +636,19 @@ fn zero_copy_probe_run(event_loop: &ActiveEventLoop) -> anyhow::Result<Vec<Strin
             imported_format, width, height
         ),
     ];
-    if cpu.width != width || cpu.height != height || cpu.format != format {
-        report.push(format!(
-            "cpu capture disagrees on geometry/format: {}x{} {:?}",
-            cpu.width, cpu.height, cpu.format
-        ));
-        return Ok(report);
+    if cpu.monitor.device_name != target.device_name
+        || cpu.width != width
+        || cpu.height != height
+        || cpu.format != format
+    {
+        anyhow::bail!(
+            "incompatible captures, GPU {} {width}x{height} {format:?}, CPU {} {}x{} {:?}",
+            target.device_name,
+            cpu.monitor.device_name,
+            cpu.width,
+            cpu.height,
+            cpu.format
+        );
     }
     let bpp = format.bytes_per_pixel();
     let row = width as usize * bpp;

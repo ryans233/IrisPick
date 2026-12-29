@@ -4,7 +4,7 @@
 //!    (DMA-BUF zero-copy when `shared == true`, otherwise `wl_shm`)
 //! 2. `wlr-screencopy-unstable-v1` (DMA-BUF v3 when `shared == true`,
 //!    otherwise `wl_shm`, v1–v3)
-//! 3. KWin ScreenShot2 on Plasma
+//! 3. KWin ScreenShot2 for CPU capture of SDR outputs or on ScreenCast failure
 //! 4. `xdg-desktop-portal` (ScreenCast with native PipeWire and optional
 //!    GStreamer, falling back to Screenshot on technical failures)
 //!
@@ -395,6 +395,7 @@ fn worker_loop(rx: Receiver<Job>) {
             Job::WarmPortal => {
                 if CaptureMode::from_env() == CaptureMode::Portal
                     || crate::gnome_extension::is_gnome_session()
+                    || crate::wm::is_kwin()
                 {
                     let _ = block_on_timeout(Duration::from_millis(750), wl_cache.prepare_portal());
                 }
@@ -468,6 +469,26 @@ fn ensure_allocator(
         *slot = Some(DmabufAllocator::new(target_dev_t)?);
     }
     Ok(slot.as_ref().expect("allocator initialized"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KwinCapture {
+    Disabled,
+    BeforePortal,
+    AfterScreenCast,
+}
+
+fn kwin_route(auto_kwin: bool, shared: bool, hdr_output: bool) -> KwinCapture {
+    if !auto_kwin {
+        KwinCapture::Disabled
+    } else if shared || hdr_output {
+        // ScreenShot2 and ScreenCast can map the same HDR output to
+        // different SDR colors. Keep CPU and GPU on ScreenCast even when
+        // the caller explicitly requests 8-bit pixels.
+        KwinCapture::AfterScreenCast
+    } else {
+        KwinCapture::BeforePortal
+    }
 }
 
 fn capture_once(
@@ -546,7 +567,13 @@ fn capture_once(
         }
     }
 
-    if matches!(mode, CaptureMode::Auto) && crate::wm::is_kwin() {
+    let handoff = (shared && cfg!(feature = "wgpu-backend")).then_some(&request.reply);
+    let kwin = kwin_route(
+        mode == CaptureMode::Auto && crate::wm::is_kwin(),
+        handoff.is_some(),
+        monitor.hdr.is_some(),
+    );
+    if kwin == KwinCapture::BeforePortal {
         match try_capture_kwin_screenshot2(monitor, deadline) {
             Ok(frame) => {
                 log::info!(
@@ -564,8 +591,7 @@ fn capture_once(
         }
     }
 
-    let handoff = (shared && cfg!(feature = "wgpu-backend")).then_some(&request.reply);
-    let frame = capture_portal(monitor, deadline, wl_cache, handoff)?;
+    let frame = capture_portal(monitor, deadline, wl_cache, handoff, kwin)?;
     log::info!(
         "capture (xdg-desktop-portal): {} in {} ms",
         if frame.is_none() { "DMA-BUF" } else { "CPU" },
@@ -2188,7 +2214,7 @@ fn qimage_to_bgra8(
     if stride < row_bytes || raw.len() < required {
         return Err("KWin screenshot buffer truncated".into());
     }
-    let is_rgba = matches!(qformat, 17 | 18); // Format_RGBX8888 / Format_RGBA8888
+    let is_rgba = matches!(qformat, 16..=18); // RGBX8888, RGBA8888, RGBA8888_Premultiplied
     let is_bgra = matches!(qformat, 4..=6); // Format_RGB32 / ARGB32 / ARGB32_Premultiplied
     if !is_rgba && !is_bgra {
         return Err(format!("unsupported KWin QImage format {qformat}"));
@@ -2403,6 +2429,7 @@ fn capture_portal(
     deadline: Instant,
     cache: &mut WaylandCaptureCache,
     handoff: Option<&CaptureReply>,
+    kwin: KwinCapture,
 ) -> Result<Option<CapturedFrame>, CaptureError> {
     // The user can select another output in the portal. Keep its identity
     // through any technical fallback and never silently switch back.
@@ -2416,7 +2443,15 @@ fn capture_portal(
     }
     match result {
         Err(CaptureError::Backend(err)) => {
-            log::debug!("ScreenCast portal capture unavailable ({err}); trying Screenshot portal");
+            log::debug!("ScreenCast portal capture unavailable ({err})");
+            if kwin == KwinCapture::AfterScreenCast {
+                // Only technical failure may switch backends, using the
+                // output the user selected in the portal if it was resolved.
+                match try_capture_kwin_screenshot2(&target, deadline) {
+                    Ok(frame) => return finish_capture("KWin ScreenShot2", frame).map(Some),
+                    Err(err) => log::debug!("KWin ScreenShot2 unavailable ({err})"),
+                }
+            }
             let deadline = deadline.min(Instant::now() + PORTAL_AUTH_TIMEOUT);
             block_on_timeout(
                 remaining(deadline)?,
@@ -3180,6 +3215,19 @@ mod tests {
     }
 
     #[test]
+    fn plasma_keeps_cpu_and_gpu_on_screencast_for_hdr_outputs() {
+        for (shared, hdr_output) in [(true, true), (true, false), (false, true)] {
+            assert_eq!(
+                kwin_route(true, shared, hdr_output),
+                KwinCapture::AfterScreenCast
+            );
+            assert_eq!(kwin_route(false, shared, hdr_output), KwinCapture::Disabled);
+        }
+        assert_eq!(kwin_route(true, false, false), KwinCapture::BeforePortal);
+        assert_eq!(kwin_route(false, false, false), KwinCapture::Disabled);
+    }
+
+    #[test]
     fn normalizes_kwin_qimage_in_place() {
         // BGRA with padded stride 16 for a 2-pixel row.
         let mut raw = vec![0u8; 32];
@@ -3195,8 +3243,10 @@ mod tests {
 
         // RGBA is swapped in place without changing compact rows.
         let rgba = vec![30, 20, 10, 0, 60, 50, 40, 1];
-        let out = qimage_to_bgra8(rgba, 2, 1, 8, 17).unwrap();
-        assert_eq!(out, vec![10, 20, 30, 255, 40, 50, 60, 255]);
+        for format in [16, 17, 18] {
+            let out = qimage_to_bgra8(rgba.clone(), 2, 1, 8, format).unwrap();
+            assert_eq!(out, vec![10, 20, 30, 255, 40, 50, 60, 255]);
+        }
 
         assert!(qimage_to_bgra8(vec![0u8; 7], 2, 1, 8, 4).is_err());
         assert!(qimage_to_bgra8(vec![0u8; 8], 2, 1, 8, 99).is_err());
