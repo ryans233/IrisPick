@@ -22,8 +22,8 @@ impl OverlaySession {
     }
 
     fn render_frame(&mut self) -> std::time::Duration {
-        if self.tone_dirty {
-            self.tone_dirty = false;
+        let hdr = self.frame_is_hdr();
+        if std::mem::take(&mut self.tone_dirty) && hdr {
             if let Err(err) = self.renderer.set_tone(self.tone) {
                 log::error!("tone map: {err}");
             }
@@ -96,7 +96,7 @@ impl OverlaySession {
         let ui = &mut self.ui;
         let tone = &mut self.tone;
         let tone_default = self.tone_default;
-        let mut show_panel = self.show_tone_panel;
+        let mut show_panel = hdr && self.show_tone_panel;
         let mut panel_rect = None;
         let mut tone_changed = false;
         let tone_map = &mut self.tone_map;
@@ -150,7 +150,7 @@ impl OverlaySession {
                     selection,
                     scale,
                     screen_pts,
-                    &mut show_panel,
+                    hdr.then_some(&mut show_panel),
                     can_undo,
                     can_redo,
                     number_next,
@@ -184,7 +184,7 @@ impl OverlaySession {
             // registered first, so Foreground dialogs and the toolbar still
             // paint above the card.
             if self_show_hints {
-                let (_, close) = panels::draw_shortcut_hints(ctx, screen_pts, shortcuts);
+                let (_, close) = panels::draw_shortcut_hints(ctx, screen_pts, shortcuts, hdr);
                 hint_close_rect = Some(close);
             }
             if let Some(editor) = text_editor.as_mut() {

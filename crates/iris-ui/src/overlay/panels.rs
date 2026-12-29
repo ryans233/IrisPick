@@ -145,11 +145,12 @@ pub(super) fn draw_shortcut_hints(
     ctx: &egui::Context,
     screen_pts: egui::Vec2,
     shortcuts: &ShotShortcuts,
+    hdr: bool,
 ) -> (egui::Rect, egui::Rect) {
     let mut lines: Vec<(String, String)> = Vec::new();
     let push = |lines: &mut Vec<(String, String)>, id: ShotShortcutId, desc: &str| {
         let binding = shortcuts.get(id);
-        if binding.is_bound() {
+        if binding.is_bound() && frame_allows_shortcut(id, hdr) {
             lines.push((binding.label(), desc.to_string()));
         }
     };
@@ -292,6 +293,7 @@ pub(super) fn draw_shortcut_hints(
     ));
     let exposure_keys = [ShotShortcutId::ExposureDown, ShotShortcutId::ExposureUp]
         .into_iter()
+        .filter(|&id| frame_allows_shortcut(id, hdr))
         .filter_map(|id| {
             let binding = shortcuts.get(id);
             binding.is_bound().then(|| binding.label())
@@ -1994,7 +1996,7 @@ pub(super) fn toolbar(
     selection: Option<RectF>,
     scale: f32,
     screen_pts: egui::Vec2,
-    show_tone_panel: &mut bool,
+    show_tone_panel: Option<&mut bool>,
     can_undo: bool,
     can_redo: bool,
     number_next: &mut u32,
@@ -2156,24 +2158,23 @@ pub(super) fn toolbar(
                             response.clear = true;
                         }
                         ui.separator();
-                        if icon_button(
-                            ui,
-                            iris_fonts::icons::Icon::AdjustmentsHorizontal,
-                            *show_tone_panel,
-                        )
-                        .on_hover_text(iris_i18n::tf(
-                            "{label}: live preview",
-                            &[(
-                                "label",
-                                &with_shortcut(
-                                    iris_i18n::t("HDR → SDR curve"),
-                                    shortcuts.get(ShotShortcutId::HdrCurve),
-                                ),
-                            )],
-                        ))
-                        .clicked()
-                        {
-                            *show_tone_panel = !*show_tone_panel;
+                        if let Some(open) = show_tone_panel {
+                            let label = with_shortcut(
+                                iris_i18n::t("HDR → SDR curve"),
+                                shortcuts.get(ShotShortcutId::HdrCurve),
+                            );
+                            let button = icon_button(
+                                ui,
+                                iris_fonts::icons::Icon::AdjustmentsHorizontal,
+                                *open,
+                            )
+                            .on_hover_text(iris_i18n::tf(
+                                "{label}: live preview",
+                                &[("label", &label)],
+                            ));
+                            if button.clicked() {
+                                *open = !*open;
+                            }
                         }
                         let ocr_base = if ocr_mode {
                             iris_i18n::t("Exit OCR")
@@ -3082,6 +3083,59 @@ pub(super) fn clear_confirmation(ctx: &egui::Context) -> Option<bool> {
 #[cfg(test)]
 mod picker_tests {
     use super::*;
+
+    #[test]
+    fn curve_button_and_shortcut_hints_follow_each_capture() {
+        use iris_fonts::icons::Icon;
+
+        let ctx = egui::Context::default();
+        iris_fonts::install(&ctx);
+        let screen = egui::vec2(1280.0, 960.0);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+        let shortcuts = ShotShortcuts::default();
+        let mut ui = UiState::default();
+        let mut panel_open = false;
+        let mut draw = |hdr: bool| {
+            let mut output = ctx.run_pass(raw.clone(), |ctx| {
+                register_preview_layer(ctx, screen);
+                toolbar(
+                    ctx,
+                    &mut ui,
+                    Some(RectF::new(20.0, 20.0, 300.0, 180.0)),
+                    1.0,
+                    screen,
+                    hdr.then_some(&mut panel_open),
+                    false,
+                    false,
+                    &mut 1,
+                    &shortcuts,
+                );
+                draw_shortcut_hints(ctx, screen, &shortcuts, hdr);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        // The first pass measures the toolbar. Reuse its state across shots.
+        let _ = draw(false);
+        for hdr in [false, true, false] {
+            let output = draw(hdr);
+            let painted = |label: &str| {
+                output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)
+                })
+            };
+            assert!(painted(&Icon::TextRecognition.glyph().to_string()));
+            assert_eq!(
+                painted(&Icon::AdjustmentsHorizontal.glyph().to_string()),
+                hdr
+            );
+            assert_eq!(painted(iris_i18n::t("HDR curve panel")), hdr);
+            assert_eq!(painted(iris_i18n::t("Exposure −/+")), hdr);
+        }
+    }
 
     #[test]
     fn foreground_dialog_paints_above_registered_preview_layer() {

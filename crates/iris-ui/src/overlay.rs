@@ -751,6 +751,11 @@ pub struct OverlaySession {
 }
 
 impl OverlaySession {
+    /// An HDR display can supply an SDR screenshot through a fallback path.
+    fn frame_is_hdr(&self) -> bool {
+        self.renderer.frame().is_some_and(|frame| frame.hdr)
+    }
+
     /// True while the OCR tool is active.
     pub(super) fn ocr_mode(&self) -> bool {
         self.ui.tool == Tool::Ocr
@@ -770,6 +775,13 @@ impl OverlaySession {
     pub fn ocr_document(&self) -> Option<&OcrDocument> {
         self.ocr_document.as_ref()
     }
+}
+
+fn frame_allows_shortcut(id: ShotShortcutId, hdr: bool) -> bool {
+    hdr || !matches!(
+        id,
+        ShotShortcutId::HdrCurve | ShotShortcutId::ExposureDown | ShotShortcutId::ExposureUp
+    )
 }
 
 fn rect_between(a: PointF, b: PointF) -> RectF {
@@ -804,6 +816,18 @@ mod tests {
         hotkey_matches, hotkey_matches_with_sides, next_group_tool, outside_resize_icon,
     };
     use super::*;
+
+    #[test]
+    fn sdr_shortcuts_skip_only_live_tone_mapping() {
+        use ShotShortcutId::{ExposureDown, ExposureUp, HdrCurve};
+        for (id, _) in ShotShortcuts::default().entries() {
+            assert!(frame_allows_shortcut(id, true));
+            assert_eq!(
+                frame_allows_shortcut(id, false),
+                ![HdrCurve, ExposureDown, ExposureUp].contains(&id)
+            );
+        }
+    }
 
     #[test]
     fn overlay_shortcuts_match_main_keyboard_digits_and_platform_modifiers() {

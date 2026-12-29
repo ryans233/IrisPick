@@ -352,6 +352,7 @@ impl OverlaySession {
         modified: bool,
     ) -> Option<ShotShortcutId> {
         let picker_active = self.picker.active(self.modifiers.alt_key());
+        let hdr = self.frame_is_hdr();
         let physical_name = physical_key_canonical(physical);
         self.shortcuts
             .entries()
@@ -360,7 +361,7 @@ impl OverlaySession {
                 if !binding.is_bound() || binding.modifiers.is_none() == modified {
                     return None;
                 }
-                if id.requires_picker() && !picker_active {
+                if !frame_allows_shortcut(id, hdr) || (id.requires_picker() && !picker_active) {
                     return None;
                 }
                 hotkey_matches_resolved(
