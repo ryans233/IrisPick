@@ -52,6 +52,11 @@ Common across supported Wayland compositors:
 - **Keyboard shortcut inhibition**: `zwp_keyboard_shortcuts_inhibit_manager_v1` keeps `Esc`, `Tab`, and modifier chords routed to the overlay while active.
 - **Persistent clipboard**: `ext-data-control-v1` / `wlr-data-control-unstable-v1` via `wl-clipboard-rs` (with a one-shot helper subprocess when not running as a daemon), falling back to `arboard`.
 - **System tray**: `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`.
+- **Native pin context menu**: pin right-click menus are presented outside the
+  pin window — GNOME uses the Shell extension's native `PopupMenu`; KWin /
+  wlroots compositors use a `zwlr_layer_shell_v1` overlay; X11 uses an
+  override-redirect popup. Sessions without these fall back to the in-window
+  menu.
 - **Resident windows**: Wayland cannot hide a helper window at creation time, so
   the resident daemon creates no persistent hidden/taskbar window. Windows appear
   only for an active overlay, pin, Settings or About view, and the dock does not

@@ -1,7 +1,7 @@
 {
   "uuid": "irispick-window-list@irispick.github.io",
   "name": "IrisPick Window List",
-  "description": "Exposes the compositor window list to IrisPick for screenshot element detection.",
+  "description": "Exposes the compositor window list and native pin menu to IrisPick.",
   "shell-version": [
     "45",
     "46",
@@ -20,5 +20,5 @@
     "59",
     "60"
   ],
-  "version": 1
+  "version": 2
 }

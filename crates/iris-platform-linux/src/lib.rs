@@ -19,6 +19,7 @@ pub mod display;
 pub mod gnome_extension;
 #[cfg(feature = "wgpu-backend")]
 pub mod gpu;
+mod pin_menu;
 mod pipewire_capture;
 pub mod service;
 pub mod startup;

@@ -1997,6 +1997,7 @@ dependencies = [
  "rfd",
  "serde_json",
  "thiserror 2.0.21",
+ "tiny-skia 0.12.0",
  "url",
  "wayland-backend",
  "wayland-client",
@@ -2005,6 +2006,7 @@ dependencies = [
  "wgpu",
  "winit",
  "wl-clipboard-rs",
+ "x11rb",
  "zbus",
 ]
 

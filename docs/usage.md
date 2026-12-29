@@ -266,11 +266,12 @@ resizes with the image as you zoom. Text pins scale their font with zoom
 (clamped to 8–96 points), wrap at the configured text width (`0` = unlimited),
 and ask for confirmation before pinning more than 2048 characters (configurable).
 
-Right-click opens a native context menu on Windows and macOS; other backends
-use an in-window fallback. The menu includes copy/save image, copy/save the
-original image, thumbnail mode, brightness ±10%, reset zoom to 100%, copy all
-text / ignore formatting, pin on top, lock, mouse passthrough, opacity ±5% and
-close.
+Right-click opens a native context menu on Windows, macOS and Linux (GNOME via
+the IrisPick Shell extension, Wayland via a compositor layer-shell surface and
+X11 via an override-redirect popup); unsupported sessions use an in-window
+fallback. The menu includes copy/save image, copy/save the original image,
+thumbnail mode, brightness ±10%, reset zoom to 100%, copy all text / ignore
+formatting, pin on top, lock, mouse passthrough, opacity ±5% and close.
 
 ## Keyboard shortcuts
 

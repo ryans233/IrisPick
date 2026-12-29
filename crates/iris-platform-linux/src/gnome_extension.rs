@@ -101,6 +101,18 @@ fn extension_files_present() -> bool {
         .any(|dir| dir.join("metadata.json").is_file() && dir.join("extension.js").is_file())
 }
 
+/// True when any installed copy matches the embedded extension sources.
+fn extension_files_current() -> bool {
+    extension_dirs().iter().any(|dir| {
+        std::fs::read(dir.join("metadata.json"))
+            .ok()
+            .is_some_and(|bytes| bytes == EXTENSION_METADATA.as_bytes())
+            && std::fs::read(dir.join("extension.js"))
+                .ok()
+                .is_some_and(|bytes| bytes == EXTENSION_JS.as_bytes())
+    })
+}
+
 fn object_value_to_i64(v: &OwnedValue) -> Option<i64> {
     v.downcast_ref::<f64>()
         .ok()
@@ -209,9 +221,9 @@ pub fn setup_required() -> bool {
         return false;
     }
     match extension_status() {
-        GnomeExtensionStatus::Active => false,
+        GnomeExtensionStatus::Active => !extension_files_current(),
         GnomeExtensionStatus::Disabled => {
-            !(extension_files_present() && extension_enabled_in_gsettings())
+            !(extension_files_current() && extension_enabled_in_gsettings())
         }
         GnomeExtensionStatus::Missing | GnomeExtensionStatus::Error(_) => true,
     }
@@ -231,6 +243,80 @@ fn shell_bus_has_extension() -> bool {
         dbus.name_has_owner(name).await.unwrap_or(false)
     })
     .unwrap_or(false)
+}
+
+/// Outcome of asking the GNOME Shell extension to present a native popup menu.
+pub(crate) enum GnomeMenuOutcome {
+    Unavailable,
+    Cancelled,
+    Selected(usize),
+}
+
+const MENU_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn close_gnome_menu() {
+    let _ = block_on_timeout(Duration::from_millis(600), async {
+        let Ok(conn) = zbus::Connection::session().await else {
+            return None;
+        };
+        let Ok(proxy) = zbus::Proxy::new(
+            &conn,
+            GNOME_EXTENSION_BUS_NAME,
+            GNOME_EXTENSION_OBJECT_PATH,
+            GNOME_EXTENSION_INTERFACE,
+        )
+        .await
+        else {
+            return None;
+        };
+        let result: Result<(), _> = proxy.call("CloseMenu", &()).await;
+        result.ok()
+    });
+}
+
+/// Present labels in a native GNOME Shell popup and block until it closes.
+pub(crate) fn show_pin_menu(labels: &[String]) -> GnomeMenuOutcome {
+    if labels.is_empty() {
+        return GnomeMenuOutcome::Cancelled;
+    }
+    let Ok(items) = serde_json::to_string(labels) else {
+        return GnomeMenuOutcome::Unavailable;
+    };
+    let outcome = block_on_timeout(MENU_TIMEOUT, async move {
+        use futures_util::StreamExt;
+
+        let conn = zbus::Connection::session().await.ok()?;
+        let proxy = zbus::Proxy::new(
+            &conn,
+            GNOME_EXTENSION_BUS_NAME,
+            GNOME_EXTENSION_OBJECT_PATH,
+            GNOME_EXTENSION_INTERFACE,
+        )
+        .await
+        .ok()?;
+        let mut signals = proxy.receive_signal("MenuClosed").await.ok()?;
+        let call: Result<(), _> = proxy.call("ShowMenu", &(items.as_str(),)).await;
+        if call.is_err() {
+            return Some(GnomeMenuOutcome::Unavailable);
+        }
+        let message = signals.next().await?;
+        let (value,): (String,) = message.body().deserialize().ok()?;
+        if value.is_empty() {
+            return Some(GnomeMenuOutcome::Cancelled);
+        }
+        Some(match value.parse::<usize>() {
+            Ok(index) => GnomeMenuOutcome::Selected(index),
+            Err(_) => GnomeMenuOutcome::Cancelled,
+        })
+    });
+    match outcome {
+        Some(Some(outcome)) => outcome,
+        Some(None) => GnomeMenuOutcome::Unavailable,
+        None => {
+            close_gnome_menu();
+            GnomeMenuOutcome::Cancelled
+        }
+    }
 }
 
 pub(crate) fn windows_from_extension() -> Option<Vec<Value>> {
@@ -433,26 +519,25 @@ pub fn ensure_gnome_extension() -> GnomeSetupOutcome {
     if !is_gnome_session() {
         return GnomeSetupOutcome::NotGnome;
     }
-    match extension_status() {
-        GnomeExtensionStatus::Active => return GnomeSetupOutcome::Ready,
-        GnomeExtensionStatus::Disabled => {
-            if let Err(err) = enable_extension_in_gsettings() {
-                log::warn!("enable GNOME extension: {err}");
-                return GnomeSetupOutcome::Declined(err);
-            }
-            return if wait_until_active() {
-                GnomeSetupOutcome::Ready
-            } else {
-                GnomeSetupOutcome::InstalledNeedsRelogin
-            };
-        }
-        GnomeExtensionStatus::Error(err) => {
-            log::warn!("GNOME extension state: {err}; reinstalling");
-        }
-        GnomeExtensionStatus::Missing => {}
+    let status = extension_status();
+    if matches!(status, GnomeExtensionStatus::Active) && extension_files_current() {
+        return GnomeSetupOutcome::Ready;
     }
-
-    if !extension_files_present()
+    if matches!(status, GnomeExtensionStatus::Disabled)
+        && extension_files_current()
+        && extension_enabled_in_gsettings()
+    {
+        return if wait_until_active() {
+            GnomeSetupOutcome::Ready
+        } else {
+            GnomeSetupOutcome::InstalledNeedsRelogin
+        };
+    }
+    let was_active = matches!(status, GnomeExtensionStatus::Active);
+    if let GnomeExtensionStatus::Error(err) = &status {
+        log::warn!("GNOME extension state: {err}; reinstalling");
+    }
+    if !extension_files_current()
         && let Err(err) = install_extension_with_pkexec()
     {
         log::warn!("install GNOME extension: {err}");
@@ -462,7 +547,7 @@ pub fn ensure_gnome_extension() -> GnomeSetupOutcome {
         log::warn!("enable GNOME extension: {err}");
         return GnomeSetupOutcome::Declined(err);
     }
-    if wait_until_active() {
+    if wait_until_active() && !was_active {
         GnomeSetupOutcome::Ready
     } else {
         GnomeSetupOutcome::InstalledNeedsRelogin
@@ -517,5 +602,6 @@ mod tests {
         assert!(metadata.contains(GNOME_EXTENSION_UUID));
         assert!(script.contains(GNOME_EXTENSION_INTERFACE));
         assert!(script.contains("ListWindows"));
+        assert!(script.contains("ShowMenu"));
     }
 }

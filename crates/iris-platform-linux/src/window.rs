@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use iris_core::frame::MonitorInfo;
-use iris_platform::WindowOps;
+use iris_platform::{PinMenuAction, PinMenuResult, WindowOps};
 use wayland_backend::sys::client::{Backend, ObjectId};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_registry;
@@ -272,6 +272,15 @@ impl WindowOps for LinuxWindowOps {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         crate::wm::spawn_pin_placement(target_pos);
+    }
+
+    fn show_pin_menu(
+        &self,
+        window: &Window,
+        position: winit::dpi::PhysicalPosition<i32>,
+        items: &[PinMenuAction],
+    ) -> PinMenuResult {
+        crate::pin_menu::show_pin_menu(window, position, items)
     }
 }
 

@@ -3,7 +3,11 @@
 // for compositor-accurate window geometry and stacking order.
 
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const BUS_NAME = 'io.github.irispick.IrisPick.GnomeWindowList';
@@ -14,6 +18,13 @@ const INTERFACE_XML = `
     <method name="ListWindows">
       <arg type="s" direction="out" name="windows"/>
     </method>
+    <method name="ShowMenu">
+      <arg type="s" direction="in" name="items"/>
+    </method>
+    <method name="CloseMenu"/>
+    <signal name="MenuClosed">
+      <arg type="s" direction="out" name="result"/>
+    </signal>
   </interface>
 </node>`;
 
@@ -128,8 +139,11 @@ function listWindows() {
 export default class IrisPickWindowListExtension extends Extension {
     enable() {
         this._busOwner = 0;
+        this._activeMenu = null;
         this._dbus = Gio.DBusExportedObject.wrapJSObject(INTERFACE_XML, {
             ListWindows: () => JSON.stringify({windows: listWindows()}),
+            ShowMenu: itemsJson => this._showMenu(itemsJson),
+            CloseMenu: () => this._closeMenu(''),
         });
         this._dbus.export(Gio.DBus.session, OBJECT_PATH);
         this._busOwner = Gio.bus_own_name(
@@ -142,7 +156,61 @@ export default class IrisPickWindowListExtension extends Extension {
         );
     }
 
+    _closeMenu(value) {
+        if (this._activeMenu)
+            this._activeMenu.finish(value);
+    }
+
+    _showMenu(itemsJson) {
+        let labels;
+        try {
+            labels = JSON.parse(itemsJson);
+        } catch (_error) {
+            return;
+        }
+        if (!Array.isArray(labels) || labels.length === 0)
+            return;
+
+        this._closeMenu('');
+
+        const menu = new PopupMenu.PopupMenu(Main.layoutManager.dummyCursor, 0, St.Side.TOP);
+        menu.actor.add_style_class_name('irispick-pin-menu');
+        Main.layoutManager.uiGroup.add_child(menu.actor);
+        menu.actor.hide();
+
+        const entry = {
+            done: false,
+            finish: value => {
+                if (entry.done)
+                    return;
+                entry.done = true;
+                if (this._activeMenu === entry)
+                    this._activeMenu = null;
+                menu.close({animate: false});
+                menu.destroy();
+                this._dbus?.emit_signal('MenuClosed', new GLib.Variant('(s)', [value]));
+            },
+        };
+        menu.connect('open-state-changed', (_menu, open) => {
+            if (!open)
+                entry.finish('');
+        });
+        labels.forEach((label, index) => {
+            const item = new PopupMenu.PopupMenuItem(String(label));
+            item.connect('activate', () => entry.finish(String(index)));
+            menu.addMenuItem(item);
+        });
+
+        const [px, py] = global.get_pointer();
+        Main.layoutManager.setDummyCursorGeometry(px, py, 0, 0);
+        this._activeMenu = entry;
+        menu.open({animate: false});
+        menu.actor.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
+    }
+
     disable() {
+        if (this._activeMenu)
+            this._activeMenu.finish('');
         if (this._busOwner) {
             Gio.bus_unown_name(this._busOwner);
             this._busOwner = 0;

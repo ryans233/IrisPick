@@ -73,6 +73,69 @@ pub fn font_families() -> Vec<String> {
     names
 }
 
+/// Rasterize one line of proportional text into an 8-bit coverage mask.
+///
+/// Used by platform-native popups (the Linux pin context menu) that draw
+/// text with tiny-skia instead of egui, sharing the process-wide font
+/// database above.
+pub fn rasterize_text_line(text: &str, font_px: f32, bold: bool) -> Option<(u32, u32, Vec<u8>)> {
+    let px = font_px.max(1.0);
+    let metrics = Metrics::new(px, px * 1.25);
+    let mut fonts = fonts()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut buffer = Buffer::new(&mut fonts, metrics);
+    buffer.set_wrap(cosmic_text::Wrap::None);
+    let mut attrs = Attrs::new().family(Family::SansSerif);
+    if bold {
+        attrs = attrs.weight(Weight::BOLD);
+    }
+    buffer.set_text(text, &attrs, Shaping::Advanced, None);
+    buffer.shape_until_scroll(&mut fonts, false);
+
+    let mut width: f32 = 0.0;
+    let mut height: f32 = metrics.line_height;
+    for run in buffer.layout_runs() {
+        width = width.max(run.line_w);
+        height = height.max(run.line_top + run.line_height);
+    }
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let raw_w = width.ceil().max(1.0) as u32;
+    let raw_h = height.ceil().max(1.0) as u32;
+    let mut data = vec![0u8; raw_w as usize * raw_h as usize];
+    let mut swash = SwashCache::new();
+    for run in buffer.layout_runs() {
+        for glyph in run.glyphs {
+            let physical = glyph.physical((0.0, 0.0), 1.0);
+            let Some(image) = swash.get_image(&mut fonts, physical.cache_key).clone() else {
+                continue;
+            };
+            let gx = physical.x + image.placement.left;
+            let gy = (run.line_y + physical.y as f32) as i32 - image.placement.top;
+            let iw = image.placement.width as i32;
+            let ih = image.placement.height as i32;
+            for yy in 0..ih {
+                for xx in 0..iw {
+                    let dst_x = gx + xx;
+                    let dst_y = gy + yy;
+                    if dst_x < 0 || dst_y < 0 || dst_x >= raw_w as i32 || dst_y >= raw_h as i32 {
+                        continue;
+                    }
+                    let src = (yy * iw + xx) as usize;
+                    if src >= image.data.len() {
+                        continue;
+                    }
+                    let idx = dst_y as usize * raw_w as usize + dst_x as usize;
+                    data[idx] = data[idx].max(image.data[src]);
+                }
+            }
+        }
+    }
+    Some((raw_w, raw_h, data))
+}
+
 pub struct MaskRasterizer {
     swash: SwashCache,
 }
@@ -2298,6 +2361,14 @@ mod tests {
         assert_eq!(mask.data[45 * 100 + 45], 0);
         assert_eq!(mask.data[15 * 100 + 15], 0);
         assert!(mask.data[90 * 100 + 90] > 250);
+    }
+
+    #[test]
+    fn rasterizes_single_line_text_mask() {
+        let (width, height, data) = rasterize_text_line("Copy", 28.0, false).unwrap();
+        assert!(width > 10 && height > 10);
+        assert_eq!(data.len(), width as usize * height as usize);
+        assert!(data.iter().any(|&coverage| coverage > 0));
     }
 
     #[test]
