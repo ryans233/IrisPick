@@ -7,12 +7,14 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use atspi::proxy::accessible::AccessibleProxy;
-use atspi::proxy::bus::BusProxy;
+use atspi::proxy::bus::{BusProxy, StatusProxy};
 use atspi::proxy::component::ComponentProxy;
+use atspi::proxy::registry::RegistryProxy;
 use atspi::{CoordType, ObjectRefOwned, State};
+use futures_lite::{Stream, StreamExt};
 use iris_core::frame::MonitorInfo;
 use iris_core::geometry::RectI;
 use iris_element::{DetectionPolicy, PointI};
@@ -22,6 +24,11 @@ use zbus::proxy::CacheProperties;
 use crate::ui_detect::{OutputRect, WindowEntry};
 
 const ATSPI_TIMEOUT: Duration = Duration::from_millis(180);
+const REGISTRATION_GRACE: Duration = Duration::from_millis(90);
+const REGISTRY: &str = "org.a11y.atspi.Registry";
+const ROOT: &str = "/org/a11y/atspi/accessible/root";
+
+type Applications = HashMap<u32, Vec<AppRef>>;
 
 #[derive(Clone, Debug)]
 pub struct AppRef {
@@ -29,9 +36,11 @@ pub struct AppRef {
     pub path: String,
 }
 
-#[derive(Clone)]
 pub struct AtspiClient {
+    // This private bus connection owns the event registration. The registry
+    // removes it on disconnect, even if a capture is cancelled mid-query.
     conn: zbus::Connection,
+    registration_deadline: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -107,7 +116,36 @@ where
     })
 }
 
+/// New toolkits can join in any order. Do one final lookup at the deadline
+/// in case the registry doesn't emit a signal for an existing window.
+async fn wait_for_application(
+    pid: u32,
+    deadline: Instant,
+    mut changes: impl Stream<Item = ()> + Unpin,
+    mut list: impl AsyncFnMut() -> Applications,
+) -> Applications {
+    let mut apps = list().await;
+    while !apps.contains_key(&pid) && Instant::now() < deadline {
+        let timeout = async {
+            async_io::Timer::at(deadline).await;
+            None
+        };
+        if futures_lite::future::or(changes.next(), timeout)
+            .await
+            .is_none()
+        {
+            return list().await;
+        }
+        apps = list().await;
+    }
+    apps
+}
+
 impl AtspiClient {
+    pub fn is_closed(&self) -> bool {
+        self.conn.is_closed()
+    }
+
     /// Connect to the accessibility bus (starting it if necessary) without changing
     /// the desktop accessibility preference.
     pub fn connect() -> Option<Self> {
@@ -124,19 +162,52 @@ impl AtspiClient {
             .build()
             .await
             .ok()?;
-        Some(Self { conn })
+        let registration_deadline = match subscribe_if_inactive(&session, &conn).await {
+            Ok(true) => Some(Instant::now() + REGISTRATION_GRACE),
+            Ok(false) => None,
+            Err(err) => {
+                log::debug!("AT-SPI activation unavailable, using registered applications: {err}");
+                None
+            }
+        };
+        Some(Self {
+            conn,
+            registration_deadline,
+        })
     }
 
-    pub fn list_apps(&self) -> HashMap<u32, Vec<AppRef>> {
-        block_on_timeout(ATSPI_TIMEOUT, self.list_apps_async()).unwrap_or_default()
+    pub fn list_apps(&self, pid: u32) -> Applications {
+        block_on_timeout(ATSPI_TIMEOUT, self.apps_for_pid(pid)).unwrap_or_default()
     }
 
-    async fn list_apps_async(&self) -> HashMap<u32, Vec<AppRef>> {
+    async fn apps_for_pid(&self, pid: u32) -> Applications {
+        let Some(deadline) = self.registration_deadline.filter(|t| *t > Instant::now()) else {
+            return self.list_apps_async().await;
+        };
+        // Toolkits join asynchronously after IsEnabled changes. Listen before
+        // enumerating so even a stationary pointer can hit the first control.
+        let changes = futures_lite::stream::iter(self.registration_changes().await)
+            .flatten()
+            .take_while(Result::is_ok)
+            .map(|_| ())
+            .chain(futures_lite::stream::pending());
+        wait_for_application(pid, deadline, changes, || self.list_apps_async()).await
+    }
+
+    async fn registration_changes(&self) -> zbus::Result<zbus::MessageStream> {
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(REGISTRY)?
+            .path(ROOT)?
+            .interface("org.a11y.atspi.Event.Object")?
+            .member("ChildrenChanged")?
+            .build();
+        zbus::MessageStream::for_match_rule(rule, &self.conn, None).await
+    }
+
+    async fn list_apps_async(&self) -> Applications {
         let mut apps = HashMap::new();
-        let Some(registry) = self
-            .accessible("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root")
-            .await
-        else {
+        let Some(registry) = self.accessible(REGISTRY, ROOT).await else {
             return apps;
         };
         let Ok(children) = registry.get_children().await else {
@@ -337,9 +408,74 @@ impl AtspiClient {
     }
 }
 
+/// Recent at-spi2-core activates toolkit bridges when an assistive client
+/// registers an event. Never write the session's accessibility preferences.
+async fn subscribe_if_inactive(
+    session: &zbus::Connection,
+    conn: &zbus::Connection,
+) -> zbus::Result<bool> {
+    let status = StatusProxy::builder(session)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    if status.is_enabled().await? {
+        return Ok(false);
+    }
+    let registry = RegistryProxy::new(conn).await?;
+    let event = "object:children-changed:add";
+    // The generated proxy describes the original one-argument API. Current
+    // registries also take a list of properties and an application filter.
+    let result: zbus::Result<()> = registry
+        .inner()
+        .call("RegisterEvent", &(event, Vec::<&str>::new(), ""))
+        .await;
+    match result {
+        Err(zbus::Error::MethodError(name, ..))
+            if name.as_str() == "org.freedesktop.DBus.Error.InvalidArgs" =>
+        {
+            registry.register_event(event).await?;
+        }
+        other => other?,
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registration_waits_for_the_target_pid_and_ignores_other_apps() {
+        let mut scans = 0;
+        let apps = futures_lite::future::block_on(wait_for_application(
+            3,
+            Instant::now() + Duration::from_secs(1),
+            futures_lite::stream::iter([(), (), ()]),
+            async || {
+                scans += 1;
+                Applications::from([(scans, Vec::new())])
+            },
+        ));
+        assert_eq!(scans, 3);
+        assert!(apps.contains_key(&3));
+    }
+
+    #[test]
+    fn registration_deadline_rescans_once_without_a_signal() {
+        let mut scans = 0;
+        let apps = futures_lite::future::block_on(wait_for_application(
+            5,
+            Instant::now() + Duration::from_millis(10),
+            futures_lite::stream::pending(),
+            async || {
+                scans += 1;
+                Applications::from([(7, Vec::new())])
+            },
+        ));
+        assert_eq!(scans, 2);
+        assert!(!apps.contains_key(&5));
+        assert!(apps.contains_key(&7));
+    }
 
     #[test]
     fn window_coordinates_follow_the_accessible_frame_at_fractional_scale() {

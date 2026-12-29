@@ -66,30 +66,21 @@ impl LinuxDetectorEngine {
         point: iris_element::PointI,
         policy: &DetectionPolicy,
     ) -> Vec<RectI> {
-        if self.atspi.is_none() {
+        if self.atspi.as_ref().is_none_or(AtspiClient::is_closed) {
+            self.atspi_apps.clear();
             self.atspi = AtspiClient::connect();
         }
         let Some(client) = self.atspi.as_ref() else {
             return Vec::new();
         };
-        if let Some(apps) = self.atspi_apps.get(&top.pid) {
-            for app in apps {
-                let candidates = client
-                    .collect_candidates(app, top, point, &self.monitors, policy)
-                    .unwrap_or_default();
-                if !candidates.is_empty() {
-                    return candidates;
-                }
-            }
-            return Vec::new();
+        // Applications can join the accessibility bus after the snapshot.
+        if !self.atspi_apps.contains_key(&top.pid) {
+            self.atspi_apps.extend(client.list_apps(top.pid));
         }
-        // The application may have started after the snapshot rebuild.
-        let apps = client.list_apps();
-        let Some(matching) = apps.get(&top.pid).cloned() else {
+        let Some(matching) = self.atspi_apps.get(&top.pid) else {
             return Vec::new();
         };
-        self.atspi_apps.extend(apps);
-        for app in &matching {
+        for app in matching {
             let candidates = client
                 .collect_candidates(app, top, point, &self.monitors, policy)
                 .unwrap_or_default();
