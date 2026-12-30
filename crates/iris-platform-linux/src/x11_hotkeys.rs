@@ -213,10 +213,24 @@ fn listen(
                 }
                 Event::KeyRelease(event) => released = Some((event.detail, event.time)),
                 Event::MappingNotify(event) if event.request != Mapping::POINTER => {
-                    for &(code, mask) in active.keys() {
-                        conn.ungrab_key(code, root, mask.into())?;
+                    let affects_grabs = if event.request == Mapping::KEYBOARD {
+                        let start = u32::from(event.first_keycode);
+                        let end = start.saturating_add(u32::from(event.count.max(1)));
+                        let keyboard = Keyboard::read(&conn)?;
+                        active
+                            .keys()
+                            .map(|&(code, _)| code)
+                            .chain(keyboard.modifiers.iter().copied())
+                            .any(|code| code != 0 && (start..end).contains(&u32::from(code)))
+                    } else {
+                        true
+                    };
+                    if affects_grabs {
+                        for &(code, mask) in active.keys() {
+                            conn.ungrab_key(code, root, mask.into())?;
+                        }
+                        active = register(&conn, root, settings)?;
                     }
-                    active = register(&conn, root, settings)?;
                 }
                 _ => {}
             }
