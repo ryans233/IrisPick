@@ -41,6 +41,7 @@ members = [
     "crates/iris-render-api",
     "crates/iris-render-wgpu",
     "crates/iris-ui",
+    "crates/iris-update",
     "apps/irispick",
 ]
 

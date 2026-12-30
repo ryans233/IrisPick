@@ -35,3 +35,4 @@ dispatch2 = "0.3"
 libc = "0.2"
 global-hotkey = "0.10"
 objc2-application-services = "0.3.2"
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter"] }

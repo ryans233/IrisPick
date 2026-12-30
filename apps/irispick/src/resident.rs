@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iris_config::RuntimeSettings;
-use iris_config::update::{UpdateStatus, UpdateStore};
 use iris_core::color::ColorState;
 use iris_core::frame::{CapturedFrame, MonitorInfo};
 use iris_core::pin::{PinImage, decode_image_bytes, pin_image_padding_px};
@@ -19,6 +18,7 @@ use iris_render::{
 };
 use iris_ui::overlay::{OverlayAction, OverlaySession};
 use iris_ui::pin::{PinSource, PinUi};
+use iris_update::{UpdateStatus, UpdateStore};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;

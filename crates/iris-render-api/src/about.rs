@@ -6,13 +6,13 @@
 use std::time::Duration;
 
 use egui::{Align, Color32, Context, Layout, RichText, TextureHandle, TextureOptions, Ui};
-use iris_config::update::{UpdateStatus, UpdateStore};
 use iris_core::pin::decode_image_bytes;
+use iris_update::{UpdateStatus, UpdateStore};
 
 use crate::simple_window::SimpleUi;
 
 /// Logical size of the about window.
-pub const ABOUT_WINDOW_SIZE: (u32, u32) = (440, 400);
+pub const ABOUT_WINDOW_SIZE: (u32, u32) = (440, 420);
 
 const APP_NAME: &str = "IrisPick";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -81,9 +81,13 @@ impl SimpleUi for AboutUi {
         let icon = self.icon_texture(ctx);
         let mut close = false;
         let update = &mut self.update;
-        let status = update.as_ref().map(|update| update.state.status());
-        let checking = matches!(status, Some(UpdateStatus::Checking));
-        let available = update.as_ref().and_then(|update| update.state.available());
+        let snapshot = update
+            .as_ref()
+            .map(|update| update.state.snapshot())
+            .unwrap_or_default();
+        let status = &snapshot.status;
+        let checking = matches!(status, UpdateStatus::Checking);
+        let available = snapshot.available;
         let output =
             ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default()
@@ -109,7 +113,9 @@ impl SimpleUi for AboutUi {
                             let version_text =
                                 iris_i18n::tf("Version {version}", &[("version", APP_VERSION)]);
                             match &available {
-                                Some((version, url)) => {
+                                Some(release) => {
+                                    let version = &release.version;
+                                    let url = &release.url;
                                     let link_label = iris_i18n::t("New version available");
                                     let font = egui::FontId::proportional(12.0);
                                     let version_width = ui
@@ -133,7 +139,7 @@ impl SimpleUi for AboutUi {
                                             );
                                             ui.hyperlink_to(
                                                 RichText::new(link_label).size(12.0).color(ACCENT),
-                                                url,
+                                                url.clone(),
                                             )
                                             .on_hover_text(format!(
                                                 "{} · v{version}",
@@ -173,8 +179,8 @@ impl SimpleUi for AboutUi {
                                     (update.check)();
                                     ui.ctx().request_repaint();
                                 } else {
-                                    match &status {
-                                        Some(UpdateStatus::UpToDate { latest, .. }) => {
+                                    match status {
+                                        UpdateStatus::UpToDate { latest, .. } => {
                                             ui.label(
                                                 RichText::new(iris_i18n::tf(
                                                     "Up to date (v{version})",
@@ -184,7 +190,7 @@ impl SimpleUi for AboutUi {
                                                 .color(MUTED),
                                             );
                                         }
-                                        Some(UpdateStatus::Failed { message }) => {
+                                        UpdateStatus::Failed { message } => {
                                             ui.label(
                                                 RichText::new(iris_i18n::t("Update check failed"))
                                                     .size(11.0)

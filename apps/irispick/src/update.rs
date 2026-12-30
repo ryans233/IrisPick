@@ -2,11 +2,10 @@
 
 use std::time::Duration;
 
-use iris_config::update::{
-    LATEST_RELEASE_API_URL, UpdateStatus, UpdateStore, release_status_from_json,
-};
+use iris_update::{LATEST_RELEASE_API_URL, UpdateStatus, UpdateStore, release_status_from_json};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_RESPONSE_BYTES: u64 = 256 * 1024;
 
 /// Fetch the latest stable GitHub release and compare it with this build.
 fn check_latest() -> Result<UpdateStatus, String> {
@@ -24,6 +23,8 @@ fn check_latest() -> Result<UpdateStatus, String> {
         .call()
         .map_err(|err| err.to_string())?
         .body_mut()
+        .with_config()
+        .limit(MAX_RESPONSE_BYTES)
         .read_to_string()
         .map_err(|err| err.to_string())?;
     release_status_from_json(&body, env!("CARGO_PKG_VERSION"))

@@ -13,7 +13,6 @@ pub mod settings;
 pub mod settings_file;
 pub mod shot_shortcuts;
 pub mod tool_defaults;
-pub mod update;
 
 pub use diagnostics::{CapabilityItem, CapabilityState, SystemAction, SystemDiagnostics};
 pub use hotkeys::{
@@ -28,7 +27,6 @@ pub use settings_file::{
 };
 pub use shot_shortcuts::{ShotShortcutId, ShotShortcuts};
 pub use tool_defaults::ToolDefaults;
-pub use update::{UpdateStatus, UpdateStore, is_newer, release_status_from_json};
 
 /// Which platform-specific settings cards a settings window should expose.
 ///

@@ -10,6 +10,7 @@ with an optional wgpu/DX12 backend. macOS uses wgpu/Metal and Linux uses wgpu/Vu
 | --- | --- | --- |
 | `iris-core` | colour and tone map, geometry, frame contracts, annotation model, mask rasterization, `CompositeOp`/`MaskBlend`, image export | none |
 | `iris-config` | runtime settings, hotkeys, save policy and path helpers | none |
+| `iris-update` | update-check contracts: semantic version comparison, GitHub release parsing and shared update state | none |
 | `iris-element` | element-detection traits, async host, compatibility lists, rectangle geometry | none |
 | `iris-ocr` | platform-independent PP-OCRv6 small detector/recognizer, worker service and result contracts | none (CPU only) |
 | `iris-i18n` | interface language resolution, English source catalog and per-language translation tables | none |

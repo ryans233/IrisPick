@@ -37,13 +37,25 @@ pub enum UpdateStatus {
     },
 }
 
+/// Latest known available release, kept visible while a recheck runs or
+/// fails so a transient network error does not hide the release link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvailableRelease {
+    pub version: String,
+    pub url: String,
+}
+
+/// Consistent view of the updater state for the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UpdateSnapshot {
+    pub status: UpdateStatus,
+    pub available: Option<AvailableRelease>,
+}
+
 /// Cloneable handle shared between the background checker and the UI.
 #[derive(Debug, Clone, Default)]
 pub struct UpdateStore {
-    status: Arc<Mutex<UpdateStatus>>,
-    /// Last known available release, kept visible while a recheck runs or
-    /// fails so a transient network error does not hide the release link.
-    available: Arc<Mutex<Option<(String, String)>>>,
+    state: Arc<Mutex<UpdateSnapshot>>,
 }
 
 impl UpdateStore {
@@ -51,55 +63,43 @@ impl UpdateStore {
         Self::default()
     }
 
-    pub fn status(&self) -> UpdateStatus {
-        self.status
+    /// Read status and release link together under one lock.
+    pub fn snapshot(&self) -> UpdateSnapshot {
+        self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
     }
 
     pub fn set(&self, status: UpdateStatus) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match &status {
             UpdateStatus::Available { version, url, .. } => {
-                *self
-                    .available
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                    Some((version.clone(), url.clone()));
+                state.available = Some(AvailableRelease {
+                    version: version.clone(),
+                    url: url.clone(),
+                });
             }
-            UpdateStatus::UpToDate { .. } => {
-                *self
-                    .available
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-            }
+            UpdateStatus::UpToDate { .. } => state.available = None,
             _ => {}
         }
-        *self
-            .status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = status;
-    }
-
-    /// Latest known available release as `(version, release_url)`.
-    pub fn available(&self) -> Option<(String, String)> {
-        self.available
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        state.status = status;
     }
 
     /// Mark a check as running unless another one is already in flight.
     /// Returns `true` only for the caller that should spawn the check.
     pub fn begin_check(&self) -> bool {
-        let mut status = self
-            .status
+        let mut state = self
+            .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if matches!(*status, UpdateStatus::Checking) {
+        if matches!(state.status, UpdateStatus::Checking) {
             return false;
         }
-        *status = UpdateStatus::Checking;
+        state.status = UpdateStatus::Checking;
         true
     }
 }
@@ -322,9 +322,9 @@ mod tests {
     #[test]
     fn store_allows_only_one_in_flight_check() {
         let store = UpdateStore::new();
-        assert_eq!(store.status(), UpdateStatus::Idle);
+        assert_eq!(store.snapshot().status, UpdateStatus::Idle);
         assert!(store.begin_check());
-        assert_eq!(store.status(), UpdateStatus::Checking);
+        assert_eq!(store.snapshot().status, UpdateStatus::Checking);
         assert!(!store.begin_check());
         store.set(UpdateStatus::Failed {
             message: "offline".into(),
@@ -341,22 +341,21 @@ mod tests {
             url: "https://example.test/release".into(),
         };
         store.set(available.clone());
-        assert_eq!(
-            store.available(),
-            Some(("1.2.0".into(), "https://example.test/release".into()))
-        );
+        let expected = AvailableRelease {
+            version: "1.2.0".into(),
+            url: "https://example.test/release".into(),
+        };
+        assert_eq!(store.snapshot().available, Some(expected.clone()));
         assert!(store.begin_check());
+        assert_eq!(store.snapshot().available, Some(expected.clone()));
         store.set(UpdateStatus::Failed {
             message: "offline".into(),
         });
-        assert_eq!(
-            store.available(),
-            Some(("1.2.0".into(), "https://example.test/release".into()))
-        );
+        assert_eq!(store.snapshot().available, Some(expected));
         store.set(UpdateStatus::UpToDate {
             current: "1.2.0".into(),
             latest: "1.2.0".into(),
         });
-        assert!(store.available().is_none());
+        assert!(store.snapshot().available.is_none());
     }
 }

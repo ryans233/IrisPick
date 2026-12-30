@@ -15,13 +15,13 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use iris_config::{Hotkey, HotkeyAction, HotkeySettings};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, Bool};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusBarButton,
     NSStatusItem, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSData, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSData, NSError, NSObject, NSObjectProtocol, NSString};
 
 const TRAY_TEMPLATE_PNG: &[u8] = include_bytes!("../assets/tray-template@2x.png");
 
@@ -286,20 +286,38 @@ impl iris_platform::AppService for PlatformService {
         }
     }
 
-    #[allow(deprecated)]
     fn notify(&self, title: &str, body: &str) {
-        use objc2_foundation::{NSUserNotification, NSUserNotificationCenter};
+        use block2::RcBlock;
+        use objc2_user_notifications::{
+            UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationContent,
+            UNNotificationRequest, UNUserNotificationCenter,
+        };
 
         let title = title.to_string();
         let body = body.to_string();
         dispatch2::run_on_main(move |_| {
-            let title_ns = NSString::from_str(&title);
-            let body_ns = NSString::from_str(&body);
-            let notification = NSUserNotification::new();
-            notification.setTitle(Some(&title_ns));
-            notification.setInformativeText(Some(&body_ns));
-            let center = NSUserNotificationCenter::defaultUserNotificationCenter();
-            center.deliverNotification(&notification);
+            let center = UNUserNotificationCenter::currentNotificationCenter();
+            let deliver_center = center.clone();
+            let handler = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
+                if !granted.as_bool() {
+                    log::warn!("notification permission not granted");
+                    return;
+                }
+                let content = UNMutableNotificationContent::new();
+                content.setTitle(&NSString::from_str(&title));
+                content.setBody(&NSString::from_str(&body));
+                let content: Retained<UNNotificationContent> = content.into_super();
+                let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+                    &NSString::from_str("irispick-update"),
+                    &content,
+                    None,
+                );
+                deliver_center.addNotificationRequest_withCompletionHandler(&request, None);
+            });
+            center.requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert,
+                &handler,
+            );
         });
     }
 }
