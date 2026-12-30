@@ -77,6 +77,12 @@ through the OS notification (tray balloon on Windows, Notification Center on
 macOS, notification daemon over D-Bus on Linux). Disabling the setting skips
 only the startup check; the About window still checks when opened.
 
+This release check is the application's only runtime network request. It asks
+`api.github.com` for the public latest-release JSON with a standard
+`IrisPick/<version>` User-Agent and sends no screenshots, OCR text, clipboard
+content or telemetry. Set `IRISPICK_CHECK_UPDATES_ON_STARTUP=0` to skip the
+automatic startup request; opening About still performs a check.
+
 ### HDR page
 
 The HDR page exposes the full curve range: paper white 80–1000 nits, peak up

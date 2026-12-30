@@ -17,8 +17,10 @@ On Linux without a tray icon, use the [resident commands](linux.md#resident-comm
 **About** silently checks GitHub Releases when opened and adds a **New version
 available** link next to the version number when a newer release exists. When
 **Check for updates on startup** is enabled in settings, a newer release is
-also announced through the OS notification after startup; see
-[Settings](settings.md#updates).
+also announced through the OS notification after startup. This is the app's
+only runtime network request: it fetches release metadata only and sends no
+local content; `IRISPICK_CHECK_UPDATES_ON_STARTUP=0` skips the startup check.
+See [Settings](settings.md#updates).
 
 The three global hotkeys are editable in **Settings → Hotkeys**. Overlay
 shortcuts are separate and apply only while the overlay is focused; see
@@ -176,8 +178,8 @@ built-in preview scene and named presets. `IRISPICK_FORCE_SDR=1` forces the
 
 ## OCR and QR
 
-OCR runs locally with PP-OCRv6 small on ONNX Runtime (CPU). Nothing is
-uploaded and no account or network connection is required. Release packages
+OCR runs locally with PP-OCRv6 small on ONNX Runtime (CPU). OCR itself needs
+no account or network connection and nothing is uploaded. Release packages
 include the pinned models under `ocr/ppocrv6-small/`. Linux packages use
 `<prefix>/share/irispick/ocr/ppocrv6-small/`. Source builds fetch them with
 `python scripts/fetch-ocr-models.py`.

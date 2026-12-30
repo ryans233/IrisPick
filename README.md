@@ -37,9 +37,10 @@ and [compatible Wayland desktops](docs/linux.md#capture-and-color).
 
 ### Local OCR, directly on the screenshot
 
-OCR runs entirely on your machine using a local PP-OCRv6 model. No account or
-network connection is needed, and the models are included in the release
-downloads.
+OCR runs entirely on your machine using a local PP-OCRv6 model. OCR itself
+needs no account or network connection, and the models are included in the
+release downloads. IrisPick's only runtime network use is the GitHub release
+check for app updates.
 
 After recognition, blue boxes appear over the recognized lines in the
 screenshot. Drag to select characters, double-click to select a word, or
