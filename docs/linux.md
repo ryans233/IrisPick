@@ -186,7 +186,8 @@ again in Settings to retry. Dismissing the prompt or encountering a setup
 error leaves the preference unchanged. GNOME on X11 uses the X11 window list.
 
 Install `zenity` for confirmation dialogs when running an archive or a local
-build. A text pin longer than 2,048 characters needs explicit approval.
+build. By default, a text pin longer than 2,048 characters needs explicit
+approval; **Settings → Pin → Confirm long text** can disable that prompt.
 
 ## Pins and clipboard
 
@@ -243,7 +244,8 @@ pixel differences.
 | Last capture | `Bgra8Srgb (SDR)` uses the delivered colors. `Rgba16FloatScRgb (HDR)` enables the live curve. |
 | GPU zero-copy | Successful Vulkan import confirms the actual transfer path, independent of HDR. A pending import is unconfirmed. |
 
-**Verified combinations.** GNOME Wayland supplied HDR frames over PipeWire.
+**Manual test observations.** The following are desktop observations, not
+automated or CI coverage. GNOME Wayland supplied HDR frames over PipeWire.
 On Fedora 45 with KWin 6.8.4, the display reported HDR while ScreenCast
 offered only 8-bit BGRx and BGRA. Non-linear DMA-BUF import worked for those
 SDR frames. On a virtual KWin SDR output, GPU and CPU captures of a static
@@ -265,9 +267,12 @@ Download `IrisPick-v<version>-linux-x86_64` or
 [GitHub Releases](https://github.com/ryans233/IrisPick/releases/latest).
 Use the `.deb` or `.rpm` for your architecture and distribution, or extract
 the `.tar.gz` and run `./install-linux.sh` from its top-level directory for a
-user installation. All three include the OCR models. The archive uses the
-system libraries listed in [Building](building.md#linux-packages). For a user
-installation, include `~/.local/bin` in your shell's `PATH`.
+user installation. All three include the OCR models. The archive requires the
+same runtime libraries as the native packages; see the dependency lists in
+[packaging/linux/irispick.spec](../packaging/linux/irispick.spec) and
+[packaging/aur/irispick/PKGBUILD](../packaging/aur/irispick/PKGBUILD). See
+[Building](building.md#linux-packages) for packaging and release-check details.
+For a user installation, include `~/.local/bin` in your shell's `PATH`.
 
 ### Flatpak
 
@@ -371,8 +376,8 @@ makepkg -si
 systemctl --user enable --now irispick.service
 ```
 
-Or build the [VCS package](../packaging/aur/irispick-git/PKGBUILD) from the
-checkout:
+Or build the [VCS package](../packaging/aur/irispick-git/PKGBUILD), which
+clones the upstream Git repository:
 
 ```sh
 cd packaging/aur/irispick-git

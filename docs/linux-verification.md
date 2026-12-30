@@ -48,6 +48,7 @@ cargo check -p irispick --no-default-features
 cargo test -p iris-platform-linux --lib -- --ignored
 
 # X11 clipboard ownership after overlay cleanup
+unset WAYLAND_DISPLAY WAYLAND_SOCKET
 runtime=$(mktemp -d)
 XDG_RUNTIME_DIR="$runtime" IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1 \
   dbus-run-session -- xvfb-run -a \
