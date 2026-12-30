@@ -21,6 +21,18 @@ fn clipboard_outlives_capture_backend() {
             .unwrap()
             .owner
     };
+    // X11 processes requests from separate connections asynchronously, so the
+    // ownership claim can become visible after the setter's flush returns.
+    let wait_for_owner = || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let current = owner();
+            if current != x11rb::NONE || std::time::Instant::now() >= deadline {
+                return current;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
     let service = iris_platform_linux::platform().unwrap();
     // A resident uses a process-owned selection. Closing the last overlay can
     // drop every reference to the platform when the park duration is zero.
@@ -30,7 +42,7 @@ fn clipboard_outlives_capture_backend() {
         iris_platform_linux::PlatformService::start(|_| {}, Default::default()).unwrap();
     let text = "IrisPick selection test";
     service.clipboard.copy_text(text).unwrap();
-    let active = owner();
+    let active = wait_for_owner();
     assert_ne!(active, x11rb::NONE);
     drop(service);
     assert_eq!(owner(), active);

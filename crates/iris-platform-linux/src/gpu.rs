@@ -92,18 +92,6 @@ pub(crate) fn pipewire_texture(
     (wrap_payload(payload, format).without_recapture(), rx)
 }
 
-/// Wrap an exported DMA-BUF fd and its single-plane layout into an
-/// OS-independent [`SharedTexture`].
-pub fn wrap_dmabuf_shared_texture(
-    fd: OwnedFd,
-    drm_modifier: u64,
-    stride: u64,
-    offset: u64,
-    format: FrameFormat,
-) -> SharedTexture {
-    wrap_direct(fd, drm_modifier, stride, offset, format, false)
-}
-
 fn wrap_direct(
     fd: OwnedFd,
     drm_modifier: u64,

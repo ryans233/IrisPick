@@ -160,6 +160,7 @@ pub struct PinUi {
     topmost: bool,
     passthrough: bool,
     close_requested: bool,
+    ignore_next_escape: bool,
     menu_open: bool,
     menu_pos: Pos2,
     menu_rect: Option<Rect>,
@@ -234,6 +235,7 @@ impl PinUi {
             topmost: true,
             passthrough: false,
             close_requested: false,
+            ignore_next_escape: false,
             menu_open: false,
             menu_pos: pos2(12.0, 12.0),
             menu_rect: None,
@@ -580,6 +582,10 @@ impl PinUi {
     }
 
     fn handle_native_key(&mut self, window: &Window, key: &Key) {
+        if matches!(key, Key::Named(NamedKey::Escape)) && self.ignore_next_escape {
+            self.ignore_next_escape = false;
+            return;
+        }
         if self.locked {
             return;
         }
@@ -827,6 +833,9 @@ impl PinUi {
                     self.menu_pos = end;
                 }
                 PinMenuResult::Cancelled => {}
+                PinMenuResult::CancelledByEscape => {
+                    self.ignore_next_escape = true;
+                }
             }
         }
         self.select_rect = None;
@@ -1319,6 +1328,7 @@ impl SimpleUi for PinUi {
         self.base_ready = false;
         self.opacity_dirty = true;
         self.menu_open = false;
+        self.ignore_next_escape = false;
         self.menu_rect = None;
         self.bar_grip = None;
         self.bar_region = None;

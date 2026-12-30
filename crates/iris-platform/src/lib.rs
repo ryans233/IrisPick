@@ -148,6 +148,9 @@ impl PinMenuAction {
 pub enum PinMenuResult {
     Unsupported,
     Cancelled,
+    /// The menu consumed an Escape key press that the owner window may also
+    /// observe; the owner should ignore that duplicate Escape.
+    CancelledByEscape,
     Selected(PinMenuAction),
 }
 

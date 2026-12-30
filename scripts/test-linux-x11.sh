@@ -6,6 +6,22 @@ source "$(dirname "$0")/linux-test-helpers.sh"
 unset WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK NIRI_SOCKET HYPRLAND_INSTANCE_SIGNATURE
 unset IRISPICK_DISABLE_GLOBAL_SHORTCUTS IRISPICK_CONFIG_DIR
 
+# xdotool search exits on BadWindow if a window disappears while it walks the
+# tree; retry transient failures until the window is present.
+find_visible() {
+    local name=$1 deadline=$((SECONDS + ${2:-15})) result
+    while (( SECONDS < deadline )); do
+        if result=$(xdotool search --onlyvisible --name "$name" 2>/dev/null) &&
+            [[ -n $result ]]; then
+            printf '%s\n' "$result"
+            return
+        fi
+        sleep .05
+    done
+    echo "window not visible: $name" >&2
+    return 1
+}
+
 # Run a second X server under the first resident's runtime directory. A pin
 # requested here must reach this display even when both residents are active.
 if [[ ${2:-} == --second-display ]]; then
@@ -16,7 +32,7 @@ if [[ ${2:-} == --second-display ]]; then
     trap 'kill "$resident_pid" 2>/dev/null || true' EXIT
     wait_for_status "$socket" 'IRISPICK_DISABLE_GLOBAL_SHORTCUTS'
     timeout 10s "$binary" --pin-text 'Second display'
-    timeout 15s xdotool search --sync --onlyvisible --name '^Text pin$'
+    find_visible '^Text pin$' 15 >/dev/null
     send_command "$socket" quit
     wait "$resident_pid"
     trap - EXIT
@@ -26,6 +42,13 @@ fi
 
 work=$(mktemp -d)
 export XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/config"
+f8=$(xmodmap -pke | awk '$4 == "F8" { print $2; exit }')
+[[ -n $f8 ]]
+# xdotool's ctrl+shift+F8 adds Alt from the XKB VT-switch level. Hold the
+# modifiers and send the F8 keycode directly so the event state is exact.
+press_ctrl_shift_f8() {
+    xdotool keydown Control_L keydown Shift_L key "$f8" keyup Control_L keyup Shift_L
+}
 export XDG_CURRENT_DESKTOP=Openbox XDG_SESSION_TYPE=x11
 cleanup() {
     for pid in "${resident_pid:-}" "${other_pid:-}" "${client_pid:-}" "$wm_pid"; do
@@ -59,9 +82,15 @@ xsetroot -solid '#0000ff'
 wait_for_pixel 640 360 blue
 
 wait_for_unmap() {
-    for _ in {1..100}; do
-        if ! xdotool search --onlyvisible --name "$1"; then return; fi
-        sleep .1
+    local misses=0 deadline=$((SECONDS + 15))
+    while (( SECONDS < deadline )); do
+        if xdotool search --onlyvisible --name "$1" >/dev/null 2>&1; then
+            misses=0
+        else
+            misses=$((misses + 1))
+            if (( misses >= 2 )); then return; fi
+        fi
+        sleep .05
     done
     echo "window still visible: $1" >&2
     exit 1
@@ -100,9 +129,10 @@ XDG_RUNTIME_DIR="$work/other" IRISPICK_HOTKEY_PIN=Ctrl+Shift+F6 IRISPICK_HOTKEY_
     timeout 60s "$binary" --daemon &
 other_pid=$!
 wait_for_status "$other_socket" 'X11 GrabKey 2/3'
-xdotool key Caps_Lock Num_Lock ctrl+shift+F8
+xdotool key Caps_Lock Num_Lock
+press_ctrl_shift_f8
 wait_for_status "$socket" 'X11 GetImage'
-timeout 20s xdotool search --sync --onlyvisible --name '^IrisPick Overlay$'
+find_visible '^IrisPick Overlay$' 20 >/dev/null
 xdotool key Escape Caps_Lock Num_Lock
 wait_for_unmap '^IrisPick Overlay$'
 send_command "$other_socket" quit
@@ -117,7 +147,7 @@ timeout 120s "$binary" --daemon &
 resident_pid=$!
 wait_for_status "$socket" 'X11 GrabKey 3/3'
 pin_red_image "$work/red.bmp"
-pin=$(timeout 15s xdotool search --sync --onlyvisible --name '^Pin$')
+pin=$(find_visible '^Pin$' 15)
 timeout 5s xdotool windowactivate --sync "$pin"
 wait_for_pixel 640 360 red
 xdotool key 6
@@ -126,14 +156,14 @@ send_command "$socket" toggle-pins
 wait_for_unmap '^Pin$'
 wait_for_pixel 640 360 blue
 send_command "$socket" toggle-pins
-pin=$(timeout 15s xdotool search --sync --onlyvisible --name '^Pin$')
+pin=$(find_visible '^Pin$' 15)
 wait_for_pixel 640 360 cyan
 
 # The popup is larger than this pin. Cancel twice, then click its Close row.
 menu_title='^IrisPick Pin Menu$'
 open_menu() {
     xdotool mousemove --window "$pin" 60 50 click 3
-    menu=$(timeout 5s xdotool search --sync --onlyvisible --name "$menu_title")
+    menu=$(find_visible "$menu_title" 5)
 }
 open_menu
 xdotool key Escape
@@ -147,8 +177,8 @@ xdotool mousemove --window "$menu" 30 "$((height - 18))" click 1
 wait_for_unmap "$menu_title"
 wait_for_unmap '^Pin$'
 wait_for_pixel 640 360 blue
-xdotool key ctrl+shift+F8
-timeout 20s xdotool search --sync --onlyvisible --name '^IrisPick Overlay$'
+press_ctrl_shift_f8
+find_visible '^IrisPick Overlay$' 20 >/dev/null
 xdotool key Escape
 wait_for_unmap '^IrisPick Overlay$'
 send_command "$socket" quit
