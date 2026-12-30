@@ -168,8 +168,10 @@ modules:
         install -Dm644 ocr-models/rec.onnx "$ocr_dir/rec.onnx"
         install -Dm644 crates/iris-ocr/assets/ppocrv6_small_dict.txt "$ocr_dir/dict.txt"
         install -Dm644 crates/iris-ocr/assets/PaddleOCR-LICENSE.txt "$ocr_dir/PaddleOCR-LICENSE.txt"
-        install -Dm644 LICENSE CREDIT.md crates/iris-fonts/assets/LICENSE-tabler-icons.txt \
-            /app/share/licenses/irispick/
+        install -Dm644 LICENSE /app/share/licenses/irispick/LICENSE
+        install -Dm644 CREDIT.md /app/share/licenses/irispick/CREDIT.md
+        install -Dm644 crates/iris-fonts/assets/LICENSE-tabler-icons.txt \
+            /app/share/licenses/irispick/LICENSE-tabler-icons.txt
     sources:
       - cargo-sources.json
       - type: dir
