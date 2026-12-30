@@ -63,13 +63,22 @@ impl Keyboard {
         self.first.checked_add(index.try_into().ok()?)
     }
 
+    fn symbols_for(&self, code: Keycode) -> Option<&[Keysym]> {
+        let index = usize::from(code.checked_sub(self.first)?);
+        let start = index.checked_mul(self.columns)?;
+        self.symbols.get(start..start + self.columns)
+    }
+
     fn mask(&self, sym: Keysym) -> Option<u16> {
-        let code = self.code(sym)?;
-        let index = self
-            .modifiers
-            .chunks_exact(self.modifiers.len() / 8)
-            .position(|row| row.contains(&code))?;
-        Some(1 << index)
+        let stride = self.modifiers.len() / 8;
+        self.modifiers
+            .chunks_exact(stride)
+            .position(|row| {
+                row.iter()
+                    .filter(|&&code| code != 0)
+                    .any(|&code| self.symbols_for(code).is_some_and(|s| s.contains(&sym)))
+            })
+            .map(|index| 1u16 << index)
     }
 
     fn combinations(&self, binding: &Hotkey) -> Option<(Keycode, Vec<u16>)> {
@@ -184,6 +193,29 @@ fn register(conn: &RustConnection, root: Window, settings: &HotkeySettings) -> R
     Ok(active)
 }
 
+fn bindings_unchanged(keyboard: &Keyboard, settings: &HotkeySettings, active: &Bindings) -> bool {
+    for (action, binding) in settings.entries() {
+        if !binding.is_bound() {
+            continue;
+        }
+        let actual: Vec<(Keycode, u16)> = active
+            .iter()
+            .filter_map(|(&key, &bound)| (bound == action).then_some(key))
+            .collect();
+        if actual.is_empty() {
+            continue;
+        }
+        let Some((code, masks)) = keyboard.combinations(binding) else {
+            return false;
+        };
+        if actual.len() != masks.len() || masks.iter().any(|&mask| !actual.contains(&(code, mask)))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 fn listen(
     callback: &dyn Fn(AppEvent),
     settings: &HotkeySettings,
@@ -213,19 +245,8 @@ fn listen(
                 }
                 Event::KeyRelease(event) => released = Some((event.detail, event.time)),
                 Event::MappingNotify(event) if event.request != Mapping::POINTER => {
-                    let affects_grabs = if event.request == Mapping::KEYBOARD {
-                        let start = u32::from(event.first_keycode);
-                        let end = start.saturating_add(u32::from(event.count.max(1)));
-                        let keyboard = Keyboard::read(&conn)?;
-                        active
-                            .keys()
-                            .map(|&(code, _)| code)
-                            .chain(keyboard.modifiers.iter().copied())
-                            .any(|code| code != 0 && (start..end).contains(&u32::from(code)))
-                    } else {
-                        true
-                    };
-                    if affects_grabs {
+                    let keyboard = Keyboard::read(&conn)?;
+                    if !bindings_unchanged(&keyboard, settings, &active) {
                         for &(code, mask) in active.keys() {
                             conn.ungrab_key(code, root, mask.into())?;
                         }
