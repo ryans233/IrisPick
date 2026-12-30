@@ -1,0 +1,3 @@
+# Local files and build artifacts from source branches
+.DS_Store
+target/
