@@ -26,6 +26,13 @@ fi
 
 work=$(mktemp -d)
 export XDG_RUNTIME_DIR="$work" XDG_CONFIG_HOME="$work/config"
+f8=$(xmodmap -pke | awk '$4 == "F8" { print $2; exit }')
+[[ -n $f8 ]]
+# xdotool's ctrl+shift+F8 adds Alt from the XKB VT-switch level. Hold the
+# modifiers and send the F8 keycode directly so the event state is exact.
+press_ctrl_shift_f8() {
+    xdotool keydown Control_L keydown Shift_L key "$f8" keyup Control_L keyup Shift_L
+}
 export XDG_CURRENT_DESKTOP=Openbox XDG_SESSION_TYPE=x11
 cleanup() {
     for pid in "${resident_pid:-}" "${other_pid:-}" "${client_pid:-}" "$wm_pid"; do
@@ -100,7 +107,8 @@ XDG_RUNTIME_DIR="$work/other" IRISPICK_HOTKEY_PIN=Ctrl+Shift+F6 IRISPICK_HOTKEY_
     timeout 60s "$binary" --daemon &
 other_pid=$!
 wait_for_status "$other_socket" 'X11 GrabKey 2/3'
-xdotool key Caps_Lock Num_Lock ctrl+shift+F8
+xdotool key Caps_Lock Num_Lock
+press_ctrl_shift_f8
 wait_for_status "$socket" 'X11 GetImage'
 timeout 20s xdotool search --sync --onlyvisible --name '^IrisPick Overlay$'
 xdotool key Escape Caps_Lock Num_Lock
@@ -147,7 +155,7 @@ xdotool mousemove --window "$menu" 30 "$((height - 18))" click 1
 wait_for_unmap "$menu_title"
 wait_for_unmap '^Pin$'
 wait_for_pixel 640 360 blue
-xdotool key ctrl+shift+F8
+press_ctrl_shift_f8
 timeout 20s xdotool search --sync --onlyvisible --name '^IrisPick Overlay$'
 xdotool key Escape
 wait_for_unmap '^IrisPick Overlay$'
