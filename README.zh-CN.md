@@ -50,6 +50,7 @@ OCR 完全在你的设备上运行，使用本地 PP-OCRv6 模型。OCR 本身�
 - [构建](docs/building.md)：源码构建、发布打包、macOS 签名与权限
 - [架构](docs/architecture.md)：模块边界、渲染器、HDR 管线、热缓存与 OCR 内部实现
 - [诊断](docs/diagnostics.md)：命令行探测、日志与后端对比
+- [更新日志](CHANGELOG.md)：版本变更历史
 - [Linux 功能支持矩阵（英文）](docs/linux.md#window-manager-support-matrix)和[安装指南](docs/linux.md#installation)
 - [致谢](CREDIT.md)：第三方组件
 

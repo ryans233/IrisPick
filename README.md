@@ -102,6 +102,7 @@ you do not need a Rust toolchain to use the release builds.
   pipeline, warm caching and OCR internals
 - [Diagnostics](docs/diagnostics.md): command-line probes, logs and backend
   comparisons
+- [Changelog](CHANGELOG.md): release history
 - [Linux support matrix](docs/linux.md#window-manager-support-matrix) and
   [installation guide](docs/linux.md#installation)
 - [Credits](CREDIT.md): third-party components

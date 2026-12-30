@@ -1863,7 +1863,7 @@ dependencies = [
 
 [[package]]
 name = "iris-config"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "iris-core",
  "iris-i18n",
@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "iris-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "cosmic-text",
  "half",
@@ -1890,7 +1890,7 @@ dependencies = [
 
 [[package]]
 name = "iris-d3d11"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -1905,7 +1905,7 @@ dependencies = [
 
 [[package]]
 name = "iris-element"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "iris-core",
  "iris-i18n",
@@ -1913,7 +1913,7 @@ dependencies = [
 
 [[package]]
 name = "iris-fonts"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "egui",
  "log",
@@ -1921,7 +1921,7 @@ dependencies = [
 
 [[package]]
 name = "iris-gpu-api"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "iris-core",
  "wgpu",
@@ -1929,11 +1929,11 @@ dependencies = [
 
 [[package]]
 name = "iris-i18n"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "iris-native"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "iris-config",
  "iris-core",
@@ -1950,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "iris-ocr"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "image",
  "iris-i18n",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "iris-platform"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "iris-core",
  "iris-element",
@@ -1973,7 +1973,7 @@ dependencies = [
 
 [[package]]
 name = "iris-platform-linux"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "arboard",
  "ash",
@@ -2016,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "iris-platform-mac"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "block2 0.6.2",
  "chrono",
@@ -2050,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "iris-platform-win"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "iris-config",
@@ -2069,7 +2069,7 @@ dependencies = [
 
 [[package]]
 name = "iris-render"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "iris-d3d11",
  "iris-gpu-api",
@@ -2079,7 +2079,7 @@ dependencies = [
 
 [[package]]
 name = "iris-render-api"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "egui",
  "iris-config",
@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "iris-render-wgpu"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2110,7 +2110,7 @@ dependencies = [
 
 [[package]]
 name = "iris-ui"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "egui",
  "iris-config",
@@ -2129,7 +2129,7 @@ dependencies = [
 
 [[package]]
 name = "iris-update"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "iris-i18n",
  "serde",
@@ -2138,7 +2138,7 @@ dependencies = [
 
 [[package]]
 name = "irispick"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",

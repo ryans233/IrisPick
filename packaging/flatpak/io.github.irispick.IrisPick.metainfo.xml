@@ -30,6 +30,18 @@
     <category>Graphics</category>
   </categories>
   <releases>
+    <release version="1.1.0" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Added Linux support for Wayland and X11, including HDR capture, window and element detection, global shortcuts and packaging.</li>
+          <li>Added GitHub release update checks with startup notifications and an inline Check for updates action in About.</li>
+          <li>Added a cross-platform System Diagnostics page with refresh and copy-to-clipboard.</li>
+          <li>Color picker formats are selected from checkboxes with output previews, including uppercase HEX variants.</li>
+          <li>Manual saves use one native dialog with format menus and typed-extension overrides.</li>
+          <li>SDR frames hide HDR tone-map controls and shortcuts; fixed pin pixel rounding, X11 hotkey grabs and macOS selection resize issues.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-25">
       <description>
         <p>Initial release.</p>
