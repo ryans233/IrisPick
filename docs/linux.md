@@ -299,11 +299,12 @@ at login writes `~/.config/autostart/irispick.desktop`; the manifest grants
 access to the autostart and user GNOME extension directories. Inside Flatpak
 the GNOME extension is installed only for the current user (the `pkexec`
 fallback is unavailable), and KWin/AT-SPI/tray integration depends on the
-D-Bus names allowed by the manifest. The tray name is fixed to
-`org.kde.StatusNotifierItem-2-1`; another Flatpak tray app using the same
-sandbox PID can conflict with it, while resident commands and IPC keep
-working. Desktop, portal, tray and GNOME-extension checks still follow the
-[verification matrix](linux-verification.md).
+D-Bus names allowed by the manifest. Update notifications use the session's
+`org.freedesktop.Notifications` service, which the manifest allows. The tray
+name is fixed to `org.kde.StatusNotifierItem-2-1`; another Flatpak tray app
+using the same sandbox PID can conflict with it, while resident commands and
+IPC keep working. Desktop, portal, tray and GNOME-extension checks still
+follow the [verification matrix](linux-verification.md).
 
 ### Start at login
 

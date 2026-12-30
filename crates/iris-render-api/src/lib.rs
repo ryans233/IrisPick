@@ -8,7 +8,7 @@ pub mod about;
 pub mod settings_ui;
 pub mod simple_window;
 
-pub use about::{ABOUT_WINDOW_SIZE, AboutUi};
+pub use about::{ABOUT_WINDOW_SIZE, AboutUi, AboutUpdate};
 pub use settings_ui::SettingsUi;
 pub use simple_window::{SimpleUi, SimpleWindow, SimpleWindowHost, SimpleWindowOptions};
 

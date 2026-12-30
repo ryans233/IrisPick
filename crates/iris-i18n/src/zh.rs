@@ -472,6 +472,14 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Windows / macOS / Linux · Local OCR · HDR screenshot",
         "Windows / macOS / Linux · 本地 OCR · HDR 截图",
     ),
+    ("Updates", "更新"),
+    ("New version available", "有新版本"),
+    ("View GitHub release", "查看 GitHub 发布页"),
+    ("IrisPick update available", "IrisPick 有可用更新"),
+    (
+        "Version {version} is available (you have {current}). Open About to view the release.",
+        "发现新版本 {version}（当前 {current}）。打开“关于”查看发布页。",
+    ),
     // ── Settings window chrome ──────────────────────────────────────────
     ("Interaction", "交互"),
     ("Output", "输出"),
@@ -511,8 +519,8 @@ pub const CATALOG: &[(&str, &str)] = &[
         "HDR 转 SDR 的映射曲线与预览。",
     ),
     (
-        "Render backend, keep-warm cache and element detection.",
-        "渲染后端、常驻缓存与元素探测。",
+        "Language, updates, render backend, keep-warm cache and element detection.",
+        "界面语言、更新、渲染后端、常驻缓存与元素探测。",
     ),
     (
         "Import, export and back up the complete settings.",
@@ -704,6 +712,15 @@ pub const CATALOG: &[(&str, &str)] = &[
     (
         "Applied through system startup items. On macOS, allow IrisPick in Login Items if prompted.",
         "点击「应用」后写入系统启动项；macOS 若提示请在登录项中允许。",
+    ),
+    (
+        "Check GitHub releases for a newer version.",
+        "检查 GitHub 上的新版本。",
+    ),
+    ("Check for updates on startup", "启动时检查更新"),
+    (
+        "When enabled, IrisPick checks GitHub after startup and notifies you when a newer version is available. Opening About also checks and links to the GitHub release.",
+        "开启后，IrisPick 会在启动后检查 GitHub，发现新版本时发送系统通知；打开“关于”页面时也会检查并给出 GitHub 发布页链接。",
     ),
     ("Render Backend", "渲染后端"),
     (
@@ -936,6 +953,19 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Launch at login is not supported on this platform.",
         "当前平台不支持开机启动",
     ),
+    (
+        "GitHub release is missing a tag name",
+        "GitHub 发布信息缺少版本标签",
+    ),
+    (
+        "Unrecognized release tag: {tag}",
+        "无法识别的发布标签：{tag}",
+    ),
+    (
+        "Invalid current version: {version}",
+        "当前版本号无效：{version}",
+    ),
+    ("Invalid release response: {err}", "发布信息响应无效：{err}"),
     (
         "This macOS version does not support login item registration (macOS 13+ required)",
         "当前 macOS 版本不支持登录项注册（需要 macOS 13+）",

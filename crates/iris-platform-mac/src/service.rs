@@ -285,6 +285,23 @@ impl iris_platform::AppService for PlatformService {
             ))));
         }
     }
+
+    #[allow(deprecated)]
+    fn notify(&self, title: &str, body: &str) {
+        use objc2_foundation::{NSUserNotification, NSUserNotificationCenter};
+
+        let title = title.to_string();
+        let body = body.to_string();
+        dispatch2::run_on_main(move |_| {
+            let title_ns = NSString::from_str(&title);
+            let body_ns = NSString::from_str(&body);
+            let notification = NSUserNotification::new();
+            notification.setTitle(Some(&title_ns));
+            notification.setInformativeText(Some(&body_ns));
+            let center = NSUserNotificationCenter::defaultUserNotificationCenter();
+            center.deliverNotification(&notification);
+        });
+    }
 }
 
 impl Drop for PlatformService {

@@ -14,6 +14,12 @@ On Linux without a tray icon, use the [resident commands](linux.md#resident-comm
 | **About** / **Quit** | tray menu | status menu | tray menu or `irispick --about` / `quit` over IPC |
 | Close the overlay | `Esc` | `Esc` | `Esc` |
 
+**About** silently checks GitHub Releases when opened and adds a **New version
+available** link next to the version number when a newer release exists. When
+**Check for updates on startup** is enabled in settings, a newer release is
+also announced through the OS notification after startup; see
+[Settings](settings.md#updates).
+
 The three global hotkeys are editable in **Settings → Hotkeys**. Overlay
 shortcuts are separate and apply only while the overlay is focused; see
 [Keyboard shortcuts](#keyboard-shortcuts) and [Settings](settings.md).

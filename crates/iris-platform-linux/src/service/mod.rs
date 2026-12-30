@@ -2,9 +2,11 @@
 //!
 //! - A lock and Unix command socket for each graphical display
 //! - `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` tray icon
+//! - `org.freedesktop.Notifications` desktop notifications
 //! - `org.freedesktop.portal.GlobalShortcuts` listener (degrades cleanly when
 //!   unavailable or declined)
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -27,6 +29,10 @@ use shortcuts::run_global_shortcuts;
 pub use ipc::{acquire_single_instance, activate_resident, ipc_path, signal_existing_instance};
 
 pub const APP_ID: &str = "io.github.irispick.IrisPick";
+
+const NOTIFICATIONS_SERVICE: &str = "org.freedesktop.Notifications";
+const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
+const NOTIFICATION_TIMEOUT_MS: i32 = 8000;
 
 type Callback = Arc<dyn Fn(AppEvent) + Send + Sync + 'static>;
 
@@ -227,6 +233,64 @@ impl AppService for PlatformService {
 
     fn refresh_language(&self) {
         let _ = self.tray_tx.try_send(TrayCommand::RefreshLanguage);
+    }
+
+    fn notify(&self, title: &str, body: &str) {
+        let title = title.to_string();
+        let body = body.to_string();
+        let spawned = std::thread::Builder::new()
+            .name("iris-notify-linux".into())
+            .spawn(move || {
+                futures_lite::future::block_on(send_notification(&title, &body));
+            });
+        if let Err(err) = spawned {
+            log::warn!("notification thread: {err}");
+        }
+    }
+}
+
+async fn send_notification(title: &str, body: &str) {
+    let conn = match zbus::Connection::session().await {
+        Ok(conn) => conn,
+        Err(err) => {
+            log::warn!("notification: session bus unavailable: {err}");
+            return;
+        }
+    };
+    let proxy = match zbus::Proxy::new(
+        &conn,
+        NOTIFICATIONS_SERVICE,
+        NOTIFICATIONS_PATH,
+        NOTIFICATIONS_SERVICE,
+    )
+    .await
+    {
+        Ok(proxy) => proxy,
+        Err(err) => {
+            log::warn!("notification: {NOTIFICATIONS_SERVICE} proxy failed: {err}");
+            return;
+        }
+    };
+    let actions: Vec<&str> = Vec::new();
+    let hints: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+    let reply: zbus::Result<u32> = proxy
+        .call(
+            "Notify",
+            &(
+                "IrisPick",
+                0u32,
+                APP_ID,
+                title,
+                body,
+                actions,
+                hints,
+                NOTIFICATION_TIMEOUT_MS,
+            ),
+        )
+        .await;
+    match reply {
+        Ok(id) => log::debug!("notification posted: id={id}"),
+        Err(err) => log::warn!("notification failed: {err}"),
     }
 }
 

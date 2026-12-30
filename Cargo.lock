@@ -2145,6 +2145,7 @@ dependencies = [
  "log",
  "rfd",
  "serde_json",
+ "ureq",
  "winit",
 ]
 
@@ -4584,6 +4585,7 @@ dependencies = [
  "ureq-proto",
  "utf8-zero",
  "webpki-roots",
+ "winreg",
 ]
 
 [[package]]

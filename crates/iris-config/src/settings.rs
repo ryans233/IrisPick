@@ -100,6 +100,10 @@ pub struct RuntimeSettings {
     /// settings apply callback writes this to the OS startup integration; the
     /// stored value only remembers the user's choice.
     pub launch_at_login: bool,
+    /// Check GitHub releases shortly after startup and notify when a newer
+    /// version is available. On by default; the About window can check
+    /// silently regardless of this setting.
+    pub check_updates_on_startup: bool,
     /// Enabled colour formats, in `Shift` cycle order (`None` = disabled).
     pub color_formats: [Option<ColorFormat>; 6],
     /// Save policy: manual/quick/auto save, templates and post-save actions.
@@ -140,6 +144,7 @@ impl Default for RuntimeSettings {
             show_shortcut_hints: true,
             shortcut_hints_close_asked: false,
             launch_at_login: false,
+            check_updates_on_startup: true,
             color_formats: [
                 Some(ColorFormat::Rgb),
                 Some(ColorFormat::HashHex),
@@ -248,6 +253,9 @@ impl RuntimeSettings {
             "IRISPICK_MAGNIFIER_HINTS" => self.magnifier_hints = truthy(value),
             "IRISPICK_SHOW_SHORTCUT_HINTS" => self.show_shortcut_hints = truthy(value),
             "IRISPICK_LAUNCH_AT_LOGIN" => self.launch_at_login = truthy(value),
+            "IRISPICK_CHECK_UPDATES_ON_STARTUP" => {
+                self.check_updates_on_startup = truthy(value);
+            }
             "IRISPICK_COLOR_FORMATS" => {
                 let mut next = [None; 6];
                 for (slot, name) in next.iter_mut().zip(value.split(',')) {
@@ -295,6 +303,7 @@ mod tests {
         assert!(!s.win_uia);
         assert!(s.linux_elements);
         assert!(!s.launch_at_login);
+        assert!(s.check_updates_on_startup);
         assert_eq!(s.language, LanguageSetting::System);
     }
 
@@ -410,6 +419,16 @@ mod tests {
         assert!(s.launch_at_login);
         s.apply("IRISPICK_LAUNCH_AT_LOGIN", "off");
         assert!(!s.launch_at_login);
+    }
+
+    #[test]
+    fn update_check_setting_defaults_on_and_parses_env() {
+        let mut s = RuntimeSettings::default();
+        assert!(s.check_updates_on_startup);
+        s.apply("IRISPICK_CHECK_UPDATES_ON_STARTUP", "0");
+        assert!(!s.check_updates_on_startup);
+        s.apply("IRISPICK_CHECK_UPDATES_ON_STARTUP", "1");
+        assert!(s.check_updates_on_startup);
     }
 }
 

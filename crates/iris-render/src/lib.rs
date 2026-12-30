@@ -6,8 +6,8 @@ use std::sync::Arc;
 use iris_gpu_api::SharedTextureImporter;
 
 pub use iris_render_api::{
-    ABOUT_WINDOW_SIZE, AboutUi, OverlayRenderer, RendererHost, RendererInit, SettingsUi, SimpleUi,
-    SimpleWindow, SimpleWindowHost, SimpleWindowOptions,
+    ABOUT_WINDOW_SIZE, AboutUi, AboutUpdate, OverlayRenderer, RendererHost, RendererInit,
+    SettingsUi, SimpleUi, SimpleWindow, SimpleWindowHost, SimpleWindowOptions,
 };
 #[cfg(feature = "wgpu-backend")]
 pub use iris_render_wgpu::{

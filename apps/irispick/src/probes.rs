@@ -6,9 +6,10 @@ use std::time::Instant;
 use anyhow::anyhow;
 use iris_config::HotkeySettings;
 use iris_config::RuntimeSettings;
+use iris_config::update::UpdateStore;
 use iris_core::frame::{CapturedFrame, MonitorInfo};
 use iris_core::geometry::RectI;
-use iris_render::{AboutUi, RendererKind, SimpleWindow, SimpleWindowHost};
+use iris_render::{AboutUi, AboutUpdate, RendererKind, SimpleWindow, SimpleWindowHost};
 use iris_ui::overlay::OverlaySession;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -123,10 +124,19 @@ impl ApplicationHandler for AboutProbe {
         if self.about.is_some() {
             return;
         }
+        let store = UpdateStore::new();
+        let check_store = store.clone();
+        let update = AboutUpdate {
+            state: store,
+            check: Box::new(move || {
+                let store = check_store.clone();
+                crate::update::spawn_check(store, |_| {});
+            }),
+        };
         match self.host.create(
             event_loop,
             about_window_options(event_loop),
-            Box::new(AboutUi::new()),
+            Box::new(AboutUi::new().with_update(update)),
         ) {
             Ok(about) => {
                 about.window().request_redraw();

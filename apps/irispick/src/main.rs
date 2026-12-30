@@ -21,6 +21,7 @@ use winit::window::{Window, WindowId};
 
 mod probes;
 mod resident;
+mod update;
 
 use probes::*;
 use resident::{StartupPin, run_resident};
@@ -223,7 +224,7 @@ fn log_effective_config(
     bench: Option<(u32, u64)>,
 ) {
     log::info!(
-        "config: renderer={:?} park_secs={} wgpu_keep_gpu={} d3d11_keep_gpu={} zero_copy={} win_uia={} linux_elements={} linux_atspi={} launch_at_login={} bench={:?} pin_opacity={} pin_passthrough_opacity={} pin_text_max_width={} pin_long_text_confirm={} hotkeys={}/{}/{}",
+        "config: renderer={:?} park_secs={} wgpu_keep_gpu={} d3d11_keep_gpu={} zero_copy={} win_uia={} linux_elements={} linux_atspi={} launch_at_login={} check_updates_on_startup={} bench={:?} pin_opacity={} pin_passthrough_opacity={} pin_text_max_width={} pin_long_text_confirm={} hotkeys={}/{}/{}",
         kind,
         settings.park_secs,
         settings.wgpu_keep_gpu,
@@ -233,6 +234,7 @@ fn log_effective_config(
         settings.linux_elements,
         settings.linux_atspi,
         settings.launch_at_login,
+        settings.check_updates_on_startup,
         bench,
         settings.pin_opacity,
         settings.pin_passthrough_opacity,

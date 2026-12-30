@@ -31,6 +31,7 @@ env_logger = { workspace = true }
 log = { workspace = true }
 rfd = { workspace = true }
 serde_json = { workspace = true }
+ureq = { workspace = true }
 
 [build-dependencies]
 embed-resource = { workspace = true }

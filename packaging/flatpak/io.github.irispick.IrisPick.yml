@@ -10,6 +10,8 @@ command: irispick
 finish-args:
   # Wayland/X11 capture, Vulkan rendering and portal dialogs.
   - --share=ipc
+  # Update notifications use the session's notification daemon.
+  - --talk-name=org.freedesktop.Notifications
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
