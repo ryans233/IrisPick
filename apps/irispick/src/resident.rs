@@ -231,7 +231,6 @@ pub(super) fn run_resident(
         window_host: iris_render::window_host(kind),
         synthetic_frame,
         settings,
-        update_store: UpdateStore::new(),
         startup_update_checked: false,
         warm_deadline: None,
         fx_prewarm_deadline: None,
@@ -383,8 +382,6 @@ struct Resident {
     synthetic_frame: bool,
     settings: RuntimeSettings,
     hotkeys: iris_config::HotkeySettings,
-    /// Shared result of the latest GitHub release check.
-    update_store: UpdateStore,
     /// The startup release check runs once even if `resumed` fires again.
     startup_update_checked: bool,
     /// Parked overlay is kept for fast follow-up screenshots, then released.
@@ -609,8 +606,8 @@ impl ApplicationHandler<UserEvent> for Resident {
                 {
                     service.notify(
                         iris_i18n::t("IrisPick update available"),
-                        &iris_i18n::tf(
-                            "Version {version} is available (you have {current}). Open About to view the release.",
+                        &                        iris_i18n::tf(
+                            "Version {version} is available (you have {current}). Open About and check for updates to view the release.",
                             &[("version", version), ("current", current)],
                         ),
                     );
@@ -1304,7 +1301,7 @@ impl Resident {
     }
 
     fn start_update_check(&self, notify: bool) {
-        let store = self.update_store.clone();
+        let store = UpdateStore::new();
         let proxy = self.proxy.clone();
         crate::update::spawn_check(store, move |status| {
             let _ = proxy.send_event(UserEvent::UpdateChecked { status, notify });
@@ -1316,10 +1313,13 @@ impl Resident {
             about.window().focus_window();
             return;
         }
-        let check_store = self.update_store.clone();
+        // Each About window starts idle: the startup check result stays out of
+        // the window until the user explicitly clicks Check for updates.
+        let store = UpdateStore::new();
+        let check_store = store.clone();
         let proxy = self.proxy.clone();
         let update = AboutUpdate {
-            state: self.update_store.clone(),
+            state: store,
             check: Box::new(move || {
                 let store = check_store.clone();
                 let proxy = proxy.clone();

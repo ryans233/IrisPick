@@ -488,8 +488,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Update check failed", "检查更新失败"),
     ("IrisPick update available", "IrisPick 有可用更新"),
     (
-        "Version {version} is available (you have {current}). Open About to view the release.",
-        "发现新版本 {version}（当前 {current}）。打开“关于”查看发布页。",
+        "Version {version} is available (you have {current}). Open About and check for updates to view the release.",
+        "发现新版本 {version}（当前 {current}）。打开“关于”并检查更新以查看发布页。",
     ),
     // ── Settings window chrome ──────────────────────────────────────────
     ("Interaction", "交互"),
