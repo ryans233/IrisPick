@@ -344,33 +344,61 @@ pub fn srgb_oetf(c: f32) -> f32 {
 /// App default HDR → SDR curve file inside the tone-map directory.
 pub const APP_TONEMAP_FILE: &str = "app.json";
 
-/// App-data root: `%APPDATA%\IrisPick` (or `IRISPICK_CONFIG_DIR`).
+/// App-data root:
+/// - `IRISPICK_CONFIG_DIR` when set and non-empty
+/// - `%APPDATA%\IrisPick` on Windows
+/// - `~/Library/Application Support/IrisPick` on macOS
+/// - `$XDG_CONFIG_HOME/irispick` (fallback `~/.config/irispick`) on Linux/other Unix
 ///
 /// The resolution lives here rather than in `iris-config::paths` because the
 /// tonemap persistence below cannot depend on the config crate;
 /// `iris_config::paths::app_data_dir` re-exposes this function.
 pub fn app_data_dir() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("IRISPICK_CONFIG_DIR") {
+    resolve_app_data_dir(
+        std::env::var_os("IRISPICK_CONFIG_DIR"),
+        std::env::var_os("APPDATA"),
+        std::env::var_os("XDG_CONFIG_HOME"),
+        home_env_dir(),
+    )
+}
+
+fn resolve_app_data_dir(
+    config_override: Option<std::ffi::OsString>,
+    appdata: Option<std::ffi::OsString>,
+    xdg_config_home: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(path) = config_override.filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(path));
     }
-    if let Some(path) = std::env::var_os("APPDATA") {
+    if let Some(path) = appdata.filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(path).join("IrisPick"));
     }
     #[cfg(windows)]
     {
+        let _ = (xdg_config_home, home);
         None
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        home_env_dir().map(|home| home.join("Library/Application Support/IrisPick"))
+        let _ = xdg_config_home;
+        home.map(|home| home.join("Library/Application Support/IrisPick"))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        if let Some(xdg) = xdg_config_home.filter(|p| !p.is_empty()) {
+            return Some(PathBuf::from(xdg).join("irispick"));
+        }
+        home.map(|home| home.join(".config").join("irispick"))
     }
 }
 
-#[cfg(not(windows))]
 fn home_env_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    home.map(PathBuf::from)
 }
 
 /// `%APPDATA%\IrisPick\tonemap` (or `<IRISPICK_CONFIG_DIR>\tonemap`).
@@ -394,6 +422,10 @@ pub fn ensure_app_tonemap(color: &ColorState) -> Result<PathBuf, String> {
 pub fn ensure_app_tonemap_file(path: &std::path::Path, color: &ColorState) -> Result<bool, String> {
     if path.exists() {
         return Ok(false);
+    }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| path_error("Create {path}: {err}", parent, e))?;
     }
     let settings = ToneMapSettings::for_frame(color);
     write_tone_map_file(path, &settings, Some(&settings))?;
@@ -924,6 +956,10 @@ mod tests {
         assert_eq!(loaded.paper_white_nits, 200.0);
         assert_eq!(loaded.peak_nits, 900.0);
         assert_eq!(loaded.exposure, 1.1);
+        // A fresh nested directory is created automatically.
+        let nested = dir.join("nested").join("dir").join("app.json");
+        assert!(ensure_app_tonemap_file(&nested, &hdr).unwrap());
+        assert!(nested.is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1007,5 +1043,49 @@ mod tests {
         assert_eq!(sanitized.shoulder, 0.05);
         assert_eq!(sanitized.toe, 1.0);
         assert_eq!(sanitized.contrast, -1.0);
+    }
+
+    #[test]
+    fn app_data_dir_respects_override_and_platform_defaults() {
+        let override_dir = resolve_app_data_dir(
+            Some("/custom/irispick".into()),
+            Some("/appdata".into()),
+            Some("/xdg".into()),
+            Some(PathBuf::from("/home/alice")),
+        );
+        assert_eq!(override_dir, Some(PathBuf::from("/custom/irispick")));
+
+        let appdata_dir = resolve_app_data_dir(
+            None,
+            Some("/appdata".into()),
+            Some("/xdg".into()),
+            Some(PathBuf::from("/home/alice")),
+        );
+        assert_eq!(
+            appdata_dir,
+            Some(PathBuf::from("/appdata").join("IrisPick"))
+        );
+
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            let xdg_dir = resolve_app_data_dir(
+                None,
+                None,
+                Some("/xdg".into()),
+                Some(PathBuf::from("/home/alice")),
+            );
+            assert_eq!(xdg_dir, Some(PathBuf::from("/xdg/irispick")));
+
+            let fallback_dir = resolve_app_data_dir(
+                None,
+                None,
+                Some("".into()),
+                Some(PathBuf::from("/home/alice")),
+            );
+            assert_eq!(
+                fallback_dir,
+                Some(PathBuf::from("/home/alice/.config/irispick"))
+            );
+        }
     }
 }

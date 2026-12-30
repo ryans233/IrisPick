@@ -467,7 +467,7 @@ fn expand_variable(spec: &str, ctx: &SaveContext) -> Result<String, String> {
             if cfg!(target_os = "macos") {
                 "mac"
             } else {
-                "windows"
+                std::env::consts::OS
             }
             .into(),
             false,
@@ -780,14 +780,12 @@ mod tests {
         assert_eq!(expand("%process!%", &ctx()).unwrap(), "Editor");
         assert_eq!(expand("%process!#3%", &ctx()).unwrap(), "Edi");
         assert_eq!(expand("%width%x%height%", &ctx()).unwrap(), "1600x900");
-        assert_eq!(
-            expand("%os%", &ctx()).unwrap(),
-            if cfg!(target_os = "macos") {
-                "mac"
-            } else {
-                "windows"
-            }
-        );
+        #[cfg(target_os = "linux")]
+        assert_eq!(expand("%os%", &ctx()).unwrap(), "linux");
+        #[cfg(target_os = "macos")]
+        assert_eq!(expand("%os%", &ctx()).unwrap(), "mac");
+        #[cfg(windows)]
+        assert_eq!(expand("%os%", &ctx()).unwrap(), "windows");
         assert_eq!(expand("%timestampS%", &ctx()).unwrap(), "1763296625");
         assert_eq!(expand("%timestampMS%", &ctx()).unwrap(), "1763296625000");
         assert!(expand("%missing%", &ctx()).is_err());

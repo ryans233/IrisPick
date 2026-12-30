@@ -2,7 +2,7 @@
 
 IrisPick is a Rust workspace with shared canvas/UI/state code and per-platform
 capture, clipboard, window and service adapters. Windows uses D3D11 by default
-with an optional wgpu/DX12 backend; macOS uses wgpu/Metal.
+with an optional wgpu/DX12 backend. macOS uses wgpu/Metal and Linux uses wgpu/Vulkan.
 
 ## Crates
 
@@ -13,18 +13,26 @@ with an optional wgpu/DX12 backend; macOS uses wgpu/Metal.
 | `iris-element` | element-detection traits, async host, compatibility lists, rectangle geometry | none |
 | `iris-ocr` | platform-independent PP-OCRv6 small detector/recognizer, worker service and result contracts | none (CPU only) |
 | `iris-i18n` | interface language resolution, English source catalog and per-language translation tables | none |
-| `iris-platform` | `Capture`, `Clipboard`, `WindowOps`, `AppService` and `Platform` seams | none |
+| `iris-platform` | `Capture`, `Clipboard`, `WindowOps`, `AppService`, `Platform` and element-setup result seams | none |
 | `iris-platform-win` | WGC/DXGI capture, shared-texture import, clipboard, DWM/DPI/taskbar, tray and element detection | Windows only |
 | `iris-platform-mac` | ScreenCaptureKit capture, IOSurface/Metal import, NSPasteboard, AppKit window hooks, status item/hotkey and element detection | macOS only |
+| `iris-platform-linux` | Wayland and X11 capture, DMA-BUF import, window/AT-SPI detection, GNOME helper extension and setup flow, clipboard ownership, tray, global shortcuts, pin rules/menus, resident IPC and startup integration | Linux only |
 | `iris-gpu-api` | `SharedTextureImporter` seam between platform importers and the wgpu renderer | none |
 | `iris-fonts` | CJK system-font discovery and embedded toolbar icon-font subset | `cfg` only |
 | `iris-render-api` | `OverlayRenderer`, `RendererHost`, `RendererInit`, `SimpleUi`/`SimpleWindowHost`, shared About/settings UI | none |
 | `iris-render-wgpu` | wgpu canvas, WGSL shaders, egui HUD, simple-window host, warm adapter/device host | none (wgpu) |
 | `iris-d3d11` | D3D11 device and DXGI swapchain, HLSL shaders, overlay and simple-window renderers | Windows only |
 | `iris-render` | backend selection facade: `RendererKind`, `host()`, `window_host()`, diagnostic re-exports | Windows dependency only |
-| `iris-native` | target-specific composition root: `Platform`, importer, `ocr_service()`, tray, cursor and detector | `cfg` only |
+| `iris-native` | target-specific composition root: `Platform`, importer, `ocr_service()`, tray, cursor and detector, resolved element preferences, settings platform cards, element-setup selection and simple-window attributes | `cfg` only |
 | `iris-ui` | screenshot overlay state machine, annotations, OCR result UI and selectable text layer, pins | none |
 | `apps/irispick` | CLI, entry point, resident lifecycle, tray events, probes and pin windows | uses `iris-native` / `iris-render` |
+
+`none` means no OS or GPU backend dependency. A few legacy `cfg` branches
+remain for user-facing conventions: app-data path resolution and macOS key
+labels in `iris-core` and `iris-config`, macOS chord/Option labels in `iris-ui`
+and `iris-render-api`, and macOS activation/backend branches in the app. New
+platform behavior belongs in the platform crates or capability seams rather
+than adding more target checks to shared crates.
 
 ## Dependency rules
 
@@ -40,12 +48,39 @@ with an optional wgpu/DX12 backend; macOS uses wgpu/Metal.
   `iris-ui` or the app.
 - `CompositeOp`, `MaskBlend` and `CanvasInfo` have one definition in
   `iris-core::render`; both backends consume them.
-- Platform-specific code belongs in `iris-platform-win` / `iris-platform-mac`
+- Platform-specific code belongs in `iris-platform-win`, `iris-platform-mac` or `iris-platform-linux`
   (or backend crates for GPU work). `iris-native` is the only target selection
   point; do not add OS branches inside `iris-ui`.
+- Shared UI consumes platform-resolved capabilities rather than target checks:
+  `iris-native::element_preferences` maps settings to
+  `iris_element::ElementPreferences`, `iris_config::SettingsPlatform` (from
+  `iris-native::settings_platform()`) gates platform-specific settings cards,
+  and `SimpleWindowOptions::platform_attributes` applies platform window
+  attributes.
 - OCR lives only in `iris-ocr`; platform crates do not contain OCR engines.
 - Probe and diagnostic entry points must be self-contained and exit on their
   own. Probes that need desktop content are the documented exception.
+
+## Linux adapter layout
+
+- `capture/`: `mod.rs` owns the capture worker, backend routing and
+  `finish_capture`; `buffers.rs` holds shared-memory/DMA-BUF helpers and pixel
+  conversion; `wayland_direct.rs` implements ext-image-copy-capture and
+  wlr-screencopy; `kwin.rs` implements KWin ScreenShot2 and QImage conversion;
+  `portal.rs` handles ScreenCast/PipeWire negotiation and portal screenshots.
+- `wm/`: `mod.rs` detects the compositor and reads the global cursor; `pins.rs`
+  applies compositor pin rules and placement; `kwin.rs` owns the KWin D-Bus
+  scripting bridge; `diagnostics.rs` assembles session capabilities.
+- `service/`: `mod.rs` owns `PlatformService` and runtime status; `ipc.rs` owns
+  the per-display lock, Unix socket and command framing; `shortcuts.rs` owns
+  XDG GlobalShortcuts, GNOME stored bindings and portal retry logic.
+- `element_setup.rs` owns the GNOME consent prompt, preference persistence and
+  helper-extension setup outcome used by element detection.
+- `compositor_ipc.rs` is the single client for Niri, Hyprland and Sway socket
+  discovery and request framing, shared by `wm`, `display` and `ui_detect`.
+- `lib.rs` re-exports the small cross-crate surface (`platform`, `importer`,
+  `init_process`, diagnostics, element setup, resident service, window
+  attributes and startup); adapter modules stay private to the crate.
 
 ## Rendering and window seams
 
@@ -58,8 +93,7 @@ with an optional wgpu/DX12 backend; macOS uses wgpu/Metal.
   (default on) retains it for 5 minutes after park expiry; expired devices are
   recreated lazily. The device is kept because it avoids repeated device
   creation on repeat screenshots.
-- **wgpu (macOS and Windows `--win-backend wgpu`)**: DX12 on Windows, Metal on
-  macOS. The host caches adapter/device per monitor; `wgpu_keep_gpu` (default
+- **wgpu** uses Vulkan on Linux, Metal on macOS and DX12 on Windows. The host caches adapter/device per monitor; `wgpu_keep_gpu` (default
   on) retains the device/queue for 5 minutes after park expiry, otherwise only
   the adapter is cached for 60 seconds. Device loss recreates the overlay.
 - Overlay windows report the capture monitor, window handle and adapter LUID
@@ -74,11 +108,25 @@ through `SimpleWindowHost`:
   `SimpleWindowOptions` for title, size, resizability and Esc behavior.
 - One `SimpleWindowHost` is retained per process, but its device is separate
   from the overlay renderer's device.
-- Pins are borderless top-most tool windows: create hidden, apply
-  `WindowOps::prepare_floating_window`, prime one frame, show, then call
-  `WindowOps::floating_window_shown`. All native properties go through
-  `WindowOps`; do not write `#[cfg(windows)]` window styling in `iris-ui`.
+- Pins use hidden borderless windows. Apply native styles, prime a frame
+  when supported, show the window and call `WindowOps::pin_window_shown`.
+  Its default implementation forwards to `floating_window_shown`. Each map
+  supplies the pin's physical rectangle. Wayland uses the center to choose
+  the output and projects the origin through that output, including when the
+  border crosses a display boundary. KWin applies a complete frame rectangle
+  and reports the result through the scripting bridge. Before hiding pins,
+  `WindowOps::pin_window_positions` snapshots their current positions on KWin.
+  Wayland hides a pin by dropping the native window and retaining its UI.
+  Restoring it recreates the window through the same host and invalidates
+  textures tied to the old egui context. Image pins disable dithering and
+  absorb small size differences in the border to preserve 1:1 sampling.
 - A new window must not directly import a GPU backend.
+
+`SimpleWindowOptions::platform_attributes` carries the platform creation hook
+(`iris_render_api::PlatformWindowAttributes`). The app supplies
+`iris_native::window_attributes`, which applies Wayland's `app_id` through
+`iris-platform-linux::apply_attributes`; every window host invokes the hook
+without target-specific branches.
 
 Overlay dialogs and panels must use `iris-ui::overlay_window` (foreground
 order). The preview layer is a raw foreground layer; every frame must call
@@ -101,12 +149,49 @@ annotations, swapchain, egui, clipboard and exported images — is 8-bit sRGB.
   Metal without a CPU readback. HDR capture is Apple Silicon only; Intel Macs
   use SDR. On an HDR display, one-shot `SCScreenshotManager` is used; the SDR
   fast path uses `CGDisplayCreateImageForRect`.
+- **Linux** uses physical SDR pixels from X11 or direct Wayland protocols.
+  Vulkan import requires a compatible explicit single-plane DMA-BUF modifier.
+  Direct XR24 imports use an UNORM view to preserve RGB bytes and replace the
+  padding channel with opaque alpha on the GPU.
+  Direct capture and output discovery bound their Wayland sync waits. A
+  windowed process borrows winit's connection for an inherited Wayland
+  descriptor. Headless probes consume the descriptor once and reuse it.
+  The resident runs interactive capture off the event thread, with one
+  request in flight. It prepares the overlay on the monitor identified by
+  the frame. Each ScreenCast request closes its session after capture.
+  On Plasma, automatic capture prefers ScreenCast for GPU import and on
+  HDR displays, including forced SDR, to keep the compositor's color
+  conversion consistent. CPU capture on SDR displays tries KWin ScreenShot2
+  first. Cancelled or denied requests end without another prompt.
+- On named Wayland connections, KWin output devices are matched to
+  `wl_output` by connector name. The HDR switch and the color description
+  determine display metadata. A display with HDR enabled can have an
+  unspecified capture encoding. In that case the PipeWire consumer offers
+  PQ and SDR together. Both PQ transfer and BT.2020 primaries are mandatory
+  properties on the 10-bit offer so an untagged stream cannot inherit them
+  from the filter. The negotiated mode determines tone mapping and remains
+  fixed during a retry after a failed import.
+- With zero-copy enabled, PipeWire offers explicit single-plane DRM modifiers
+  by pixel format, including linear. The capture worker queries Vulkan physical
+  devices before the overlay starts and verifies the chosen non-linear layout
+  on the renderer device. A pending SPA choice must be fixed before import.
+  Unsupported offers can retry with linear buffers before falling back to SDR.
+  The GPU converts PQ/BT.2020 `xBGR_210LE` to linear FP16 scRGB for the
+  existing tone-map pass, or `RGBx`, `RGBA`, `BGRx` and `BGRA` to opaque BGRA8.
+  The renderer owns the resulting texture. IrisPick holds the PipeWire buffer
+  until the GPU finishes reading it. On import failure the CPU can convert
+  the same linear frame. For non-linear data the worker opens a fresh remote
+  on the same authorized node and requests a CPU-readable frame in the same
+  color mode and dimensions. The shared handle disallows a new capture session
+  if that fallback fails.
 - `IRISPICK_FORCE_SDR=1` forces the SDR path. Capture falls back from FP16 to
   BGRA8 when the FP16 path is unavailable and logs the fallback explicitly.
 - A single tone-map pass (`tonemap.wgsl` on wgpu, `tonemap_ps.hlsl` followed by
   canvas composition on D3D11) converts scRGB to `Bgra8UnormSrgb`. The scRGB
   source is retained only while the overlay is open so the curve panel can
-  re-map live. The first overlay paint may read back the tone-mapped frame to
+  re-map live. The overlay uses the uploaded frame's `CanvasInfo.hdr` to gate
+  the curve button, panel, shortcuts and hints on each capture. The first
+  overlay paint may read back the tone-mapped frame to
   cover the window until the surface presents; capture/import otherwise stay
   zero-copy.
 
@@ -144,7 +229,9 @@ the first screenshot. On close the overlay parks and stays reusable:
 - On macOS the resident prefetches `SCShareableContent` on the capture worker,
   describes only the monitor under the cursor on the hotkey path, and builds a
   throwaway renderer against a hidden anchor window so the first screenshot
-  hits the host's cached adapter/device. Bench/probe modes skip these warm-up
+  hits the host's cached adapter/device. Platforms without
+  `WindowOps::supports_hidden_windows()` (Wayland) skip the helper window so
+  no taskbar/dock entry remains resident. Bench/probe modes skip these warm-up
   paths.
 
 The D3D11 overlay swapchain uses the BitBlt model
@@ -194,17 +281,51 @@ contains the menu rectangle table and top-level window filter pipeline.
 - **macOS**: `CGWindowListCopyWindowInfo` snapshot, then `AXUIElement` tree
   descent for hit tests and wheel parent/child navigation. Requires
   Accessibility permission.
+- **Linux** uses EWMH or QueryTree on X11. On Wayland, window snapshots come
+  from Niri, Hyprland, Sway, KWin or the GNOME Shell extension. The platform
+  maps output-local logical coordinates into a shared physical pixel layout.
+  A spanning window has a hit rectangle on each visible output. Each copy
+  keeps the full projected client origin for window-relative AT-SPI extents.
+  KWin snapshots traverse `stackingOrder` from top to bottom and filter by
+  desktop, activity and visibility. When a toolkit reports a local frame,
+  AT-SPI queries use window coordinates. The closest match to the accessible
+  frame size selects the client or buffer origin for client-drawn shadows.
+  The Linux element preference gates detection. The first control query
+  opens a dedicated AT-SPI connection. If accessibility is inactive, the
+  worker registers for additions to the application tree and briefly waits
+  for the target process to join. Leaving control mode, making a selection or
+  parking the overlay releases the connection through
+  `UiElementDetector::release_controls()`; queued hits cannot reopen it before
+  the next configure, even when the resident backend or pins keep the detector
+  alive. GNOME Wayland extension setup requires consent and leaves the shell's
+  global extension switch unchanged.
 - Coordinates are physical screen pixels with exclusive right/bottom edges.
-  Detection only previews an element until the user clicks to confirm it.
+Detection only previews an element until the user clicks to confirm it.
+
+`DetectorConfig` is platform-neutral (`only_window`, `enabled`, `refine`,
+`excluded`). The composition root resolves `RuntimeSettings` into
+`iris_element::ElementPreferences` through `iris-native::element_preferences`;
+`iris-ui` applies only those flags and never checks the target OS.
+`UiElementDetector::release_controls()` makes queued requests window-only and
+lets the backend drop accessibility refinement resources; the next `configure`
+restores control mode. GNOME extension confirmation, preference persistence and
+helper installation live in `iris-platform-linux::element_setup` (reached
+through the thin `iris-native::configure_element_detection` /
+`ensure_element_setup` selectors); the app only reacts to
+`iris_platform::ElementSetupResult` and never owns platform prompt strings.
+Platform-specific settings cards are gated by `iris_config::SettingsPlatform`
+from `iris-native::settings_platform()`, so the platform-specific element cards
+in shared settings UI have no OS branches.
 
 ## OCR
 
-Both platforms use the same local `iris-ocr` engine: PP-OCRv6 small detector
+All platforms use the same local `iris-ocr` engine: PP-OCRv6 small detector
 and recognizer with ONNX Runtime (`ort`, CPU, statically linked). Weights are
 fetched by `scripts/fetch-ocr-models.py` and verified against
 `crates/iris-ocr/models.lock.json`; they are not committed to Git. Packaged
-builds ship them under `ocr/ppocrv6-small/` next to `irispick.exe` or in
-`IrisPick.app/Contents/Resources/ocr/ppocrv6-small`.
+builds ship them under `ocr/ppocrv6-small/` next to `irispick.exe`, in
+`IrisPick.app/Contents/Resources/ocr/ppocrv6-small` or in
+`<prefix>/share/irispick/ocr/ppocrv6-small` on Linux.
 
 Result contracts are `OcrDocument { width, height, lines }` →
 `OcrLine { text, quad, confidence, chars }` →
@@ -237,4 +358,11 @@ committed `.cso` bytecode, so editing a `.hlsl` requires regenerating its
 `shader_freshness` test recompiles with `fxc` and byte-compares the result.
 
 wgpu shaders are WGSL files under `crates/iris-render-wgpu/` and are embedded
-by the renderer.
+by the renderer. The Linux DMA-BUF normalizer also embeds
+`crates/iris-platform-linux/src/gpu/normalize.wgsl`. Its PQ LUT is shared with
+the CPU conversion (`pipewire_capture::PQ_LUT`), and its BT.2020 to BT.709
+matrix and FP16 rounding must stay in sync with `convert_hdr_chunk`. The
+ignored GPU parity tests in `crates/iris-platform-linux/src/gpu/tests.rs`
+compare both outputs; run
+`cargo test -p iris-platform-linux --lib -- --ignored` on a Vulkan system with
+DMA-BUF import support.

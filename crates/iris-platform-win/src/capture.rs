@@ -50,6 +50,15 @@ use windows::core::{Interface, PCWSTR, factory};
 /// that never closes frames would freeze every later capture on old pixels.
 const TICK: Duration = Duration::from_millis(16);
 
+static WGC_SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Whether Windows Graphics Capture is supported on this system. Probed once
+/// per process: `IsSupported` can block on later threads once a session has
+/// been torn down.
+pub fn wgc_supported() -> bool {
+    *WGC_SUPPORTED.get_or_init(|| GraphicsCaptureSession::IsSupported().unwrap_or(false))
+}
+
 pub use iris_platform::CaptureError;
 
 pub struct CaptureRequest {
@@ -255,11 +264,7 @@ fn worker(rx: Receiver<Job>) {
     }
     log::debug!("RoInitialize done");
 
-    // `IsSupported` can block on later threads once a capture session has been
-    // torn down, so probe it exactly once per process.
-    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let supported =
-        *SUPPORTED.get_or_init(|| GraphicsCaptureSession::IsSupported().unwrap_or(false));
+    let supported = wgc_supported();
     log::debug!("WGC supported={supported}");
 
     let factory = unsafe { CreateDXGIFactory1::<IDXGIFactory6>() }

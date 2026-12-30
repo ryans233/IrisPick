@@ -6,12 +6,12 @@ startup-only override layer and are never written back to disk.
 
 ## Where settings live
 
-| Item | Windows | macOS |
-| --- | --- | --- |
-| App-data directory | `%APPDATA%\IrisPick` | `~/Library/Application Support/IrisPick` |
-| Portable settings | `settings.json` | `settings.json` |
-| App HDR curve | `tonemap\app.json` | `tonemap/app.json` |
-| HDR presets | `tonemap\*.json` | `tonemap/*.json` |
+| Item | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| App-data directory | `%APPDATA%\IrisPick` | `~/Library/Application Support/IrisPick` | `$XDG_CONFIG_HOME/irispick` (default `~/.config/irispick`) |
+| Portable settings | `settings.json` | `settings.json` | `settings.json` |
+| App HDR curve | `tonemap\app.json` | `tonemap/app.json` | `tonemap/app.json` |
+| HDR presets | `tonemap\*.json` | `tonemap/*.json` | `tonemap/*.json` |
 
 Set `IRISPICK_CONFIG_DIR` to move the whole app-data directory.
 
@@ -28,23 +28,27 @@ logged; the previous/default value stays in effect.
 
 ## Settings window
 
-Open **Settings** from the tray/status menu. The window groups pages into
-three sections:
+Open **Settings** from the tray/status menu. On Linux without a tray icon,
+run [`irispick --settings`](linux.md#resident-commands).
+The window groups pages into three sections.
 
 | Section | Pages |
 | --- | --- |
 | Capture | **Hotkeys** (global + overlay shortcuts), **Screenshot** (color picker, magnifier, shortcut hint card), **Annotations** (per-tool starting styles), **Pin** (opacity, text width) |
 | Output | **Save** (templates, formats, auto save), **HDR** (curve, presets, preview scene) |
-| System | **Advanced** (language, launch at login, render backend, keep-warm cache, element detection), **Manage** (JSON document import/export, settings file) |
+| System | **Advanced** (language, launch at login, render backend, keep-warm cache, element detection), **Diagnostics** (capabilities and permissions), **Manage** (JSON document import/export, settings file) |
 
 Behavior:
 
 - Changes are staged until **Apply**. Closing with unapplied changes asks
   whether to keep editing, discard or apply.
 - **Apply** writes `settings.json`, writes the current curve to
-  `tonemap/app.json`, applies OS launch-at-login, and pushes settings to the
-  overlay/pins. Render-backend and global-hotkey changes take effect after
+  `tonemap/app.json`, updates launch-at-login if changed, and applies the new
+  settings to the active overlay and future pins. Render-backend and global-hotkey changes take effect after
   restarting the app.
+- On Linux, **Launch at login** uses the installed `irispick.service` when a
+  systemd user manager is running. Otherwise it manages the XDG autostart
+  entry `$XDG_CONFIG_HOME/autostart/irispick.desktop`.
 - Every page except **Manage** has a per-page **Restore Defaults** button with
   one-click undo before Apply.
 - Inline validation rejects invalid templates, colour formats and duplicate
@@ -61,8 +65,9 @@ shoulder softness 0.05–2.0, toe −0.5–1.0 and contrast −1.0–1.0. It als
 a CPU-reference preview scene and manages named presets in the `tonemap`
 directory. `app.json` is the default curve and cannot be deleted.
 
-The overlay curve panel (`H`) edits the same values with compact ranges; see
-[Usage](usage.md#hdr-and-the-tone-curve).
+The [overlay curve panel](usage.md#hdr-and-the-tone-curve) (`H`) edits the
+same values with compact ranges on HDR frames. The Settings preview and
+presets remain available on SDR desktops.
 
 ## Runtime settings and environment variables
 
@@ -91,11 +96,13 @@ Boolean variables use the same `truthy` rule: `""`, `0`, `false`, `no` and
 
 | Setting | Env | Default | Notes |
 | --- | --- | --- | --- |
-| `park_secs` | `IRISPICK_PARK_SECS` | `30` | Seconds a hidden overlay (and capture session/device) stays warm; `0` drops everything immediately; 0–3600. After 3 s the swapchain, egui target and 4K textures are trimmed |
+| `park_secs` | `IRISPICK_PARK_SECS` | `30` | Seconds to keep resources warm, 0–3600. Hidden overlays release large textures after 3 s. Linux closes the overlay window immediately and can reuse the GPU device |
 | `wgpu_keep_gpu` | `IRISPICK_WGPU_KEEP_GPU` | on | wgpu only: retain device/queue for 5 min after park expiry; off keeps only the adapter for 60 s |
 | `d3d11_keep_gpu` | `IRISPICK_D3D11_KEEP_GPU` | on | D3D11 only: retain the render device for 5 min after park expiry |
 | `zero_copy` | `IRISPICK_ZERO_COPY` | on | Capture through a shared texture instead of CPU readback when available |
 | `win_uia` | `IRISPICK_WIN_UIA` | off | Windows only: refine elements with UIA in addition to MSAA |
+| `linux_elements` | `IRISPICK_LINUX_ELEMENTS` | on | Detect windows via X11 or supported Wayland compositor interfaces. GNOME Wayland needs the [IrisPick Shell extension](linux.md#window-and-control-detection) |
+| `linux_atspi` | `IRISPICK_LINUX_ATSPI` | off | On Linux, refine window rectangles with AT-SPI controls. `Shift+Tab` toggles this per capture. Window-only detection leaves system accessibility settings unchanged |
 
 `wgpu_keep_gpu` and `d3d11_keep_gpu` are backend-specific; the other backend
 ignores them. Idle device cost depends on the driver; disabling them trades a
@@ -122,14 +129,18 @@ have no environment-variable overrides.
 ## Global hotkeys
 
 Global hotkeys are separate from overlay shortcuts and are registered with the
-OS. They accept the letters, digits and function keys supported by the native
-hotkey API (Windows F1–F24; macOS F1–F2) with generic modifiers.
+OS. They accept letters, digits and F1–F12 with generic modifiers.
 
-| Setting | Env | Windows default | macOS default |
-| --- | --- | --- | --- |
-| `hotkey_screenshot` | `IRISPICK_HOTKEY_SCREENSHOT` | `F1` | `Option+Shift+1` |
-| `hotkey_pin` | `IRISPICK_HOTKEY_PIN` | `Ctrl+2` | `Option+Shift+2` |
-| `hotkey_restore` | `IRISPICK_HOTKEY_RESTORE` | `Ctrl+3` | `Option+Shift+3` |
+| Setting | Env | Windows default | macOS default | Linux default |
+| --- | --- | --- | --- | --- |
+| `hotkey_screenshot` | `IRISPICK_HOTKEY_SCREENSHOT` | `F1` | `Option+Shift+1` | `Alt+Shift+1` |
+| `hotkey_pin` | `IRISPICK_HOTKEY_PIN` | `Ctrl+2` | `Option+Shift+2` | `Alt+Shift+2` |
+| `hotkey_restore` | `IRISPICK_HOTKEY_RESTORE` | `Ctrl+3` | `Option+Shift+3` | `Alt+Shift+3` |
+
+On Linux, IrisPick registers hotkeys with X11 `GrabKey` or the Wayland
+`GlobalShortcuts` portal. IrisPick retries when the portal starts late and
+stops after an explicit refusal. If the portal is unavailable, configure
+[compositor keybindings](linux.md#compositor-keybinding-examples).
 
 Clicking **Clear** in the settings page unbinds an action. Environment values
 must parse as a valid binding; invalid or empty values keep the previous
@@ -171,7 +182,7 @@ binding. JSON/env combinations accept generic or side-specific names:
 | Eraser | `IRISPICK_SHOT_ERASER` | `8` |
 | Undo / Redo | `IRISPICK_SHOT_UNDO` / `IRISPICK_SHOT_REDO` | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Clear all annotations | `IRISPICK_SHOT_CLEAR` | unbound |
-| HDR curve | `IRISPICK_SHOT_HDR` | `H` |
+| HDR curve (HDR frames only) | `IRISPICK_SHOT_HDR` | `H` |
 | OCR | `IRISPICK_SHOT_OCR` | `O` |
 | Pin | `IRISPICK_SHOT_PIN` | `T` |
 | Copy | `IRISPICK_SHOT_COPY` | `Ctrl+C` |
@@ -180,7 +191,7 @@ binding. JSON/env combinations accept generic or side-specific names:
 | Pick color | `IRISPICK_SHOT_PICK_COLOR` | `C` |
 | Cycle color format | `IRISPICK_SHOT_COLOR_FORMAT` | `Shift` |
 | Magnifier up / down / left / right | `IRISPICK_SHOT_PICKER_UP` / `_DOWN` / `_LEFT` / `_RIGHT` | `W` / `S` / `A` / `D` |
-| Exposure down / up | `IRISPICK_SHOT_EXPOSURE_DOWN` / `IRISPICK_SHOT_EXPOSURE_UP` | `[` / `]` |
+| Exposure down / up (HDR frames only) | `IRISPICK_SHOT_EXPOSURE_DOWN` / `IRISPICK_SHOT_EXPOSURE_UP` | `[` / `]` |
 | Toggle element detection | `IRISPICK_SHOT_TOGGLE_ELEMENTS` | `Tab` |
 | Window-only element detection | `IRISPICK_SHOT_WINDOW_ONLY` | `Shift+Tab` |
 | Cancel / Exit | `IRISPICK_SHOT_CANCEL` | `Esc` |
@@ -240,7 +251,7 @@ Templates are used by `manual_template`, `quick_path` and `auto_path`:
   mixed in one name.
 - `%...%` is a variable; `$$` and `%%` produce literal `$` and `%`.
 - Variables: `%title%`, `%process%`, `%width%`, `%height%`, `%os%`
-  (`windows` / `mac`), `%uuid%`, `%uuidv7%`, `%timestampS%`, `%timestampMS%`,
+  (`windows` / `mac` / `linux`), `%uuid%`, `%uuidv7%`, `%timestampS%`, `%timestampMS%`,
   `%COMPUTERNAME%`, `%USERNAME%`, `%MYDOCUMENTS%`, `%MYDESKTOP%`, `%ONEDRIVE%`,
   `%IRISPICK_PICTURES%`.
 - Modifiers: `%title#10%` truncates to 10 characters; `%process!%` drops the
@@ -260,7 +271,7 @@ These are outside `RuntimeSettings` and `settings.json`:
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `IRISPICK_OCR_MODEL_DIR` | auto-discovered | Model directory containing `det.onnx`, `rec.onnx`, `dict.txt`. Discovery checks this variable, then packaged locations (`ocr/ppocrv6-small` next to the executable, macOS `Contents/Resources/...`), then `target/ocr-models/ppocrv6-small` in the current directory or ancestors |
+| `IRISPICK_OCR_MODEL_DIR` | auto-discovered | Model directory containing `det.onnx`, `rec.onnx`, `dict.txt`. Discovery checks this variable, packaged locations (`ocr/ppocrv6-small` next to the executable, macOS `Contents/Resources/...`, Linux `<prefix>/share/irispick/ocr/ppocrv6-small` or `$XDG_DATA_HOME/irispick/ocr/ppocrv6-small`), then `target/ocr-models/ppocrv6-small` in the current directory or ancestors |
 | `IRISPICK_OCR_THREADS` | half the logical CPUs, capped at 4 | ONNX Runtime intra-op threads, 1–64 |
 | `IRISPICK_OCR_IDLE_SECS` | `60` | Drop the loaded OCR engine after this much idle time (clamped to 3600 s) |
 | `IRISPICK_FORCE_SDR` | unset | Force the 8-bit SDR capture path on HDR displays |
@@ -268,5 +279,11 @@ These are outside `RuntimeSettings` and `settings.json`:
 | `IRISPICK_SAVE_PATH` | unset | Overlay manual save writes directly to this path and skips the dialog (diagnostics/automation) |
 | `IRISPICK_TONEMAP_PAPER_WHITE`, `_PEAK`, `_EXPOSURE`, `_KNEE`, `_SHOULDER`, `_TOE`, `_CONTRAST` | unset | Override curve values at capture time |
 | `IRISPICK_DIFF_DUMP` | unset | Make `--annotation-probe` write `target/annotation-diff-<backend>.png` |
+| `IRISPICK_LINUX_CAPTURE` | `auto` | Select the Wayland capture backend (`auto`, `ext`, `wlr`, `portal`). X11 always uses `GetImage` |
+| `IRISPICK_DISABLE_GLOBAL_SHORTCUTS` | unset | Any value disables global shortcut registration on both X11 and Wayland |
+
+Use **Settings → System → Diagnostics** to refresh or copy the report.
+The [Linux report](linux.md#diagnostics) also queries the resident process
+for shortcut bindings and capture results.
 
 The complete CLI probe list is in [Diagnostics](diagnostics.md).

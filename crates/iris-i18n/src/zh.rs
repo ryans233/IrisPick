@@ -469,8 +469,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Author", "作者"),
     ("Version {version}", "版本 {version}"),
     (
-        "Windows / macOS · Local OCR · HDR screenshot",
-        "Windows / macOS · 本地 OCR · HDR 截图",
+        "Windows / macOS / Linux · Local OCR · HDR screenshot",
+        "Windows / macOS / Linux · 本地 OCR · HDR 截图",
     ),
     // ── Settings window chrome ──────────────────────────────────────────
     ("Interaction", "交互"),
@@ -731,6 +731,30 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Windows 专用的 UI 自动化细化；默认关闭。",
     ),
     ("Windows UIA refinement", "Windows UIA 细化"),
+    (
+        "Window and accessibility element detection on Linux.",
+        "Linux 下的窗口与无障碍元素探测。",
+    ),
+    ("Enable element detection", "启用元素探测"),
+    ("Use AT-SPI controls", "使用 AT-SPI 控件探测"),
+    (
+        "Window detection is enabled by default. On X11 IrisPick reads the window list. GNOME Wayland requires the IrisPick Shell extension, installed in your user's extension directory (administrator authentication is requested only as a fallback if that directory is not writable). Other Wayland compositors use their native window IPC. AT-SPI control detection is off by default. Enable it here or press Shift+Tab during a capture. It can temporarily activate accessibility for other apps in this desktop session.",
+        "默认启用窗口检测。X11 下直接读取窗口列表。GNOME Wayland 下需要 IrisPick Shell 扩展，会安装到用户扩展目录（仅在该目录不可写时才回退请求管理员授权）。其他 Wayland 合成器使用原生窗口 IPC。AT-SPI 控件探测默认关闭。可在此启用，或在截图时按 Shift+Tab 临时切换。探测期间，同一桌面会话中的其他应用也可能临时启用无障碍功能。",
+    ),
+    (
+        "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",
+        "IrisPick 的 GNOME Shell 扩展已安装并启用。请注销并重新登录一次，元素探测会在下次登录后生效。",
+    ),
+    ("Install GNOME Shell extension?", "安装 GNOME Shell 扩展？"),
+    (
+        "Element detection on GNOME requires the IrisPick Shell extension, which is not installed or not enabled. Install and enable it now in your user's extension directory? Choose No to disable element detection; you can re-enable it later in Settings → Advanced → Element Detection.",
+        "GNOME 下的元素探测需要 IrisPick Shell 扩展，当前尚未安装或未启用。是否现在安装并启用到用户扩展目录？选择“否”会禁用元素探测；之后可在 设置 → 高级 → 元素探测 中重新开启。",
+    ),
+    ("Element detection disabled", "元素探测已禁用"),
+    (
+        "Element detection was disabled because the GNOME Shell extension was not installed or not enabled. Re-enable it in Settings → Advanced → Element Detection; enabling it will ask for confirmation again.",
+        "GNOME Shell 扩展未安装或未启用，元素探测已禁用。可在 设置 → 高级 → 元素探测 中重新开启；再次开启时会重新请求确认。",
+    ),
     ("Language", "语言"),
     (
         "Interface language. System follows the OS language and falls back to English when unsupported.",
@@ -956,5 +980,397 @@ pub const CATALOG: &[(&str, &str)] = &[
     (
         "Image clipboard reading is not available on this platform",
         "当前平台不支持读取图像剪贴板",
+    ),
+    // ── System diagnostics page ──────────────────────────────────────────
+    ("Diagnostics", "诊断"),
+    ("System Diagnostics", "系统诊断"),
+    (
+        "Detected platform capabilities, permissions and runtime features.",
+        "检测到的平台能力、权限与运行时特性。",
+    ),
+    ("System & Capabilities", "系统与能力"),
+    (
+        "Detected platform, session and runtime features on this system.",
+        "当前系统检测到的平台、会话与运行时特性。",
+    ),
+    ("IrisPick version", "IrisPick 版本"),
+    ("Platform", "平台"),
+    ("Session", "会话"),
+    ("Desktop / compositor", "桌面 / 合成器"),
+    ("Detection source", "检测依据"),
+    ("No system capabilities reported.", "未检测到系统能力。"),
+    ("No system diagnostics available.", "暂无系统诊断信息。"),
+    ("Refresh detection", "刷新检测"),
+    ("Copy debug info", "复制诊断信息"),
+    ("Refreshed diagnostics.", "已刷新诊断信息。"),
+    (
+        "Copied diagnostics to clipboard.",
+        "已将诊断信息复制到剪贴板。",
+    ),
+    ("Open Permission Settings", "打开权限设置"),
+    (
+        "Opened System Settings. Follow the steps above, then click Refresh detection.",
+        "已打开系统设置。请按上方步骤操作，然后点击“刷新检测”。",
+    ),
+    (
+        "Enable Element Framing (Accessibility)",
+        "启用元素框选（辅助功能）",
+    ),
+    (
+        "Currently falling back to window-only framing. Follow the steps below to grant Accessibility permission and enable element framing; screenshots, OCR and pin windows work without it.",
+        "当前已回退为仅窗口框选。请按下方步骤授予“辅助功能”权限以启用元素框选；截图、OCR 和贴图不受影响。",
+    ),
+    (
+        "Enable Element Framing (System & App Protection Override)",
+        "启用元素框选（系统与App保护覆盖）",
+    ),
+    (
+        "Currently falling back to window-only framing. Follow the steps below to grant System & App Protection Override on macOS 27.3+ and enable element framing; screenshots, OCR and pin windows work without it.",
+        "当前已回退为仅窗口框选。请按下方步骤授予“系统与App保护覆盖”权限（macOS 27.3 及更高版本）以启用元素框选；截图、OCR 和贴图不受影响。",
+    ),
+    (
+        "Click Open Permission Settings. In System Settings, go to Privacy & Security → Accessibility.",
+        "点击“打开权限设置”；在系统设置中进入“隐私与安全性”→“辅助功能”。",
+    ),
+    (
+        "Click + and choose IrisPick (/Applications/IrisPick.app), then turn on its switch.",
+        "点击 +，选择 IrisPick（/Applications/IrisPick.app），并打开开关。",
+    ),
+    (
+        "Return here and click Refresh detection. Element auto-detection should become Enabled.",
+        "回到本页点击“刷新检测”；“窗口/元素自动框选”应变为“已启用”。",
+    ),
+    (
+        "Click Open Permission Settings. In System Settings, go to Privacy & Security → System & App Protection Override (near the bottom of the list).",
+        "点击“打开权限设置”；在系统设置中进入“隐私与安全性”→“系统与App保护覆盖”（在列表靠下的位置）。",
+    ),
+    (
+        "Click + at the bottom of the list and choose IrisPick (/Applications/IrisPick.app). If IrisPick is already listed with only per-app choices, remove it with − and add it again.",
+        "点击列表下方的 +，选择 IrisPick（/Applications/IrisPick.app）。如果列表里已有 IrisPick 且只能逐个选择 App，请先点 − 移除再重新添加。",
+    ),
+    (
+        "In the dialog choose “Override System Protections”, click the red OK button for every item, then click “Allow System & App Protection Override” and enter your password.",
+        "在弹窗中选择“覆盖系统保护”，逐项点击红色的“好”确认，然后点击“允许系统与App保护覆盖”并输入密码。",
+    ),
+    (
+        "“Choose Apps” also works, but only grants access to the selected apps; IrisPick recommends Override System Protections so any app under the cursor can be inspected.",
+        "“选取App”也能用，但只对已选 App 生效；为了让鼠标下的任意应用都能被框选，IrisPick 建议选择“覆盖系统保护”。",
+    ),
+    ("Enabled", "已启用"),
+    ("Fallback", "降级回退"),
+    ("Unavailable", "未启用"),
+    ("Screen capture", "屏幕捕获"),
+    (
+        "Pin on top is unavailable on this desktop.",
+        "当前桌面不支持切换贴图置顶状态。",
+    ),
+    (
+        "User extensions are disabled in GNOME Shell.",
+        "GNOME Shell 已全局禁用用户扩展。",
+    ),
+    ("Global shortcuts", "全局快捷键"),
+    ("No shortcuts configured", "未设置快捷键"),
+    ("Waiting for shortcut registration", "正在等待快捷键注册"),
+    ("Shortcut session closed", "快捷键会话已关闭"),
+    ("Last capture", "最近一次截图"),
+    ("Display mode", "当前显示模式"),
+    ("Unknown", "未知"),
+    ("reference white {white} nits", "参考白 {white} 尼特"),
+    ("peak {peak} nits", "峰值 {peak} 尼特"),
+    ("CPU upload", "通过 CPU 上传"),
+    ("Waiting for DMA-BUF import", "正在等待 DMA-BUF 导入"),
+    ("Vulkan DMA-BUF import succeeded", "Vulkan DMA-BUF 导入成功"),
+    (
+        "DMA-BUF advertised, import unverified",
+        "支持 DMA-BUF 协议，尚未验证导入",
+    ),
+    (
+        "wp-color-management-v1 · HDR metadata on {hdr} of {total} display(s)",
+        "wp-color-management-v1 · {total} 台显示器中有 {hdr} 台具备 HDR 元数据",
+    ),
+    (
+        "GNOME Shell extension (optional AT-SPI)",
+        "GNOME Shell 扩展（可选 AT-SPI）",
+    ),
+    (
+        "No data-control protocol or XWayland display",
+        "没有可用的 data-control 协议或 XWayland 显示服务",
+    ),
+    ("Resident IPC", "常驻进程通信"),
+    ("No resident response", "未收到常驻进程响应"),
+    (
+        "X11 GrabKey registration unverified",
+        "尚未验证 X11 GrabKey 快捷键注册",
+    ),
+    (
+        "GlobalShortcuts portal unavailable",
+        "GlobalShortcuts 门户不可用",
+    ),
+    (
+        "GlobalShortcuts desktop entry missing",
+        "GlobalShortcuts 所需的桌面入口缺失",
+    ),
+    (
+        "GlobalShortcuts available, binding unverified",
+        "GlobalShortcuts 可用，尚未验证实际绑定",
+    ),
+    ("Tray host", "托盘宿主"),
+    ("Disabled", "已禁用"),
+    ("No X11 connection", "未连接 X11 服务"),
+    ("OCR model files", "OCR 模型文件"),
+    ("GPU zero-copy", "GPU 零拷贝导入"),
+    ("HDR display metadata", "HDR 显示元数据"),
+    ("Active monitor & cursor", "活动屏幕与光标定位"),
+    ("Element auto-detection", "窗口/元素自动框选"),
+    ("Pin auto-float & placement", "贴图自动浮动与精准定位"),
+    ("Overlay shortcut inhibition", "覆盖层快捷键抑制"),
+    ("Persistent clipboard", "持久化剪贴板托管"),
+    ("Global shortcuts & IPC", "全局热键与单实例唤醒"),
+    ("Global hotkeys", "全局快捷键"),
+    ("System tray", "系统托盘"),
+    ("Single instance & IPC", "单实例与进程通信"),
+    (
+        "CGWindowList + AXUIElement (element framing)",
+        "CGWindowList + AXUIElement（元素框选）",
+    ),
+    (
+        "PipeWire DMA-BUF import unverified",
+        "尚未验证 PipeWire DMA-BUF 导入",
+    ),
+    (
+        "Currently falling back to window-only framing (CGWindowList); follow the guide below to enable element framing in {pane}",
+        "当前已回退为仅窗口框选（CGWindowList）；请按下方引导在 {pane} 中启用元素框选",
+    ),
+    (
+        "DXGI HDR metadata (scRGB FP16) on {hdr} of {total} display(s)",
+        "{total} 台显示器中有 {hdr} 台支持 DXGI HDR 元数据（scRGB FP16）",
+    ),
+    (
+        "DXGI shared NT-handle texture (D3D11 / wgpu import)",
+        "DXGI 共享 NT 句柄纹理（D3D11 / wgpu 导入）",
+    ),
+    (
+        "DXGI shared NT-handle texture (D3D11)",
+        "DXGI 共享 NT 句柄纹理（D3D11）",
+    ),
+    (
+        "EDR extended linear scRGB (FP16) on {hdr} of {total} display(s)",
+        "{total} 台显示器中有 {hdr} 台支持 EDR 扩展线性 scRGB（FP16）",
+    ),
+    (
+        "EnumWindows + MSAA IAccessible (UIA refinement optional)",
+        "EnumWindows + MSAA IAccessible（可选 UIA 细化）",
+    ),
+    (
+        "GNOME Shell extension + AT-SPI",
+        "GNOME Shell 扩展 + AT-SPI",
+    ),
+    (
+        "GNOME Shell extension error: {err}",
+        "GNOME Shell 扩展出错：{err}",
+    ),
+    (
+        "GNOME Shell extension installed but disabled",
+        "GNOME Shell 扩展已安装但未启用",
+    ),
+    (
+        "GNOME Shell extension not installed; enable it in Settings → Advanced → Element Detection",
+        "GNOME Shell 扩展未安装；请在“设置 → 系统 → 诊断”中启用",
+    ),
+    (
+        "GNOME Shell extension pointer position",
+        "GNOME Shell 扩展提供光标位置",
+    ),
+    (
+        "GNOME Shell extension window placement",
+        "GNOME Shell 扩展提供窗口定位",
+    ),
+    (
+        "GetCursorPos + EnumDisplayMonitors (per-monitor DPI)",
+        "GetCursorPos + EnumDisplayMonitors（逐显示器 DPI）",
+    ),
+    (
+        "GlobalShortcuts Portal (.desktop installed) + Unix socket IPC",
+        "GlobalShortcuts Portal（已安装 .desktop）+ Unix socket IPC",
+    ),
+    ("HKCU Run key", "HKCU Run 注册表项"),
+    (
+        "Hyprland j/clients + j/layers IPC",
+        "Hyprland j/clients + j/layers IPC",
+    ),
+    (
+        "Hyprland j/cursorpos + j/monitors",
+        "Hyprland j/cursorpos + j/monitors",
+    ),
+    (
+        "Hyprland windowrulev2 + movewindowpixel",
+        "Hyprland windowrulev2 + movewindowpixel",
+    ),
+    (
+        "IOSurface → Metal shared texture",
+        "IOSurface → Metal 共享纹理",
+    ),
+    ("KWin Scripting stacking order", "KWin 脚本叠放顺序"),
+    (
+        "KWin Scripting workspace.cursorPos",
+        "KWin 脚本 workspace.cursorPos",
+    ),
+    (
+        "KWin keepAbove / skipTaskbar / frameGeometry",
+        "KWin keepAbove / skipTaskbar / frameGeometry",
+    ),
+    ("NSPasteboard", "NSPasteboard"),
+    ("NSStatusItem menu bar", "NSStatusItem 菜单栏图标"),
+    (
+        "Niri FocusedOutput IPC (focused monitor only; no global cursor)",
+        "Niri FocusedOutput IPC（仅当前聚焦显示器；无全局光标）",
+    ),
+    (
+        "Niri MoveWindowToFloating + MoveFloatingWindow",
+        "Niri MoveWindowToFloating + MoveFloatingWindow",
+    ),
+    (
+        "Niri floating windows IPC (tiled view positions unavailable on this Niri release)",
+        "Niri 浮动窗口 IPC（当前 Niri 版本不支持平铺视图位置）",
+    ),
+    (
+        "Niri scrolling-layout & floating windows IPC",
+        "Niri 滚动布局与浮动窗口 IPC",
+    ),
+    (
+        "RegisterHotKey + low-level keyboard hook",
+        "RegisterHotKey + 低级键盘钩子",
+    ),
+    (
+        "SMAppService main-app login item",
+        "SMAppService 主应用登录项",
+    ),
+    (
+        "Screen Recording permission not granted (System Settings → Privacy & Security → Screen Recording)",
+        "未授予屏幕录制权限（系统设置 → 隐私与安全性 → 屏幕录制）",
+    ),
+    (
+        "ScreenCaptureKit HDR / CoreGraphics SDR",
+        "ScreenCaptureKit HDR / CoreGraphics SDR",
+    ),
+    (
+        "Shell_NotifyIcon notification area",
+        "Shell_NotifyIcon 通知区域",
+    ),
+    (
+        "Sway GET_OUTPUTS IPC (focused monitor only; no global cursor)",
+        "Sway GET_OUTPUTS IPC（仅当前聚焦显示器；无全局光标）",
+    ),
+    (
+        "Sway GET_TREE windows + split containers",
+        "Sway GET_TREE 窗口与分割容器",
+    ),
+    (
+        "Sway for_window + move position",
+        "Sway for_window + move position",
+    ),
+    (
+        "System Settings → Privacy & Security → Accessibility",
+        "系统设置 → 隐私与安全性 → 辅助功能",
+    ),
+    (
+        "System Settings → Privacy & Security → System & App Protection Override",
+        "系统设置 → 隐私与安全性 → 系统与App保护覆盖",
+    ),
+    (
+        "Unix socket IPC only (.desktop missing for GlobalShortcuts)",
+        "仅 Unix socket IPC（缺少 GlobalShortcuts 所需的 .desktop 文件）",
+    ),
+    (
+        "GlobalShortcuts portal + Unix socket IPC",
+        "GlobalShortcuts portal + Unix socket IPC",
+    ),
+    (
+        "GlobalShortcuts portal available but desktop entry missing; Unix socket IPC only",
+        "GlobalShortcuts portal 可用但缺少桌面入口文件；仅 Unix socket IPC",
+    ),
+    (
+        "Unix socket IPC only (GlobalShortcuts portal unavailable; bind hotkeys in compositor)",
+        "仅 Unix socket IPC（GlobalShortcuts portal 不可用；请在合成器配置中绑定热键）",
+    ),
+    (
+        "wp-color-management-v1 · no usable HDR metadata",
+        "wp-color-management-v1 · 无可用 HDR 元数据",
+    ),
+    (
+        "wp-color-management-v1 (ExtLinear+sRGB scRGB; PQ/HLG degrades to 8-bit sRGB); HDR metadata on {hdr} of {total} display(s)",
+        "wp-color-management-v1（ExtLinear+sRGB scRGB；PQ/HLG 降级为 8 位 sRGB）；{total} 台显示器中有 {hdr} 台具备 HDR 元数据",
+    ),
+    (
+        "compositor does not advertise wp_color_manager_v1 (HDR display metadata unavailable)",
+        "合成器未提供 wp_color_manager_v1（无法获取 HDR 显示元数据）",
+    ),
+    (
+        "Vulkan DMA-BUF (zwp_linux_dmabuf_v1)",
+        "Vulkan DMA-BUF（zwp_linux_dmabuf_v1）",
+    ),
+    (
+        "Win32 clipboard (CF_DIBV5 / CF_UNICODETEXT / CF_HDROP)",
+        "Win32 剪贴板（CF_DIBV5 / CF_UNICODETEXT / CF_HDROP）",
+    ),
+    (
+        "Windows Graphics Capture (WGC)",
+        "Windows Graphics Capture（WGC）",
+    ),
+    (
+        "Windows Graphics Capture is not supported on this system",
+        "当前系统不支持 Windows Graphics Capture",
+    ),
+    ("arboard seat clipboard", "arboard seat 剪贴板"),
+    ("built without wgpu-backend", "构建时未启用 wgpu-backend"),
+    (
+        "compositor does not advertise wp_color_manager_v1",
+        "合成器未提供 wp_color_manager_v1",
+    ),
+    ("compositor window rules required", "需要配置合成器窗口规则"),
+    (
+        "ext-data-control-v1 (wl-clipboard-rs)",
+        "ext-data-control-v1（wl-clipboard-rs）",
+    ),
+    ("ext-image-copy-capture-v1", "ext-image-copy-capture-v1"),
+    ("file lock + Unix socket IPC", "文件锁 + Unix socket IPC"),
+    (
+        "global named mutex + hidden window messages",
+        "全局命名互斥体 + 隐藏窗口消息",
+    ),
+    ("manual selection only", "仅手动框选"),
+    ("no HDR (EDR) display detected", "未检测到 HDR（EDR）显示器"),
+    ("no HDR display detected", "未检测到 HDR 显示器"),
+    ("no Wayland connection", "无 Wayland 连接"),
+    ("not advertised by compositor", "合成器未提供"),
+    (
+        "org.kde.KWin.ScreenShot2 / xdg-desktop-portal",
+        "org.kde.KWin.ScreenShot2 / xdg-desktop-portal",
+    ),
+    ("primary wl_output", "主 wl_output"),
+    (
+        "primary wl_output (GNOME Shell extension inactive)",
+        "主 wl_output（GNOME Shell 扩展未启用）",
+    ),
+    (
+        "system-wide hotkeys (global-hotkey)",
+        "系统级热键（global-hotkey）",
+    ),
+    (
+        "wlr-data-control-unstable-v1 (wl-clipboard-rs)",
+        "wlr-data-control-unstable-v1（wl-clipboard-rs）",
+    ),
+    ("wlr-screencopy-unstable-v1", "wlr-screencopy-unstable-v1"),
+    (
+        "wp-color-management-v1 (ExtLinear+sRGB scRGB; PQ/HLG degrades to 8-bit sRGB)",
+        "wp-color-management-v1（ExtLinear+sRGB scRGB；PQ/HLG 降级为 8 位 sRGB）",
+    ),
+    (
+        "xdg-desktop-portal (ScreenCast / Screenshot)",
+        "xdg-desktop-portal（ScreenCast / Screenshot）",
+    ),
+    (
+        "zwp_keyboard_shortcuts_inhibit_manager_v1",
+        "zwp_keyboard_shortcuts_inhibit_manager_v1",
     ),
 ];

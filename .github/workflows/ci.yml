@@ -80,3 +80,55 @@ jobs:
           name: IrisPick-macOS-${{ runner.arch }}-app
           path: IrisPick-macOS-*.dmg
           if-no-files-found: error
+
+  flatpak:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install flatpak-builder and freedesktop runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub \
+            org.freedesktop.Platform//26.08 \
+            org.freedesktop.Sdk//26.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//26.08 \
+            org.freedesktop.Sdk.Extension.llvm22//26.08
+      - name: Build and smoke-test the Flatpak
+        run: scripts/test-flatpak.sh
+
+  ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/ci-linux-deps.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build -p irispick
+      - run: cargo check -p irispick --no-default-features
+      - name: Verify X11 clipboard ownership after overlay cleanup
+        run: |
+          runtime=$(mktemp -d)
+          XDG_RUNTIME_DIR="$runtime" IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1 \
+            dbus-run-session -- xvfb-run -a cargo test --locked -p iris-platform-linux --test x11_clipboard -- --ignored
+      - name: Fetch and verify OCR models
+        run: |
+          python3 scripts/fetch-ocr-models.py
+          cargo test -p iris-ocr --test service -- --ignored --nocapture
+      - name: Package and test Linux installers on headless Wayland and X11
+        run: |
+          scripts/package-linux.sh 0.0.0-ci target/debug/irispick
+          scripts/test-linux-packages.sh 0.0.0-ci
+      - name: Install and remove native Linux packages in clean containers
+        run: scripts/test-linux-install.sh 0.0.0-ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: irispick-Linux-x86_64-debug
+          path: target/linux-dist/*.tar.gz
+          if-no-files-found: error

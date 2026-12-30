@@ -4,6 +4,7 @@
 //! Thin crate over `iris-core`; `iris-core` must never depend on this crate.
 //! Pure CPU only — no OS or GPU dependencies.
 
+pub mod diagnostics;
 pub mod hotkeys;
 pub mod language;
 pub mod paths;
@@ -13,6 +14,7 @@ pub mod settings_file;
 pub mod shot_shortcuts;
 pub mod tool_defaults;
 
+pub use diagnostics::{CapabilityItem, CapabilityState, SystemAction, SystemDiagnostics};
 pub use hotkeys::{
     Hotkey, HotkeyAction, HotkeySettings, Modifier, ModifierSide, key_display, parse_binding,
 };
@@ -25,3 +27,15 @@ pub use settings_file::{
 };
 pub use shot_shortcuts::{ShotShortcutId, ShotShortcuts};
 pub use tool_defaults::ToolDefaults;
+
+/// Which platform-specific settings cards a settings window should expose.
+///
+/// Resolved by the composition root (`iris-native`) so shared settings UI does
+/// not branch on the target OS.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SettingsPlatform {
+    /// Show the Linux element-detection and AT-SPI controls.
+    pub linux_elements: bool,
+    /// Show the Windows UIA refinement toggle.
+    pub windows_uia: bool,
+}

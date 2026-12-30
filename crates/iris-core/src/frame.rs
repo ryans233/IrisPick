@@ -35,6 +35,16 @@ impl FrameFormat {
     }
 }
 
+/// Expected HDR capture encoding. The display can be operating in HDR
+/// even when the capture backend only offers SDR pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HdrCaptureEncoding {
+    LinearSrgb,
+    PqBt2020,
+    /// The output advertises HDR without specifying a usable HDR pixel encoding.
+    Unspecified,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HdrDisplayInfo {
     pub max_nits: f32,
@@ -43,6 +53,7 @@ pub struct HdrDisplayInfo {
     pub sdr_white_nits: f32,
     /// Nits represented by `1.0` in the captured FP16 signal.
     pub unit_nits: f32,
+    pub capture_encoding: HdrCaptureEncoding,
 }
 
 impl HdrDisplayInfo {
@@ -77,10 +88,10 @@ pub struct MonitorInfo {
 pub struct SharedTexture {
     raw: isize,
     close: unsafe fn(isize),
-    /// Pixel layout of the shared resource; the wgpu importer maps it to a
-    /// matching `wgpu::TextureFormat` so SDR (BGRA8 sRGB) and HDR (FP16
-    /// scRGB) handles import without caller-side guessing.
+    /// Pixel layout after import. Platform importers normalize native
+    /// formats to BGRA8 sRGB or FP16 scRGB before returning a texture.
     format: FrameFormat,
+    allow_recapture: bool,
 }
 
 impl SharedTexture {
@@ -89,7 +100,23 @@ impl SharedTexture {
     /// `raw` must be a handle owned by the caller and valid for `close`.
     pub unsafe fn from_raw(raw: isize, close: unsafe fn(isize), format: FrameFormat) -> Self {
         debug_assert!(raw != 0);
-        Self { raw, close, format }
+        Self {
+            raw,
+            close,
+            format,
+            allow_recapture: true,
+        }
+    }
+
+    /// Restrict fallback to the producer's current authorization. A failed
+    /// import must end this request if the producer cannot supply CPU pixels.
+    pub fn without_recapture(mut self) -> Self {
+        self.allow_recapture = false;
+        self
+    }
+
+    pub fn allows_recapture(&self) -> bool {
+        self.allow_recapture
     }
 
     pub fn raw(&self) -> isize {
@@ -271,12 +298,16 @@ mod tests {
 
         let shared = unsafe { SharedTexture::from_raw(7, close, FrameFormat::Bgra8Srgb) };
         assert_eq!(shared.raw(), 7);
+        assert!(shared.allows_recapture());
+        let shared = shared.without_recapture();
+        assert!(!shared.allows_recapture());
         drop(shared);
         assert_eq!(CLOSED.load(Ordering::SeqCst), 1);
     }
 
     #[test]
     fn edr_units_normalise_to_scrgb() {
+        // Non-PQ HDR displays expose linear scRGB capture buffers.
         let one = half::f16::from_f32(1.0).to_bits().to_le_bytes();
         let bytes: Arc<[u8]> = Arc::from(
             [one[0], one[1], one[0], one[1], one[0], one[1], 0, 0x3C]
@@ -289,6 +320,7 @@ mod tests {
             min_nits: 0.0,
             sdr_white_nits: 100.0,
             unit_nits: 100.0,
+            capture_encoding: HdrCaptureEncoding::LinearSrgb,
         };
         let color_state = hdr.color_state();
         assert!((color_state.source_scale() - 1.25).abs() < 1e-6);

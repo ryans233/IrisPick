@@ -5,7 +5,7 @@
 //! its own backing scale factor. Capture sizes are the display mode's physical
 //! pixel width/height, not `SCDisplay.width` (which is in points).
 
-use iris_core::frame::{HdrDisplayInfo, MonitorInfo};
+use iris_core::frame::{HdrCaptureEncoding, HdrDisplayInfo, MonitorInfo};
 use iris_core::geometry::RectI;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -264,6 +264,7 @@ fn describe(id: CGDirectDisplayID, index: u32, screens: &[ScreenInfo]) -> Monito
             min_nits: 0.0,
             sdr_white_nits: EDR_REFERENCE_WHITE_NITS,
             unit_nits: EDR_REFERENCE_WHITE_NITS,
+            capture_encoding: HdrCaptureEncoding::LinearSrgb,
         });
 
     MonitorInfo {

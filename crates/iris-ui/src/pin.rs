@@ -8,20 +8,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{
-    Button, Color32, ColorImage, Context, FontId, Frame, FullOutput, Image, Margin, Pos2, Rect,
-    RichText, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2, pos2, vec2,
+    Button, Color32, ColorImage, Context, FontId, Frame, FullOutput, Margin, Pos2, Rect, RichText,
+    Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2, pos2, vec2,
 };
 use iris_config::save::{SaveAfter, SaveContext, SaveSettings, expand};
 use iris_core::export::{SaveFormat, encode_image};
+use iris_core::geometry::{RectF, RectI};
 use iris_core::pin::{
     PinImage, brightness, encode_png, flip, grayscale, invert, pin_image_padding_px, rotate_90,
 };
 use iris_platform::{PinMenuAction, PinMenuResult, Platform};
 use iris_render_api::SimpleUi;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{ResizeDirection, Window, WindowLevel};
+use winit::window::{ResizeDirection, Window};
 
 /// What the pin shows. The image variant is the *original* pixels; processing
 /// only mutates the working copy held inside [`PinUi`].
@@ -55,6 +56,34 @@ static NEXT_PIN_ID: AtomicU64 = AtomicU64::new(1);
 
 fn full_uv() -> Rect {
     Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
+}
+
+// A compositor may round the requested window size to whole logical units.
+// Absorb the rounding in the trailing border so the first image pixel stays
+// at the selection origin and the texture keeps its original sampling grid.
+fn native_image_fits(window_px: Vec2, image_px: Vec2, scale: f32) -> bool {
+    let delta = window_px - image_px - Vec2::splat(pin_image_padding_px(scale));
+    delta.abs().max_elem() <= (scale * 0.5).round()
+}
+
+fn image_fit(size: PhysicalSize<u32>, image: &PinImage, scale: f32) -> f32 {
+    let window = vec2(size.width as f32, size.height as f32);
+    let pixels = vec2(image.width.max(1) as f32, image.height.max(1) as f32);
+    if native_image_fits(window, pixels, scale) {
+        return 1.0;
+    }
+    let inner = window - Vec2::splat(pin_image_padding_px(scale));
+    (inner.max(Vec2::splat(1.0)) / pixels).min_elem()
+}
+
+fn image_rect(bounds: Rect, pixels: Vec2, scale: f32, fit: f32, pan: Vec2) -> Rect {
+    let size = pixels * (fit / scale);
+    if fit == 1.0 && native_image_fits((bounds.size() * scale).round(), pixels, scale) {
+        let inset = Vec2::splat(pin_image_padding_px(scale) * 0.5 / scale);
+        Rect::from_min_size(bounds.min + inset + pan, size)
+    } else {
+        Rect::from_center_size(bounds.center() + pan, size)
+    }
 }
 
 /// Keep the buffer exactly `width * height * 4` bytes so texture upload can
@@ -129,7 +158,9 @@ pub struct PinUi {
     menu_open: bool,
     menu_pos: Pos2,
     menu_rect: Option<Rect>,
-    bar_rect: Option<Rect>,
+    bar_grip: Option<Rect>,
+    bar_region: Option<RectI>,
+    applied_region: Option<RectI>,
     view_rect: Option<Rect>,
     text_rect: Option<Rect>,
     native_handle: Option<isize>,
@@ -200,7 +231,9 @@ impl PinUi {
             menu_open: false,
             menu_pos: pos2(12.0, 12.0),
             menu_rect: None,
-            bar_rect: None,
+            bar_grip: None,
+            bar_region: None,
+            applied_region: None,
             view_rect: None,
             text_rect: None,
             native_handle: None,
@@ -248,33 +281,56 @@ impl PinUi {
         if !self.base_ready
             && let PinSource::Image(image) = &self.source
         {
-            let size = window.inner_size();
-            let pad = pin_image_padding_px(window.scale_factor() as f32);
-            let fit = ((size.width as f32 - pad).max(1.0) / image.width.max(1) as f32)
-                .min((size.height as f32 - pad).max(1.0) / image.height.max(1) as f32);
-            if fit.is_finite() && fit > 0.0 {
-                self.base_fit = fit.min(4.0);
-                self.base_ready = true;
-            }
+            self.base_fit =
+                image_fit(window.inner_size(), image, window.scale_factor() as f32).min(4.0);
+            self.base_ready = true;
         }
     }
 
     fn apply_pending(&mut self, window: &Window) {
         if let Some(top) = self.pending_topmost.take() {
-            self.topmost = top;
-            let level = if top {
-                WindowLevel::AlwaysOnTop
-            } else {
-                WindowLevel::Normal
-            };
-            window.set_window_level(level);
+            self.set_topmost(window, top);
         }
         if let Some(passthrough) = self.pending_passthrough.take() {
             self.set_passthrough(window, passthrough);
         }
+        if self.applied_region != self.bar_region {
+            if self
+                .platform
+                .window
+                .set_pin_input_region(window, self.bar_region)
+            {
+                self.applied_region = self.bar_region;
+            } else {
+                self.set_passthrough(window, false);
+                self.flash_unavailable("Mouse passthrough");
+            }
+        }
         if self.opacity_dirty {
             self.apply_opacity(window);
         }
+    }
+
+    fn flash_unavailable(&mut self, feature: &'static str) {
+        self.flash(format!(
+            "{} · {}",
+            iris_i18n::t(feature),
+            iris_i18n::t("Unavailable")
+        ));
+    }
+
+    fn set_topmost(&mut self, window: &Window, enabled: bool) {
+        if self.platform.window.set_pin_topmost(window, enabled) {
+            self.topmost = enabled;
+            self.flash(if enabled {
+                iris_i18n::t("Pinned on top")
+            } else {
+                iris_i18n::t("Unpinned")
+            });
+        } else {
+            self.flash(iris_i18n::t("Pin on top is unavailable on this desktop."));
+        }
+        window.request_redraw();
     }
 
     fn apply_opacity(&mut self, window: &Window) {
@@ -290,12 +346,15 @@ impl PinUi {
 
     fn set_passthrough(&mut self, window: &Window, enabled: bool) {
         self.passthrough = enabled;
-        self.platform.window.set_mouse_passthrough(window, enabled);
+        // Wait for egui to lay out the exit control before restricting input.
+        self.bar_region = None;
+        self.bar_grip = None;
         self.opacity_dirty = true;
         self.apply_opacity(window);
         if !enabled {
             self.menu_open = false;
         }
+        window.request_redraw();
     }
 
     fn flash(&mut self, message: impl Into<String>) {
@@ -578,20 +637,7 @@ impl PinUi {
         };
         match lower.as_str() {
             "l" => self.toggle_lock(),
-            "t" => {
-                self.topmost = !self.topmost;
-                let level = if self.topmost {
-                    WindowLevel::AlwaysOnTop
-                } else {
-                    WindowLevel::Normal
-                };
-                window.set_window_level(level);
-                self.flash(if self.topmost {
-                    iris_i18n::t("Pinned on top")
-                } else {
-                    iris_i18n::t("Unpinned")
-                });
-            }
+            "t" => self.set_topmost(window, !self.topmost),
             "p" => {
                 let next = !self.passthrough;
                 self.set_passthrough(window, next);
@@ -664,12 +710,8 @@ impl PinUi {
 
     fn on_left_press(&mut self, window: &Window) {
         let p = self.cursor;
-        if self.passthrough && self.bar_rect.is_some_and(|bar| bar.contains(p)) {
-            // Left half of the mini bar is the native drag grip; the right half
-            // stays interactive for the exit button.
-            if let Some(bar) = self.bar_rect
-                && p.x < bar.min.x + bar.width() * 0.5
-            {
+        if self.passthrough {
+            if self.bar_grip.is_some_and(|grip| grip.contains(p)) {
                 let _ = window.drag_window();
             }
             return;
@@ -808,31 +850,36 @@ impl PinUi {
         };
 
         let available = ui.available_size() - vec2(6.0, 6.0);
-        let size = if self.thumbnail {
+        let rect = if self.thumbnail {
             let region_w = (self.region.width() * iw).max(1.0);
             let region_h = (self.region.height() * ih).max(1.0);
             let aspect = (region_w / region_h).max(0.001);
             let available_aspect = (available.x / available.y.max(1.0)).max(0.001);
-            if aspect > available_aspect {
+            let size = if aspect > available_aspect {
                 vec2(available.x, available.x / aspect)
             } else {
                 vec2(available.y * aspect, available.y)
-            }
+            };
+            Rect::from_center_size(ui.max_rect().center() + self.pan, size)
         } else {
             // `base_fit` is physical pixels per image pixel; egui sizes are
             // logical points. Convert so the image keeps the same on-screen
             // size when the window moves between displays with different
             // backing scales.
-            let scale = self.base_fit * self.zoom / ctx.pixels_per_point();
-            vec2(iw * scale, ih * scale)
+            image_rect(
+                ui.max_rect(),
+                vec2(iw, ih),
+                ctx.pixels_per_point(),
+                self.base_fit * self.zoom,
+                self.pan,
+            )
         };
-        let rect = Rect::from_center_size(ui.max_rect().center() + self.pan, size);
         let uv = if self.thumbnail {
             self.region
         } else {
             full_uv()
         };
-        ui.put(rect, Image::from_texture((texture.id(), size)).uv(uv));
+        ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
         ui.painter().rect_stroke(
             rect,
             0.0,
@@ -945,10 +992,7 @@ impl PinUi {
                     iris_i18n::t("Restore font")
                 });
             }
-            A::Topmost => {
-                self.pending_topmost = Some(!self.topmost);
-                self.topmost = !self.topmost;
-            }
+            A::Topmost => self.set_topmost(window, !self.topmost),
             A::Lock => self.toggle_lock(),
             A::Passthrough => self.pending_passthrough = Some(!self.passthrough),
             A::OpacityDown => self.adjust_opacity(-0.05),
@@ -1076,7 +1120,6 @@ impl PinUi {
                     };
                     if ui.button(top_label).clicked() {
                         self.pending_topmost = Some(!self.topmost);
-                        self.topmost = !self.topmost;
                         ctx.request_repaint();
                         self.menu_open = false;
                     }
@@ -1138,32 +1181,60 @@ impl PinUi {
     }
 
     fn draw_bar(&mut self, ctx: &Context) {
-        let mut rect = None;
-        egui::Area::new(egui::Id::unique(("pin-passthrough-bar", self.id_salt)))
-            .fixed_pos(pos2(8.0, 8.0))
+        let screen = ctx.content_rect();
+        let compact = screen.width() < 300.0 || screen.height() < 48.0;
+        self.bar_grip = None;
+        let area = egui::Area::new(egui::Id::unique(("pin-passthrough-bar", self.id_salt)))
+            .fixed_pos(if compact { screen.min } else { pos2(8.0, 8.0) })
+            .movable(false)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(Color32::from_rgba_premultiplied(24, 24, 26, 230))
                     .stroke(Stroke::new(1.0, Color32::from_gray(80)))
                     .corner_radius(6.0)
-                    .inner_margin(Margin::symmetric(8, 4))
+                    .inner_margin(if compact {
+                        Margin::ZERO
+                    } else {
+                        Margin::symmetric(8, 4)
+                    })
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(iris_i18n::t("Mouse passthrough"))
-                                    .size(12.0)
-                                    .color(Color32::from_gray(190)),
-                            );
-                            if ui.button(iris_i18n::t("Exit mouse passthrough")).clicked() {
+                            let exit = iris_i18n::t("Exit mouse passthrough");
+                            let button = if compact {
+                                ui.button("×").on_hover_text(exit)
+                            } else {
+                                let grip = ui.label(
+                                    RichText::new(iris_i18n::t("Mouse passthrough"))
+                                        .size(12.0)
+                                        .color(Color32::from_gray(190)),
+                                );
+                                self.bar_grip = Some(grip.rect);
+                                ui.button(exit)
+                            };
+                            if button.clicked() {
                                 self.pending_passthrough = Some(false);
                                 ctx.request_repaint();
                             }
                         });
                     });
-                rect = Some(ui.min_rect());
             });
-        self.bar_rect = rect;
+        let rect = area.response.rect.intersect(screen);
+        if rect.is_positive() {
+            let scale = ctx.pixels_per_point();
+            self.bar_region = Some(
+                RectF::new(
+                    rect.min.x * scale,
+                    rect.min.y * scale,
+                    rect.width() * scale,
+                    rect.height() * scale,
+                )
+                .to_rect_i(),
+            );
+            if self.bar_region != self.applied_region {
+                ctx.request_repaint();
+            }
+        }
     }
 
     fn draw_status(&mut self, ctx: &Context) {
@@ -1180,6 +1251,7 @@ impl PinUi {
         }
         ctx.request_repaint_after(Duration::from_millis(250));
         egui::Area::new(egui::Id::unique(("pin-status", self.id_salt)))
+            .interactable(false)
             .fixed_pos(pos2(12.0, ctx.content_rect().bottom() - 34.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -1199,12 +1271,50 @@ impl PinUi {
 }
 
 impl SimpleUi for PinUi {
+    fn pin_topmost(&self) -> bool {
+        self.topmost
+    }
+
+    fn on_window_recreated(&mut self) {
+        // Textures belong to the old egui context. Retain the working image,
+        // transforms and user settings while dropping stale native gestures.
+        self.texture = None;
+        self.native_handle = None;
+        self.native_cursor = None;
+        self.base_ready = false;
+        self.opacity_dirty = true;
+        self.menu_open = false;
+        self.menu_rect = None;
+        self.bar_grip = None;
+        self.bar_region = None;
+        self.applied_region = None;
+        self.last_left_click = None;
+        self.right_start = None;
+        self.select_rect = None;
+        self.region_drag = None;
+        self.ctrl_down = false;
+        self.shift_down = false;
+        self.alt_down = false;
+    }
+
     fn show(&mut self, ctx: &Context, raw: egui::RawInput) -> (FullOutput, bool) {
         let output = ctx.run_ui(raw, |ui| {
             self.draw_content(ctx, ui);
         });
         let close = self.close_requested;
         (output, close)
+    }
+
+    fn surface_opacity(&self) -> f32 {
+        if self.platform.window.supports_window_opacity() {
+            return 1.0;
+        }
+        if self.passthrough {
+            self.passthrough_opacity
+        } else {
+            self.opacity
+        }
+        .clamp(0.1, 1.0)
     }
 
     fn on_window_event(&mut self, window: &Window, event: &WindowEvent) {
@@ -1224,13 +1334,9 @@ impl SimpleUi for PinUi {
                     && size.width > 16
                     && size.height > 16
                 {
-                    let pad = pin_image_padding_px(window.scale_factor() as f32);
-                    let fit = ((size.width as f32 - pad).max(1.0) / image.width.max(1) as f32)
-                        .min((size.height as f32 - pad).max(1.0) / image.height.max(1) as f32);
-                    if fit.is_finite() && fit > 0.0 {
-                        self.base_fit = fit / self.zoom.max(0.01);
-                        self.base_ready = true;
-                    }
+                    let fit = image_fit(*size, image, window.scale_factor() as f32);
+                    self.base_fit = fit / self.zoom.max(0.01);
+                    self.base_ready = true;
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -1306,5 +1412,37 @@ impl SimpleUi for PinUi {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounded_window_edges_do_not_resample_or_shift_the_pin() {
+        let image = PinImage {
+            width: 505,
+            height: 247,
+            rgba: Vec::new(),
+        };
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let pad = pin_image_padding_px(scale);
+            for (dx, dy) in [(0., 0.), (1., -1.), (-1., 1.)] {
+                let pixels = vec2(image.width as f32, image.height as f32);
+                let size = pixels + vec2(pad + dx, pad + dy);
+                let fit = image_fit(
+                    PhysicalSize::new(size.x as u32, size.y as u32),
+                    &image,
+                    scale,
+                );
+                assert_eq!(fit, 1.);
+                let bounds = Rect::from_min_size(Pos2::ZERO, size / scale);
+                let rect = image_rect(bounds, pixels, scale, fit, Vec2::ZERO);
+                assert_eq!((rect.min.to_vec2() * scale).round(), Vec2::splat(pad * 0.5));
+                assert_eq!((rect.size() * scale).round(), pixels);
+            }
+        }
+        assert_eq!(image_fit(PhysicalSize::new(1014, 498), &image, 1.5), 2.0);
     }
 }

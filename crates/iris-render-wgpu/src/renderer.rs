@@ -19,6 +19,7 @@ pub struct WgpuRenderer {
     surface: wgpu::Surface<'static>,
     gpu: GpuContext,
     canvas: CanvasHost,
+    frame_info: Option<CanvasInfo>,
     hud: Hud,
 }
 
@@ -29,7 +30,7 @@ impl WgpuRenderer {
         adapter: Option<wgpu::Adapter>,
         importer: Arc<dyn SharedTextureImporter>,
     ) -> Result<Self, String> {
-        let instance = crate::gpu::instance();
+        let instance = crate::gpu::instance_with_display(init.display_handle);
         let surface = instance
             .create_surface(init.window.clone())
             .map_err(|e| format!("create_surface: {e}"))?;
@@ -50,6 +51,7 @@ impl WgpuRenderer {
             surface,
             gpu,
             canvas,
+            frame_info: None,
             hud,
         })
     }
@@ -77,12 +79,7 @@ impl OverlayRenderer for WgpuRenderer {
     }
 
     fn frame(&self) -> Option<CanvasInfo> {
-        let (width, height) = self.canvas.frame_size();
-        (width > 0 && height > 0).then_some(CanvasInfo {
-            width,
-            height,
-            hdr: false,
-        })
+        self.frame_info
     }
 
     fn tone(&self) -> &ToneMapSettings {
@@ -90,7 +87,13 @@ impl OverlayRenderer for WgpuRenderer {
     }
 
     fn upload_frame(&mut self, frame: &mut CapturedFrame) -> Result<(), String> {
-        self.canvas.upload_frame(&self.gpu, frame)
+        self.canvas.upload_frame(&self.gpu, frame)?;
+        self.frame_info = Some(CanvasInfo {
+            width: frame.width,
+            height: frame.height,
+            hdr: frame.format.is_hdr(),
+        });
+        Ok(())
     }
 
     fn set_tone(&mut self, tone: ToneMapSettings) -> Result<(), String> {
@@ -113,6 +116,7 @@ impl OverlayRenderer for WgpuRenderer {
 
     fn release_source(&mut self) {
         self.canvas.release_hdr_source();
+        self.frame_info = None;
     }
 
     fn prewarm_effects(&mut self) {

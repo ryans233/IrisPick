@@ -7,6 +7,9 @@ resident app unless noted.
 # Adapters, surface formats, colour spaces, HDR display metadata
 cargo run -p irispick -- --hdr-probe
 
+# Detected platform, session, compositor and active runtime capabilities
+cargo run -p irispick -- --diagnostics-probe
+
 # Capture the cursor monitor and print format/stride/centre pixel + curve
 cargo run -p irispick -- --capture-probe
 cargo run -p irispick -- --capture-probe --at-x 600 --at-y 401
@@ -20,6 +23,9 @@ cargo run -p irispick -- --zero-copy-probe
 cargo run -p irispick -- --ui-element-probe
 cargo run -p irispick -- --ui-element-probe --at-x 600 --at-y 401
 cargo run -p irispick -- --ui-element-probe --element-query parent --element-steps 8
+
+# Linux control refinement (the probe uses environment variables for preferences)
+IRISPICK_LINUX_ATSPI=1 cargo run -p irispick -- --ui-element-probe
 
 # Effective tone-map settings, app curve path, and existence of app.json
 cargo run -p irispick -- --tonemap
@@ -71,6 +77,35 @@ cargo run -p irispick -- --overlay --synthetic-frame --demo
 `--pin-crop-probe` reads back a synthetic selection crop exactly as the **Pin**
 button does. `--pin-auto-exit SECS` closes pin probes automatically.
 
+`--diagnostics-probe` prints the same report as **Settings → System →
+Diagnostics**: IrisPick version, platform and session summary plus each
+detected capability (screen capture, HDR, zero-copy, element detection,
+hotkeys, tray, launch at login, IPC, permissions) with an
+`active` / `fallback` / `unavailable` badge.
+The Settings page can refresh the report and copy it to the clipboard for bug
+reports on Windows, macOS and Linux. On macOS, when AX control access is
+missing, the Diagnostics page shows a numbered permission guide and an
+**Open Permission Settings** button that opens the right Privacy & Security
+pane (`System & App Protection Override` on macOS 27.3+, `Accessibility` before
+that). On macOS 27.3+, add `/Applications/IrisPick.app` with `+` and choose
+**Override System Protections**; the per-app **Choose Apps** option only
+grants access to the selected apps. Entering element-detection mode with Tab
+also triggers the legacy system prompt once on systems where that prompt is
+still honored.
+
+On Linux, the [resident report](linux.md#diagnostics) supplements the session
+probe with actual shortcut registrations and recent capture results for this
+display. On Wayland, compare **Display mode** for the current connector
+with **Last capture** for the most recent frame. The live curve requires
+an HDR frame. Run `irispick --ipc-path` in the desktop session to locate its
+resident socket. If a shared texture import fails, the standalone `--overlay`
+probe retries once with CPU pixels. It exits with an error if initialization
+or rendering fails.
+
+For an output to the left of the primary display, use signed screen
+coordinates such as `--ui-element-probe --at-x -100 --at-y 120`. Capture
+probes take non-negative pixel coordinates within the selected frame.
+
 ## Logs and measurements
 
 `RUST_LOG=info` enables lifecycle logs. The resident logs
@@ -79,9 +114,10 @@ interval starts when the request reaches the app and includes dispatch,
 capture, GPU initialization and upload. Older phase logs remain for diagnosis
 but overlap on the cold path, so do not sum them.
 
-`--capture-probe` prints the raw scRGB value and the `#RRGGBB` produced by the
-same `ToneMapSettings` used by the GPU pass. It uses the CPU readback path;
-`--zero-copy-probe` exercises shared-texture import. On macOS both require
+`--capture-probe` reports the CPU capture mode and a sample pixel. For HDR
+it prints the scRGB value and the `#RRGGBB` produced by the GPU pass's tone
+settings. For SDR it prints the original sRGB bytes and marks tone mapping
+inactive. `--zero-copy-probe` exercises shared-texture import. On macOS both require
 Screen Recording permission; without it they print
 `screen capture permission denied`.
 

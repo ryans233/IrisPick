@@ -3,19 +3,50 @@
 
 use super::*;
 
+impl Drop for OverlaySession {
+    fn drop(&mut self) {
+        // The resident backend and existing pins can outlive this overlay.
+        self.release_control_detection();
+    }
+}
+
 impl OverlaySession {
     pub fn window(&self) -> &Window {
         &self.window
     }
 
     /// Override runtime settings (including save policy). Call before attach.
-    pub fn set_runtime_settings(&mut self, settings: iris_config::RuntimeSettings) {
+    ///
+    /// `element_prefs` is resolved by the composition root from the runtime
+    /// settings, so the shared UI never branches on the target OS.
+    pub fn set_runtime_settings(
+        &mut self,
+        settings: iris_config::RuntimeSettings,
+        element_prefs: ElementPreferences,
+    ) {
         self.save = settings.save.clone();
         self.ui.apply_defaults(&settings.tool_defaults);
         self.shortcuts = settings.shot_shortcuts.clone();
         self.picker.settings = settings.clone();
         self.show_shortcut_hints = settings.show_shortcut_hints;
-        self.win_uia = settings.win_uia;
+        let was_enabled = self.element_prefs.enabled;
+        if !element_prefs.enabled || self.selection.is_some() {
+            self.release_control_detection();
+        } else if !was_enabled {
+            self.element_mode = true;
+        }
+        self.element_prefs = element_prefs;
+        self.element_only_window = !element_prefs.controls;
+        self.element_configured = false;
+        if !self.element_prefs.enabled {
+            self.element_mode = false;
+            self.element_preview = None;
+            self.element_result = None;
+        }
+        if self.element_mode && self.selection.is_none() {
+            self.configure_detector();
+            self.request_initial_control();
+        }
     }
 
     /// Mark when the user requested this shot. The overlay logs the elapsed
@@ -63,6 +94,7 @@ impl OverlaySession {
     /// textures stay allocated so a repeat inside the park window only writes
     /// new pixels into them.
     pub fn park(&mut self) {
+        self.release_control_detection();
         self.window.set_visible(false);
         self.renderer.park();
         self.reset_transient();
@@ -127,8 +159,8 @@ impl OverlaySession {
         self.auto_saved = false;
         // Element detection is part of the screenshot mode from the start;
         // `W` only turns it off/on again (e.g. to draw a manual selection).
-        self.element_mode = true;
-        self.element_only_window = false;
+        self.element_mode = self.element_detection_available();
+        self.element_only_window = !self.element_prefs.controls;
         self.element_configured = false;
         self.element_preview = None;
         self.element_result = None;
@@ -136,7 +168,6 @@ impl OverlaySession {
         if let Some(detector) = self.platform.element_detector.as_deref() {
             detector.reset_cache();
         }
-        self.configure_detector();
         self.ui.close_requested = false;
         self.ui.toolbar_rect = None;
         self.ui.menu_rect = None;
@@ -184,11 +215,14 @@ impl OverlaySession {
         // repeat path allocates no 4K textures and takes no GPU wait.
         self.renderer.release_source();
         self.reset_transient();
+        self.configure_detector();
         self.sync_cursor_to_platform();
         self.renderer.upload_frame(frame)?;
         // Present a clean, annotation-free frame while the window is still
         // hidden so DWM cannot flash the previous shot's surface on reveal.
-        if let Err(err) = self.renderer.render(None) {
+        if self.platform.window.can_present_before_show()
+            && let Err(err) = self.renderer.render(None)
+        {
             log::debug!("pre-show render failed: {err}");
         }
         self.tone = *self.renderer.tone();
@@ -203,6 +237,7 @@ impl OverlaySession {
         self.window.set_visible(true);
         self.window.focus_window();
         self.platform.window.overlay_shown(&self.window);
+        self.request_initial_control();
         self.window.request_redraw();
         // Winit may not deliver the first RedrawRequested until an input event
         // on some macOS window states. Keep a short retry deadline so the
@@ -254,7 +289,20 @@ impl OverlaySession {
         let t_window = t_init.elapsed();
 
         let size = (frame_size.0.max(1), frame_size.1.max(1));
-        let scale = window.scale_factor() as f32;
+        let win_scale = window.scale_factor() as f32;
+        // The monitor's scale matches `bounds_phys` and is authoritative for
+        // the frame: winit can report another display's scale for newly
+        // created hidden windows on mixed-DPI desktops (and an integer output
+        // scale on fractional Wayland).
+        let scale = if monitor.scale > 0.0 && (win_scale - monitor.scale).abs() > 0.01 {
+            log::debug!(
+                "overlay scale: winit={win_scale} monitor={} — using monitor scale",
+                monitor.scale
+            );
+            monitor.scale
+        } else {
+            win_scale
+        };
         let renderer = host.create(RendererInit {
             window: window.clone(),
             size,
@@ -263,6 +311,7 @@ impl OverlaySession {
             monitor_handle: native_handle,
             adapter_luid: monitor.adapter_luid,
             window_handle: platform.window.native_handle(&window),
+            display_handle: Some(event_loop.owned_display_handle()),
         })?;
         let tone_default = iris_core::color::load_app_tonemap(&color_state);
         let tone = *renderer.tone();
@@ -272,7 +321,7 @@ impl OverlaySession {
             t_init.elapsed().as_millis()
         );
 
-        let mut state = Self {
+        let state = Self {
             window,
             renderer,
             platform,
@@ -289,7 +338,11 @@ impl OverlaySession {
             pending_action: None,
             raster: MaskRasterizer::new(),
             raster_cache: Vec::new(),
-            win_uia: false,
+            // Detector setup needs the user's runtime preferences first.
+            element_prefs: ElementPreferences {
+                enabled: false,
+                ..ElementPreferences::default()
+            },
             annotations: Vec::new(),
             history: Vec::new(),
             redo: Vec::new(),
@@ -363,7 +416,6 @@ impl OverlaySession {
             popup_rect: None,
             deadline: None,
         };
-        state.configure_detector();
 
         Ok(state)
     }
@@ -390,7 +442,9 @@ impl OverlaySession {
         self.renderer.upload_frame(frame)?;
         // Clear any stale swapchain content (including the previous shot's
         // annotations) before the window becomes visible.
-        if let Err(err) = self.renderer.render(None) {
+        if self.platform.window.can_present_before_show()
+            && let Err(err) = self.renderer.render(None)
+        {
             log::debug!("pre-show render failed: {err}");
         }
         let t_upload = started.elapsed();
@@ -409,6 +463,7 @@ impl OverlaySession {
         let t_focus = started.elapsed();
         self.platform.window.overlay_shown(&self.window);
         self.configure_detector();
+        self.request_initial_control();
         self.window.request_redraw();
         self.deadline = Some(Instant::now() + std::time::Duration::from_millis(16));
         log::info!(
@@ -435,11 +490,33 @@ impl OverlaySession {
             event_loop,
             frame.monitor.clone(),
             owner,
-            platform,
-            ocr,
+            platform.clone(),
+            ocr.clone(),
             host,
         )?;
-        state.attach(&mut frame)?;
+        let can_recapture = frame.shared.as_ref().is_some_and(|s| s.allows_recapture());
+        if let Err(error) = state.attach(&mut frame) {
+            // Import consumes the shared handle. Other failures (e.g. window
+            // placement or size) must not start another capture or picker.
+            if !can_recapture || frame.shared.is_some() || !frame.bytes.is_empty() {
+                return Err(error);
+            }
+            log::warn!("shared frame import failed ({error}), retrying with CPU pixels");
+            drop(state);
+            host.expire();
+            let result = platform.capture.capture(&frame.monitor, false);
+            platform.capture.end_capture();
+            frame = result.map_err(|e| format!("CPU recapture after import failure: {e}"))?;
+            state = Self::prepare(
+                event_loop,
+                frame.monitor.clone(),
+                owner,
+                platform,
+                ocr,
+                host,
+            )?;
+            state.attach(&mut frame)?;
+        }
         if demo {
             state.selection = Some(RectF::new(
                 0.0,

@@ -32,7 +32,9 @@ use winit::window::{CursorIcon, Window, WindowId, WindowLevel};
 
 use crate::recognition::{self, AsyncResult, QrCode, ResultPopup};
 use iris_config::{Hotkey, Modifier, ShotShortcutId, ShotShortcuts};
-use iris_element::{DetectorConfig, ElementDetection, ElementQuery, PointI, is_stale};
+use iris_element::{
+    DetectorConfig, ElementDetection, ElementPreferences, ElementQuery, PointI, is_stale,
+};
 use iris_ocr::{OcrDocument, OcrResultHandle, OcrService};
 use iris_platform::Platform;
 use iris_render_api::{OverlayRenderer, RendererHost, RendererInit};
@@ -493,24 +495,33 @@ enum DragState {
     },
 }
 
+/// Runtime settings and resolved element preferences for [`run`].
+pub struct RunOptions {
+    pub settings: iris_config::RuntimeSettings,
+    pub element_prefs: ElementPreferences,
+}
+
 /// Standalone runner used by `--overlay` (development / diagnostics).
 pub fn run(
+    event_loop: EventLoop<()>,
     frame: CapturedFrame,
     demo: bool,
     platform: Platform,
     ocr: Arc<OcrService>,
     host: &mut dyn RendererHost,
-    settings: iris_config::RuntimeSettings,
+    options: RunOptions,
 ) -> Result<(), String> {
     struct Dev<'a> {
         frame: Option<CapturedFrame>,
         demo: bool,
 
         settings: iris_config::RuntimeSettings,
+        element_prefs: ElementPreferences,
         platform: Platform,
         ocr: Arc<OcrService>,
         host: &'a mut dyn RendererHost,
         session: Option<OverlaySession>,
+        error: Option<String>,
     }
     impl ApplicationHandler for Dev<'_> {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -530,7 +541,7 @@ pub fn run(
                 self.host,
             );
             if let Ok(session) = &mut session {
-                session.set_runtime_settings(self.settings.clone());
+                session.set_runtime_settings(self.settings.clone(), self.element_prefs);
             }
             match session {
                 Ok(session) => {
@@ -538,7 +549,7 @@ pub fn run(
                     self.session = Some(session);
                 }
                 Err(err) => {
-                    log::error!("overlay init failed: {err}");
+                    self.error = Some(format!("overlay init failed: {err}"));
                     event_loop.exit();
                 }
             }
@@ -556,6 +567,9 @@ pub fn run(
                     OverlayAction::Close
                 )
             {
+                if session.render_failed() {
+                    self.error = Some("overlay rendering failed".into());
+                }
                 event_loop.exit();
             }
         }
@@ -573,18 +587,20 @@ pub fn run(
         }
     }
 
-    let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let mut app = Dev {
         frame: Some(frame),
         demo,
-        settings,
+        settings: options.settings,
+        element_prefs: options.element_prefs,
 
         platform,
         ocr,
         host,
         session: None,
+        error: None,
     };
-    event_loop.run_app(&mut app).map_err(|e| e.to_string())
+    event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
+    app.error.map_or(Ok(()), Err)
 }
 
 pub struct RasterCacheEntry {
@@ -649,13 +665,13 @@ pub struct OverlaySession {
     monitor: isize,
     /// Physical screen bounds of the monitor this overlay covers.
     monitor_bounds: RectI,
+    /// Platform-resolved element-detection preferences (set with settings).
+    element_prefs: ElementPreferences,
     /// Window/UI element detection (`Tab` toggles, `Shift+Tab` window-only).
     element_mode: bool,
     /// Snapshot has been rebuilt for this session.
     element_configured: bool,
     element_only_window: bool,
-    /// Windows-only UIA refinement (env `IRISPICK_WIN_UIA`, default off).
-    win_uia: bool,
     /// Highlight-only rectangle from the detector; a click confirms it.
     element_preview: Option<RectF>,
     element_result: Option<ElementDetection>,
@@ -740,6 +756,11 @@ pub struct OverlaySession {
 }
 
 impl OverlaySession {
+    /// An HDR display can supply an SDR screenshot through a fallback path.
+    fn frame_is_hdr(&self) -> bool {
+        self.renderer.frame().is_some_and(|frame| frame.hdr)
+    }
+
     /// True while the OCR tool is active.
     pub(super) fn ocr_mode(&self) -> bool {
         self.ui.tool == Tool::Ocr
@@ -759,6 +780,13 @@ impl OverlaySession {
     pub fn ocr_document(&self) -> Option<&OcrDocument> {
         self.ocr_document.as_ref()
     }
+}
+
+fn frame_allows_shortcut(id: ShotShortcutId, hdr: bool) -> bool {
+    hdr || !matches!(
+        id,
+        ShotShortcutId::HdrCurve | ShotShortcutId::ExposureDown | ShotShortcutId::ExposureUp
+    )
 }
 
 fn rect_between(a: PointF, b: PointF) -> RectF {
@@ -793,6 +821,18 @@ mod tests {
         hotkey_matches, hotkey_matches_with_sides, next_group_tool, outside_resize_icon,
     };
     use super::*;
+
+    #[test]
+    fn sdr_shortcuts_skip_only_live_tone_mapping() {
+        use ShotShortcutId::{ExposureDown, ExposureUp, HdrCurve};
+        for (id, _) in ShotShortcuts::default().entries() {
+            assert!(frame_allows_shortcut(id, true));
+            assert_eq!(
+                frame_allows_shortcut(id, false),
+                ![HdrCurve, ExposureDown, ExposureUp].contains(&id)
+            );
+        }
+    }
 
     #[test]
     fn overlay_shortcuts_match_main_keyboard_digits_and_platform_modifiers() {

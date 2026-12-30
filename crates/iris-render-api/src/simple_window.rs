@@ -16,6 +16,14 @@ use winit::window::{Window, WindowId};
 /// One backend-neutral egui window body. The host owns the platform window,
 /// surface, input state and presenter.
 pub trait SimpleUi {
+    /// Invalidate resources belonging to the previous window and egui context.
+    fn on_window_recreated(&mut self) {}
+
+    /// Restore the user's stacking preference when remapping a floating pin.
+    fn pin_topmost(&self) -> bool {
+        true
+    }
+
     /// Draw one frame. `close` means the window should be dropped after this
     /// frame (the host also closes on `CloseRequested` / Esc).
     fn show(&mut self, ctx: &Context, raw: RawInput) -> (FullOutput, bool);
@@ -31,6 +39,35 @@ pub trait SimpleUi {
     /// Return `false` to keep it open (e.g. to show an unsaved-changes guard).
     fn allow_close(&mut self) -> bool {
         true
+    }
+
+    /// Surface-level opacity multiplier applied by hosts on platforms without
+    /// native window-wide opacity (e.g. Wayland premultiplied transparency).
+    fn surface_opacity(&self) -> f32 {
+        1.0
+    }
+}
+
+/// A remappable window keeps its UI alive when the compositor requires
+/// destroying the native window to hide it. All access is on the UI thread.
+impl<T: SimpleUi> SimpleUi for std::rc::Rc<std::cell::RefCell<T>> {
+    fn show(&mut self, ctx: &Context, raw: RawInput) -> (FullOutput, bool) {
+        self.borrow_mut().show(ctx, raw)
+    }
+    fn on_window_event(&mut self, window: &Window, event: &WindowEvent) {
+        self.borrow_mut().on_window_event(window, event);
+    }
+    fn allow_close(&mut self) -> bool {
+        self.borrow_mut().allow_close()
+    }
+    fn surface_opacity(&self) -> f32 {
+        self.borrow().surface_opacity()
+    }
+    fn pin_topmost(&self) -> bool {
+        self.borrow().pin_topmost()
+    }
+    fn on_window_recreated(&mut self) {
+        self.borrow_mut().on_window_recreated();
     }
 }
 
@@ -50,11 +87,24 @@ pub trait SimpleWindow {
     fn paint_once(&mut self) {}
 }
 
+/// Platform hook applied to window attributes before creation.
+///
+/// Receives the requested application id (or the default) and returns the
+/// adjusted attributes. Keeps OS window properties out of renderer backends.
+pub type PlatformWindowAttributes =
+    fn(&str, winit::window::WindowAttributes) -> winit::window::WindowAttributes;
+
 /// Creation-time policy shared by every simple window.
 #[derive(Clone, Debug)]
 pub struct SimpleWindowOptions {
     pub title: String,
+    /// Requested inner size in physical pixels, or logical points when
+    /// [`Self::logical_size`] is set.
     pub size: (u32, u32),
+    /// Interpret [`Self::size`] as logical points and let the window system
+    /// apply the actual (including fractional) window scale factor. Needed
+    /// on Wayland where no primary monitor is reported before creation.
+    pub logical_size: bool,
     pub resizable: bool,
     /// `true` (the default) closes on Esc. Set `false` when the content uses
     /// Esc for its own cancel/edit action.
@@ -71,6 +121,15 @@ pub struct SimpleWindowOptions {
     /// Show the window at creation. `false` lets the caller apply native
     /// taskbar/transition attributes before the first paint.
     pub visible: bool,
+    /// Request a transparent window backing and premultiplied surface alpha.
+    pub transparent: bool,
+    /// Allow dithering when reducing gradients to the surface bit depth.
+    pub dithering: bool,
+    /// Optional platform application ID (e.g. Wayland `xdg_toplevel.app_id`).
+    pub app_id: Option<String>,
+    /// Platform attribute hook applied at window creation (see
+    /// [`PlatformWindowAttributes`]).
+    pub platform_attributes: Option<PlatformWindowAttributes>,
 }
 
 impl SimpleWindowOptions {
@@ -78,17 +137,28 @@ impl SimpleWindowOptions {
         Self {
             title: title.into(),
             size,
+            logical_size: false,
             resizable: false,
             close_on_escape: true,
             always_on_top: false,
             decorations: true,
             position: None,
             visible: true,
+            transparent: false,
+            dithering: true,
+            app_id: None,
+            platform_attributes: None,
         }
     }
 
     pub fn resizable(mut self, resizable: bool) -> Self {
         self.resizable = resizable;
+        self
+    }
+
+    /// Interpret [`Self::size`] as logical points instead of physical pixels.
+    pub fn logical_size(mut self, logical_size: bool) -> Self {
+        self.logical_size = logical_size;
         self
     }
 
@@ -120,6 +190,29 @@ impl SimpleWindowOptions {
     /// Control visibility at creation time (see [`Self::visible`]).
     pub fn visible(mut self, visible: bool) -> Self {
         self.visible = visible;
+        self
+    }
+
+    /// Request a transparent window backing (see [`Self::transparent`]).
+    pub fn transparent(mut self, transparent: bool) -> Self {
+        self.transparent = transparent;
+        self
+    }
+
+    pub fn dithering(mut self, enabled: bool) -> Self {
+        self.dithering = enabled;
+        self
+    }
+
+    /// Set the platform application ID (see [`Self::app_id`]).
+    pub fn app_id(mut self, app_id: impl Into<String>) -> Self {
+        self.app_id = Some(app_id.into());
+        self
+    }
+
+    /// Install the platform attributes hook applied at creation.
+    pub fn platform_attributes(mut self, hook: Option<PlatformWindowAttributes>) -> Self {
+        self.platform_attributes = hook;
         self
     }
 }

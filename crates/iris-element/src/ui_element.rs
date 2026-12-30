@@ -22,7 +22,8 @@ pub struct PointI {
 pub enum ElementKind {
     /// Top-level window only (no finer element, or window-only mode).
     Window,
-    /// MSAA / `IAccessible` descendant.
+    /// Accessibility-tree descendant (MSAA/`IAccessible` on Windows, AT-SPI on
+    /// Linux).
     Accessible,
     /// Win32 child window.
     ChildWindow,
@@ -199,18 +200,58 @@ pub struct ElementDetection {
     pub detection_ms: u64,
 }
 
+/// Platform-resolved user preferences for element detection.
+///
+/// The composition root maps runtime settings to these capability flags so
+/// shared UI code never branches on the target OS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElementPreferences {
+    /// Whether element detection is available at all.
+    pub enabled: bool,
+    /// Start a capture with control-level refinement instead of window-only.
+    pub controls: bool,
+    /// Platform accessibility refinement (for example Windows UIA) opt-in.
+    pub refine: bool,
+    /// Query the element under the cursor on show before any pointer move.
+    pub prefetch_initial_hit: bool,
+}
+
+impl Default for ElementPreferences {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            controls: true,
+            refine: false,
+            prefetch_initial_hit: false,
+        }
+    }
+}
+
 /// Per-session detector settings. Call [`UiElementDetector::configure`] when a
 /// new screenshot session starts (the snapshot is session-level).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct DetectorConfig {
     /// Skip all refinement: report the top-level window rectangle only.
     pub only_window: bool,
     /// Native handles to exclude from the snapshot (our own overlay windows).
     pub excluded: Vec<isize>,
-    /// Windows-only: allow UIA refinement in addition to MSAA. Off by default:
-    /// coarse UIA nodes can override a finer MSAA hit and then stick via the
-    /// point cache.
-    pub win_uia: bool,
+    /// Element detection is enabled; `false` makes queries return no element.
+    pub enabled: bool,
+    /// Platform accessibility refinement (Windows UIA); opt-in because coarse
+    /// UIA nodes can override a finer MSAA hit and then stick via the point
+    /// cache.
+    pub refine: bool,
+}
+
+impl Default for DetectorConfig {
+    fn default() -> Self {
+        Self {
+            only_window: false,
+            excluded: Vec::new(),
+            enabled: true,
+            refine: false,
+        }
+    }
 }
 
 /// Async element detector. Requests are coalesced by kind inside the backend:
@@ -223,4 +264,8 @@ pub trait UiElementDetector: Send + Sync {
     fn take_results(&self) -> Vec<ElementDetection>;
     /// Drop point/refinement caches without rebuilding the window snapshot.
     fn reset_cache(&self);
+    /// Drop platform control/accessibility refinement resources without
+    /// rebuilding the window snapshot. Queued requests are treated as
+    /// window-only until the next [`Self::configure`]. Default is a no-op.
+    fn release_controls(&self) {}
 }

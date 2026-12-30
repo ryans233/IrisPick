@@ -382,7 +382,33 @@ impl CanvasHost {
     ) -> Result<Self, String> {
         let init = Instant::now();
         let tex_format = CANVAS_FORMAT;
-        let format = CANVAS_FORMAT;
+        let caps = surface.get_capabilities(&gpu.adapter);
+        let format = if caps.formats.contains(&CANVAS_FORMAT) {
+            CANVAS_FORMAT
+        } else {
+            caps.formats
+                .iter()
+                .copied()
+                .find(|f| f.is_srgb())
+                .or_else(|| caps.formats.first().copied())
+                .ok_or_else(|| "surface has no formats".to_string())?
+        };
+        let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+            wgpu::CompositeAlphaMode::Opaque
+        } else {
+            caps.alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto)
+        };
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else {
+            caps.present_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::PresentMode::Fifo)
+        };
         let color_space = wgpu::SurfaceColorSpace::Srgb;
 
         let width = frame_size.0.max(1);
@@ -393,9 +419,9 @@ impl CanvasHost {
             color_space,
             width,
             height,
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             desired_maximum_frame_latency: 1,
-            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            alpha_mode,
             view_formats: vec![],
         };
         surface.configure(&gpu.device, &config);
@@ -2238,12 +2264,22 @@ fn upload_textures(
     size: wgpu::Extent3d,
 ) -> Result<Option<wgpu::Texture>, String> {
     let (base, composite) = (targets.base, targets.composite);
+    let imported = if let Some(shared) = frame.shared.take() {
+        match importer.import(&gpu.device, &gpu.queue, shared, frame.width, frame.height)? {
+            iris_gpu_api::ImportedFrame::Texture(texture) => Some(texture),
+            iris_gpu_api::ImportedFrame::CpuFallback { bytes, reason } => {
+                log::warn!("Shared import failed ({reason}), uploading CPU pixels");
+                frame.bytes = bytes;
+                None
+            }
+        }
+    } else {
+        None
+    };
     if frame.format == FrameFormat::Bgra8Srgb
-        && let Some(shared) = frame.shared.take()
+        && let Some(imported) = &imported
     {
-        // Zero-copy SDR: both textures are Bgra8UnormSrgb, so a plain GPU
-        // copy lands the shared pixels in the base without any tone pass.
-        let imported = importer.import(&gpu.device, shared, frame.width, frame.height)?;
+        // Both textures are Bgra8UnormSrgb, so a plain GPU copy suffices.
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -2257,10 +2293,9 @@ fn upload_textures(
         return Ok(None);
     }
     if frame.format == FrameFormat::Rgba16FloatScRgb {
-        if let Some(shared) = frame.shared.take() {
+        if let Some(imported) = imported {
             // Zero-copy: tone-map straight from the shared scRGB texture and
             // keep it alive so the curve panel can re-run the pass.
-            let imported = importer.import(&gpu.device, shared, frame.width, frame.height)?;
             let source = imported.create_view(&wgpu::TextureViewDescriptor::default());
             let target = base.create_view(&wgpu::TextureViewDescriptor::default());
             let mut encoder = gpu
@@ -2280,10 +2315,65 @@ fn upload_textures(
             gpu.queue.submit([encoder.finish()]);
             return Ok(Some(imported));
         }
-        // CPU fallback (no shared handle): apply the same maths on the CPU.
-        let (data, bytes_per_row) = pack_tonemapped(frame, tone);
-        write_and_copy(gpu, base, composite, &data, bytes_per_row, size);
-        return Ok(None);
+        // CPU HDR frame (e.g. portal PipeWire capture): keep the raw FP16
+        // source in a texture so curve edits re-run the same GPU tone pass.
+        let hdr_source = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hdr-cpu-source"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let row = frame.width as usize * 8;
+        let total = row * frame.height as usize;
+        let (data, bytes_per_row) = if frame.stride == row
+            && row.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize)
+            && frame.bytes.len() >= total
+        {
+            (
+                std::borrow::Cow::Borrowed(&frame.bytes[..total]),
+                row as u32,
+            )
+        } else {
+            let (packed, padded) = pack_frame(frame);
+            (std::borrow::Cow::Owned(packed), padded)
+        };
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &hdr_source,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: Some(size.height),
+            },
+            size,
+        );
+        let source = hdr_source.create_view(&wgpu::TextureViewDescriptor::default());
+        let target = base.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("hdr-upload"),
+            });
+        tonemap.record(
+            gpu,
+            &mut encoder,
+            &source,
+            &target,
+            tone,
+            frame.color_state.source_scale(),
+        );
+        copy_base_to_composite(&mut encoder, base, composite, size);
+        gpu.queue.submit([encoder.finish()]);
+        return Ok(Some(hdr_source));
     }
 
     // A tightly packed row that is already 256-byte aligned can be uploaded
@@ -2420,28 +2510,6 @@ fn pack_frame(frame: &CapturedFrame) -> (Vec<u8>, u32) {
     for y in 0..frame.height as usize {
         let src = &frame.bytes[y * frame.stride..y * frame.stride + row];
         data[y * padded..y * padded + row].copy_from_slice(src);
-    }
-    (data, padded as u32)
-}
-
-/// CPU fallback for HDR frames that did not arrive as a shared texture.
-fn pack_tonemapped(frame: &CapturedFrame, tone: &ToneMapSettings) -> (Vec<u8>, u32) {
-    let row = frame.width as usize * 4;
-    let padded = align_up(row, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
-    let mut data = vec![0u8; padded * frame.height as usize];
-    for y in 0..frame.height as usize {
-        let out = &mut data[y * padded..y * padded + row];
-        for x in 0..frame.width as usize {
-            let Some(px) = frame.linear_pixel(x as u32, y as u32) else {
-                continue;
-            };
-            let s = tone.to_srgb8(px);
-            let o = x * 4;
-            out[o] = s.b;
-            out[o + 1] = s.g;
-            out[o + 2] = s.r;
-            out[o + 3] = s.a;
-        }
     }
     (data, padded as u32)
 }

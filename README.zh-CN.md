@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-IrisPick 是一款适用于 Windows 和 macOS 26+ 的截图、标注与 OCR 工具。它常驻系统托盘或菜单栏，在你要截取的显示器上打开覆盖层，让你无需打开其他应用即可裁剪、标记、从图片中提取文字，或将截图变成悬浮贴图。
+IrisPick 是一款适用于 Windows、macOS 26+ 和 Linux（Wayland 和 X11）的截图、标注与 OCR 工具。它常驻系统托盘或菜单栏，在你要截取的显示器上打开覆盖层，让你无需打开其他应用即可裁剪、标记、从图片中提取文字，或将截图变成悬浮贴图。
 
 ## 核心优势
 
@@ -14,9 +14,9 @@ IrisPick 专为连续多次截图而设计。它默认在托盘空闲，并在�
 
 ### HDR 捕获与实时曲线
 
-在 HDR 显示器上，IrisPick 会捕获完整 HDR 范围，并将其转换为标准图像用于覆盖层显示和导出。按 `H` 或点击滑块按钮，可在冻结的截图上打开 HDR 曲线面板：调整纸白、峰值亮度、曝光、高光拐点/肩部、暗部趾部和对比度。预览会实时更新，曲线也可以保存并在后续截图中重新加载。
+收到 HDR 截图时，按 `H` 或点击滑块按钮，可以实时调整 HDR 转 SDR 曲线并保存预设。即使显示器已启用 HDR，桌面也可能提供 SDR 截图，此时工具栏会隐藏曲线按钮。
 
-默认设置不会改变 SDR 内容——普通白色仍保持白色——所有复制或保存的图像均为标准 sRGB 文件。HDR 捕获在 Windows 和 Apple Silicon Mac 上可用。
+默认设置会保留 SDR 内容的原色，复制和保存的图像均为标准 sRGB。Windows、Apple Silicon Mac 和[部分 Wayland 桌面](docs/linux.md#capture-and-color)支持 HDR 捕获。
 
 ### 本地 OCR，直接作用在截图上
 
@@ -36,6 +36,7 @@ OCR 完全在你的设备上运行，使用本地 PP-OCRv6 模型。无需账号
 
 - **Windows：** 下载 `IrisPick-<version>-windows-x64.zip`，解压后运行 `irispick.exe`。IrisPick 常驻系统托盘。按 `F1` 截取光标所在显示器。
 - **macOS 26+：** 下载 `IrisPick-<version>-macos-*.dmg`，打开后把 `IrisPick.app` 拖入应用程序文件夹。首次截图时 macOS 会请求屏幕录制权限；窗口检测还会请求辅助功能权限。菜单栏项会显示 IrisPick；按 `⌥⇧1` 截取光标所在显示器。发布版本使用临时签名，macOS 可能会要求确认打开应用。
+- **Linux** 支持 Wayland 和 X11（x86_64、aarch64）。可安装对应架构的 `.deb` 或 `.rpm` 包，也可解压 `.tar.gz` 后运行 `./install-linux.sh`；仓库同时提供 Flatpak 清单。启动 `irispick` 后按 `Alt+Shift+1` 截图。桌面权限、手动绑定快捷键、Flatpak、NixOS 与 Arch Linux 安装方式见 [Linux 指南](docs/linux.md)。
 
 `Esc` 关闭覆盖层并使 IrisPick 返回托盘。OCR 模型随发布包提供，无需单独下载或配置。
 
@@ -49,6 +50,7 @@ OCR 完全在你的设备上运行，使用本地 PP-OCRv6 模型。无需账号
 - [构建](docs/building.md)：源码构建、发布打包、macOS 签名与权限
 - [架构](docs/architecture.md)：模块边界、渲染器、HDR 管线、热缓存与 OCR 内部实现
 - [诊断](docs/diagnostics.md)：命令行探测、日志与后端对比
+- [Linux 功能支持矩阵（英文）](docs/linux.md#window-manager-support-matrix)和[安装指南](docs/linux.md#installation)
 - [致谢](CREDIT.md)：第三方组件
 
 ## 许可证

@@ -2,7 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
-IrisPick is a screenshot, annotation and OCR tool for Windows and macOS 26+.
+IrisPick is a screenshot, annotation and OCR tool for Windows, macOS 26+ and
+Linux (Wayland and X11).
 It sits in the system tray or menu bar and opens an overlay over the monitor
 you're capturing, so you can crop, mark things up, copy text out of the image
 or turn the shot into a floating pin without opening another app.
@@ -25,16 +26,13 @@ can choose between faster repeat screenshots and lower resource usage.
 
 ### HDR capture with a live tone curve
 
-On an HDR display IrisPick captures the full HDR range and converts it to a
-standard image for the overlay and exports. Press `H` or click the sliders
-button to open the HDR curve panel on the frozen screenshot: adjust paper
-white, peak brightness, exposure, highlight knee/shoulder, shadow toe and
-contrast. The preview updates live, and curves can be saved and reloaded for
-later shots.
+When the desktop delivers an HDR frame, press `H` or click the sliders button
+to adjust the live HDR to SDR preview. Save curves for later shots. For SDR
+frames the toolbar hides the curve button, even on an HDR display.
 
 Default settings leave SDR content unchanged — normal white stays white — and
 all copied or saved images are standard sRGB files. HDR capture is available on
-Windows and on Apple Silicon Macs.
+Windows, Apple Silicon Macs and [compatible Wayland desktops](docs/linux.md#capture-and-color).
 
 ### Local OCR, directly on the screenshot
 
@@ -77,6 +75,11 @@ The easiest way to install IrisPick is to download a build from
   permission. The menu bar item shows IrisPick; press `⌥⇧1` to capture the
   monitor under the cursor. Release builds are ad-hoc signed, so macOS may ask
   you to confirm opening the app.
+- **Linux** supports Wayland and X11 on x86_64 and aarch64. Install the `.deb`
+  or `.rpm` for your architecture, or extract the `.tar.gz` and run
+  `./install-linux.sh`; a Flatpak manifest is also included. Launch `irispick`
+  and press `Alt+Shift+1` to capture. See the [Linux guide](docs/linux.md) for
+  desktop permissions, manual shortcuts, Flatpak, NixOS and Arch Linux.
 
 `Esc` closes the overlay and returns IrisPick to the tray. OCR models ship with
 the release packages, so there is no separate download or setup step.
@@ -97,6 +100,8 @@ you do not need a Rust toolchain to use the release builds.
   pipeline, warm caching and OCR internals
 - [Diagnostics](docs/diagnostics.md): command-line probes, logs and backend
   comparisons
+- [Linux support matrix](docs/linux.md#window-manager-support-matrix) and
+  [installation guide](docs/linux.md#installation)
 - [Credits](CREDIT.md): third-party components
 
 ## License

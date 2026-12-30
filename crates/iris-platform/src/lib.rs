@@ -1,4 +1,4 @@
-//! Platform seams shared by the Windows and macOS implementations.
+//! Platform seams shared by the Windows, macOS and Linux implementations.
 //!
 //! The UI layer talks to the platform, element and renderer seams only; it
 //! never imports an OS module. A platform backend supplies:
@@ -12,14 +12,38 @@
 //! Shared-texture import is a separate wgpu-facing seam in `iris-gpu-api`, so
 //! this crate stays free of GPU framework types.
 //!
-//! Everything else (`iris-core`, `iris-ui`) is platform-independent. A macOS
-//! backend implements the same traits with ScreenCaptureKit, AppKit and
-//! `NSPasteboard`; `iris-ui::overlay` and the canvas do not change.
+//! Everything else (`iris-core`, `iris-ui`) is platform-independent. The
+//! Windows, macOS and Linux backends implement the same traits; target-specific
+//! choices are resolved in `iris-native`, so `iris-ui::overlay` and the canvas
+//! do not change.
 
 pub use iris_element::UiElementDetector;
 use std::sync::Arc;
 
 use iris_core::frame::{CapturedFrame, MonitorInfo};
+
+/// Outcome of ensuring the platform element-detection helper is active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ElementSetup {
+    /// This desktop does not need a helper extension.
+    NotApplicable,
+    /// Window/element detection is ready now.
+    Ready,
+    /// A helper was installed or enabled; restarting the session activates it.
+    NeedsRestart,
+    /// Installing or enabling the helper extension failed.
+    Declined(String),
+}
+
+/// Result of the interactive element-detection setup flow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementSetupResult {
+    /// Nothing changed.
+    Unchanged,
+    /// The user declined; the preference was disabled and persisted.
+    DisabledPreference,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
     #[error("screen capture is unavailable")]
@@ -34,10 +58,22 @@ pub enum CaptureError {
     NoMonitor,
     #[error("screen capture permission denied")]
     PermissionDenied,
+    #[error("screen capture cancelled")]
+    Cancelled,
+}
+
+impl CaptureError {
+    /// Only retry errors that could be specific to shared-texture capture.
+    pub fn can_retry_cpu(&self) -> bool {
+        matches!(
+            self,
+            Self::Backend(_) | Self::HdrFormatRejected | Self::Unsupported
+        )
+    }
 }
 
 /// Events raised by the OS tray / status-bar integration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppEvent {
     Screenshot,
     About,
@@ -53,6 +89,8 @@ pub enum AppEvent {
     /// Tray-menu restore of the last closed pin.
     TrayRestorePin,
     TogglePins,
+    PinFiles(Vec<std::path::PathBuf>),
+    PinText(String),
 }
 
 /// Actions exposed by a pin's context menu. Kept backend-neutral so the
@@ -79,6 +117,31 @@ pub enum PinMenuAction {
     Close,
 }
 
+impl PinMenuAction {
+    /// Short localized label for native platform context menus.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CopyImage => iris_i18n::t("Copy image"),
+            Self::SaveImage => iris_i18n::t("Save image"),
+            Self::CopyOriginal => iris_i18n::t("Copy original image"),
+            Self::SaveOriginal => iris_i18n::t("Save original image as"),
+            Self::Thumbnail => iris_i18n::t("Thumbnail mode"),
+            Self::Brighten => iris_i18n::t("Brightness +10%"),
+            Self::Darken => iris_i18n::t("Brightness -10%"),
+            Self::RestoreImage => iris_i18n::t("Restore original image"),
+            Self::ResetZoom => iris_i18n::t("Reset zoom to 100%"),
+            Self::CopyText => iris_i18n::t("Copy all text"),
+            Self::PlainText => iris_i18n::t("Ignore formatting"),
+            Self::Topmost => iris_i18n::t("Pin on top"),
+            Self::Lock => iris_i18n::t("Lock"),
+            Self::Passthrough => iris_i18n::t("Mouse passthrough"),
+            Self::OpacityDown => iris_i18n::t("Opacity -5%"),
+            Self::OpacityUp => iris_i18n::t("Opacity +5%"),
+            Self::Close => iris_i18n::t("Close"),
+        }
+    }
+}
+
 /// Outcome of a native context menu. `Unsupported` lets `iris-ui` fall back
 /// to its in-window egui menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +165,11 @@ pub trait AppService {
 /// Screen capture backend. Implementations own their capture thread/session
 /// and must be safe to call from the UI thread.
 pub trait Capture: Send + Sync {
+    /// Interactive capture may need a system picker and may return another
+    /// output. Wait for its frame before preparing the overlay in that case.
+    fn interactive_capture(&self) -> bool {
+        false
+    }
     fn monitors(&self) -> Vec<MonitorInfo>;
     fn monitor_at_pointer(&self) -> Option<MonitorInfo>;
     /// Blocking capture of one monitor. `shared` asks for a platform shared
@@ -240,8 +308,59 @@ pub trait WindowOps: Send + Sync {
     /// Set a pinned window's overall opacity (1.0 = opaque).
     fn set_window_opacity(&self, _window: &winit::window::Window, _opacity: f32) {}
 
+    /// Whether the platform supports window-wide opacity directly. When
+    /// `false` (Wayland), pin windows request a transparent premultiplied
+    /// surface and scale output alpha during rendering instead.
+    fn supports_window_opacity(&self) -> bool {
+        true
+    }
+
+    /// Whether presenting a GPU frame before `set_visible(true)` is valid.
+    /// Wayland forbids committing a buffer to an `xdg_surface` before the
+    /// first `xdg_surface.configure` event.
+    fn can_present_before_show(&self) -> bool {
+        true
+    }
+
+    /// Whether hiding an overlay window (`set_visible(false)`) actually
+    /// unmaps it for warm parking. On Wayland `set_visible(false)` is a no-op,
+    /// so the overlay window/surface must be dropped on close instead.
+    fn supports_window_parking(&self) -> bool {
+        true
+    }
+
+    /// Whether a window created with `visible(false)` stays unmapped.
+    /// Wayland has no creation-time visibility flag, so a persistent helper
+    /// window would still register with the compositor and appear as a
+    /// taskbar/dock entry. Callers skip such helper windows when this is false.
+    fn supports_hidden_windows(&self) -> bool {
+        true
+    }
+
     /// Let pointer events fall through a pinned window to the apps behind it.
     fn set_mouse_passthrough(&self, _window: &winit::window::Window, _enabled: bool) {}
+
+    /// Keep the exit control interactive during passthrough. Its rectangle is
+    /// in physical pixels relative to the content area. None restores input.
+    fn set_pin_input_region(
+        &self,
+        window: &winit::window::Window,
+        exit: Option<iris_core::geometry::RectI>,
+    ) -> bool {
+        self.set_mouse_passthrough(window, exit.is_some());
+        true
+    }
+
+    /// Apply a pin's requested stacking level. Return false when the desktop
+    /// cannot change it so the UI keeps the previous state.
+    fn set_pin_topmost(&self, window: &winit::window::Window, enabled: bool) -> bool {
+        window.set_window_level(if enabled {
+            winit::window::WindowLevel::AlwaysOnTop
+        } else {
+            winit::window::WindowLevel::Normal
+        });
+        true
+    }
 
     /// Backing scale of the display where a new pin will be created, used to
     /// convert the logical image border into physical window pixels.
@@ -282,6 +401,21 @@ pub trait WindowOps: Send + Sync {
     /// Re-apply taskbar/tool-window attributes after the first show; some
     /// window systems reset them while applying visibility flags.
     fn floating_window_shown(&self, _window: &winit::window::Window) {}
+
+    /// Current physical origins by unique pin title before unmapping windows.
+    fn pin_window_positions(&self) -> std::collections::HashMap<String, (f64, f64)> {
+        Default::default()
+    }
+
+    /// Apply per-pin placement in physical pixels and stacking on each map.
+    fn pin_window_shown(
+        &self,
+        window: &winit::window::Window,
+        _topmost: bool,
+        _bounds: Option<iris_core::geometry::RectF>,
+    ) {
+        self.floating_window_shown(window);
+    }
 
     /// Open a native, non-clipped context menu for a pin at physical screen
     /// coordinates. The default is unsupported (in-window fallback).

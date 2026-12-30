@@ -62,7 +62,8 @@ fn push_unique(candidates: &mut Vec<PathBuf>, path: PathBuf) {
 ///
 /// 1. an explicitly supplied path;
 /// 2. `IRISPICK_OCR_MODEL_DIR`;
-/// 3. packaged locations next to the executable / in a macOS `Resources` dir;
+/// 3. packaged locations next to the executable / in a macOS `Resources` dir /
+///    Linux FHS and XDG data dirs;
 /// 4. the development cache `target/ocr-models/ppocrv6-small` in the current
 ///    directory or an ancestor.
 pub fn discover_model_dir(explicit: Option<&Path>) -> Result<PathBuf> {
@@ -96,7 +97,47 @@ pub fn discover_model_dir(explicit: Option<&Path>) -> Result<PathBuf> {
                 &mut candidates,
                 contents.join("Resources").join("ocr-models").join(MODEL_ID),
             );
+            // Unix/Nix prefix layout: <prefix>/bin/irispick -> <prefix>/share/irispick/ocr/...
+            #[cfg(all(unix, not(target_os = "macos")))]
+            push_unique(
+                &mut candidates,
+                contents
+                    .join("share")
+                    .join("irispick")
+                    .join("ocr")
+                    .join(MODEL_ID),
+            );
         }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            push_unique(
+                &mut candidates,
+                PathBuf::from(data_home)
+                    .join("irispick")
+                    .join("ocr")
+                    .join(MODEL_ID),
+            );
+        } else if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            push_unique(
+                &mut candidates,
+                PathBuf::from(home)
+                    .join(".local")
+                    .join("share")
+                    .join("irispick")
+                    .join("ocr")
+                    .join(MODEL_ID),
+            );
+        }
+        push_unique(
+            &mut candidates,
+            PathBuf::from("/usr/local/share/irispick/ocr").join(MODEL_ID),
+        );
+        push_unique(
+            &mut candidates,
+            PathBuf::from("/usr/share/irispick/ocr").join(MODEL_ID),
+        );
     }
     if let Ok(cwd) = std::env::current_dir() {
         for ancestor in cwd.ancestors().take(8) {

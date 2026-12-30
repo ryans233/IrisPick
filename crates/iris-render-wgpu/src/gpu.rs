@@ -18,15 +18,28 @@ pub const NATIVE_BACKENDS: wgpu::Backends = wgpu::Backends::PRIMARY;
 
 /// Instance using the platform's native backend. Cached: adapter enumeration
 /// is otherwise repeated for every overlay.
-pub fn instance() -> wgpu::Instance {
+///
+/// On Wayland, pass `Some(event_loop.owned_display_handle())` on the first
+/// call so wgpu can create Wayland surfaces against the live display.
+pub fn instance_with_display(
+    display: Option<winit::event_loop::OwnedDisplayHandle>,
+) -> wgpu::Instance {
     static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
     INSTANCE
         .get_or_init(|| {
-            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            let mut desc = match display {
+                Some(handle) => wgpu::InstanceDescriptor::new_with_display_handle(Box::new(handle)),
+                None => wgpu::InstanceDescriptor::new_without_display_handle(),
+            };
             desc.backends = NATIVE_BACKENDS;
             wgpu::Instance::new(desc)
         })
         .clone()
+}
+
+/// Instance using the platform's native backend without a display handle.
+pub fn instance() -> wgpu::Instance {
+    instance_with_display(None)
 }
 
 impl GpuContext {
@@ -99,9 +112,10 @@ fn request_adapter(
 }
 
 fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
+    let required_features = adapter.features() & wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("iris"),
-        required_features: wgpu::Features::empty(),
+        required_features,
         required_limits: wgpu::Limits::default(),
         experimental_features: Default::default(),
         memory_hints: Default::default(),

@@ -34,6 +34,7 @@ members = [
     "crates/iris-native",
     "crates/iris-ocr",
     "crates/iris-platform",
+    "crates/iris-platform-linux",
     "crates/iris-platform-win",
     "crates/iris-platform-mac",
     "crates/iris-render",

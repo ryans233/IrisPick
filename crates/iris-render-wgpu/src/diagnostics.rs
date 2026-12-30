@@ -12,9 +12,7 @@ use crate::NATIVE_BACKENDS;
 pub fn hdr_report(event_loop: &ActiveEventLoop) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
 
-    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-    desc.backends = NATIVE_BACKENDS;
-    let instance = wgpu::Instance::new(desc);
+    let instance = crate::gpu::instance_with_display(Some(event_loop.owned_display_handle()));
 
     for adapter in pollster::block_on(instance.enumerate_adapters(NATIVE_BACKENDS)) {
         let info = adapter.get_info();

@@ -569,6 +569,13 @@ mod tests {
             assert_eq!(keys.pin_clipboard.label(), "Option+Shift+2");
             assert_eq!(keys.restore_pin.label(), "Option+Shift+3");
         }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            assert_eq!(keys.screenshot.key, "1");
+            assert_eq!(keys.screenshot.label(), "Alt+Shift+1");
+            assert_eq!(keys.pin_clipboard.label(), "Alt+Shift+2");
+            assert_eq!(keys.restore_pin.label(), "Alt+Shift+3");
+        }
     }
 
     #[test]

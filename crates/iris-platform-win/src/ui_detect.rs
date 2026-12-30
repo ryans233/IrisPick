@@ -144,6 +144,10 @@ impl UiElementDetector for WindowsUiDetector {
     fn reset_cache(&self) {
         self.host.reset_cache();
     }
+
+    fn release_controls(&self) {
+        self.host.release_controls();
+    }
 }
 
 #[derive(Default)]
@@ -183,8 +187,11 @@ impl DetectorEngine for WindowsEngine {
         config: &DetectorConfig,
         policy: &DetectionPolicy,
     ) -> Option<UiElement> {
+        if !config.enabled {
+            return None;
+        }
         self.policy = policy.clone();
-        self.win_uia = config.win_uia;
+        self.win_uia = config.refine;
         self.detect_impl(query, cache, config.only_window)
     }
 
