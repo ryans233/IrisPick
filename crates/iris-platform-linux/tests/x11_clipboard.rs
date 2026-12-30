@@ -27,7 +27,7 @@ fn clipboard_outlives_capture_backend() {
     std::env::var("DISPLAY").expect("a private X11 display");
     assert!(iris_platform_linux::acquire_single_instance().unwrap());
     let _resident =
-        iris_platform_linux::service::PlatformService::start(|_| {}, Default::default()).unwrap();
+        iris_platform_linux::PlatformService::start(|_| {}, Default::default()).unwrap();
     let text = "IrisPick selection test";
     service.clipboard.copy_text(text).unwrap();
     let active = owner();

@@ -75,6 +75,7 @@ pub(crate) fn settings_window_options(event_loop: &ActiveEventLoop) -> SimpleWin
     let size = clamp_logical_window_size((1100.0, 820.0), monitor_logical_size(event_loop));
     SimpleWindowOptions::new(iris_i18n::t("IrisPick Settings"), size)
         .logical_size(true)
+        .platform_attributes(Some(iris_native::window_attributes))
         .resizable(true)
         .close_on_escape(false)
 }
@@ -86,7 +87,9 @@ pub(crate) fn about_window_options(event_loop: &ActiveEventLoop) -> SimpleWindow
         (f64::from(width), f64::from(height)),
         monitor_logical_size(event_loop),
     );
-    SimpleWindowOptions::new(iris_i18n::t("About IrisPick"), size).logical_size(true)
+    SimpleWindowOptions::new(iris_i18n::t("About IrisPick"), size)
+        .logical_size(true)
+        .platform_attributes(Some(iris_native::window_attributes))
 }
 
 #[derive(Parser, Debug)]
@@ -503,10 +506,11 @@ fn ui_element_probe(
     };
 
     let probe_settings = RuntimeSettings::from_env();
+    let prefs = iris_native::element_preferences(&probe_settings);
     detector.configure(DetectorConfig {
-        win_uia: probe_settings.win_uia,
-        linux_elements: probe_settings.linux_elements,
-        only_window: cfg!(target_os = "linux") && !probe_settings.linux_atspi,
+        enabled: prefs.enabled,
+        refine: prefs.refine,
+        only_window: !prefs.controls,
         ..Default::default()
     });
     detector.request(ElementQuery::Hit(point));
@@ -739,6 +743,7 @@ fn run_synthetic_overlay(
         iris_native::importer(),
     );
     let ocr = iris_native::ocr_service();
+    let element_prefs = iris_native::element_preferences(&settings);
     iris_ui::overlay::run(
         event_loop,
         frame,
@@ -746,7 +751,10 @@ fn run_synthetic_overlay(
         platform,
         ocr,
         host.as_mut(),
-        settings,
+        iris_ui::overlay::RunOptions {
+            settings,
+            element_prefs,
+        },
     )
     .map_err(|e| anyhow!("overlay: {e}"))?;
     Ok(())
@@ -786,6 +794,7 @@ fn run_overlay(demo: bool, settings: RuntimeSettings, kind: RendererKind) -> any
         iris_native::importer(),
     );
     let ocr = iris_native::ocr_service();
+    let element_prefs = iris_native::element_preferences(&settings);
     iris_ui::overlay::run(
         event_loop,
         frame,
@@ -793,7 +802,10 @@ fn run_overlay(demo: bool, settings: RuntimeSettings, kind: RendererKind) -> any
         platform,
         ocr,
         host.as_mut(),
-        settings,
+        iris_ui::overlay::RunOptions {
+            settings,
+            element_prefs,
+        },
     )
     .map_err(|e| anyhow!("overlay: {e}"))?;
     Ok(())

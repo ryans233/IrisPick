@@ -32,7 +32,9 @@ use winit::window::{CursorIcon, Window, WindowId, WindowLevel};
 
 use crate::recognition::{self, AsyncResult, QrCode, ResultPopup};
 use iris_config::{Hotkey, Modifier, ShotShortcutId, ShotShortcuts};
-use iris_element::{DetectorConfig, ElementDetection, ElementQuery, PointI, is_stale};
+use iris_element::{
+    DetectorConfig, ElementDetection, ElementPreferences, ElementQuery, PointI, is_stale,
+};
 use iris_ocr::{OcrDocument, OcrResultHandle, OcrService};
 use iris_platform::Platform;
 use iris_render_api::{OverlayRenderer, RendererHost, RendererInit};
@@ -493,6 +495,12 @@ enum DragState {
     },
 }
 
+/// Runtime settings and resolved element preferences for [`run`].
+pub struct RunOptions {
+    pub settings: iris_config::RuntimeSettings,
+    pub element_prefs: ElementPreferences,
+}
+
 /// Standalone runner used by `--overlay` (development / diagnostics).
 pub fn run(
     event_loop: EventLoop<()>,
@@ -501,13 +509,14 @@ pub fn run(
     platform: Platform,
     ocr: Arc<OcrService>,
     host: &mut dyn RendererHost,
-    settings: iris_config::RuntimeSettings,
+    options: RunOptions,
 ) -> Result<(), String> {
     struct Dev<'a> {
         frame: Option<CapturedFrame>,
         demo: bool,
 
         settings: iris_config::RuntimeSettings,
+        element_prefs: ElementPreferences,
         platform: Platform,
         ocr: Arc<OcrService>,
         host: &'a mut dyn RendererHost,
@@ -532,7 +541,7 @@ pub fn run(
                 self.host,
             );
             if let Ok(session) = &mut session {
-                session.set_runtime_settings(self.settings.clone());
+                session.set_runtime_settings(self.settings.clone(), self.element_prefs);
             }
             match session {
                 Ok(session) => {
@@ -581,7 +590,8 @@ pub fn run(
     let mut app = Dev {
         frame: Some(frame),
         demo,
-        settings,
+        settings: options.settings,
+        element_prefs: options.element_prefs,
 
         platform,
         ocr,
@@ -655,18 +665,13 @@ pub struct OverlaySession {
     monitor: isize,
     /// Physical screen bounds of the monitor this overlay covers.
     monitor_bounds: RectI,
-    /// Linux setting: whether AT-SPI control refinement is enabled by default.
-    atspi_enabled: bool,
+    /// Platform-resolved element-detection preferences (set with settings).
+    element_prefs: ElementPreferences,
     /// Window/UI element detection (`Tab` toggles, `Shift+Tab` window-only).
     element_mode: bool,
     /// Snapshot has been rebuilt for this session.
     element_configured: bool,
     element_only_window: bool,
-    /// Windows-only UIA refinement (env `IRISPICK_WIN_UIA`, default off).
-    win_uia: bool,
-    /// Linux-only element detection preference (`IRISPICK_LINUX_ELEMENTS`,
-    /// default on; on GNOME a disabled preference hides element mode).
-    elements_enabled: bool,
     /// Highlight-only rectangle from the detector; a click confirms it.
     element_preview: Option<RectF>,
     element_result: Option<ElementDetection>,

@@ -75,9 +75,8 @@ pub fn font_families() -> Vec<String> {
 
 /// Rasterize one line of proportional text into an 8-bit coverage mask.
 ///
-/// Used by platform-native popups (the Linux pin context menu) that draw
-/// text with tiny-skia instead of egui, sharing the process-wide font
-/// database above.
+/// Used by platform-native popups that draw text with tiny-skia instead of
+/// egui, sharing the process-wide font database above.
 pub fn rasterize_text_line(text: &str, font_px: f32, bold: bool) -> Option<(u32, u32, Vec<u8>)> {
     let px = font_px.max(1.0);
     let metrics = Metrics::new(px, px * 1.25);

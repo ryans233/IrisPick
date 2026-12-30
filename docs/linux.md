@@ -491,4 +491,8 @@ window size rounding on fractionally scaled displays.
    and run `irispick --pin-clipboard` to check file-list support.
 5. On X11, try the three default shortcuts with Caps Lock and Num Lock on.
    On Wayland without the shortcuts portal, test the compositor bindings.
-   See [Building](building.md#linux-packages) for automated Linux checks.
+   See [Building](building.md#linux-packages) for automated Linux checks and
+   the [Linux verification matrix](linux-verification.md) for hardware checks.
+6. On a checkout with a Vulkan GPU supporting DMA-BUF import/export, run
+   `cargo test -p iris-platform-linux --lib -- --ignored` to exercise the GPU
+   conversion parity tests.

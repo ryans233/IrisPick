@@ -227,6 +227,8 @@ pub struct SettingsUi {
     apply: Option<ApplyFn>,
     /// False in Windows D3D11-only builds; hides the wgpu backend option.
     wgpu_available: bool,
+    /// Which platform-specific settings cards to show.
+    settings_platform: iris_config::SettingsPlatform,
     /// Detected platform/session capabilities for the Diagnostics page.
     system_diagnostics: Option<SystemDiagnostics>,
     diagnostics_provider: Option<Box<dyn Fn() -> SystemDiagnostics>>,
@@ -278,6 +280,7 @@ impl SettingsUi {
             tone_defaults: ToneMapSettings::default(),
             apply: None,
             wgpu_available: true,
+            settings_platform: iris_config::SettingsPlatform::default(),
             system_diagnostics: None,
             diagnostics_provider: None,
             diagnostics_language: None,
@@ -330,6 +333,12 @@ impl SettingsUi {
     /// that do not include the wgpu backend (Windows D3D11-only releases).
     pub fn with_wgpu_available(mut self, available: bool) -> Self {
         self.wgpu_available = available;
+        self
+    }
+
+    /// Choose which platform-specific element-detection cards to show.
+    pub fn with_platform_settings(mut self, platform: iris_config::SettingsPlatform) -> Self {
+        self.settings_platform = platform;
         self
     }
 
@@ -1680,7 +1689,7 @@ impl SettingsUi {
             },
         );
 
-        if cfg!(target_os = "linux") {
+        if self.settings_platform.linux_elements {
             card(
                 ui,
                 iris_i18n::t("Element Detection"),
@@ -1707,21 +1716,22 @@ impl SettingsUi {
                 },
             );
         }
-        #[cfg(windows)]
-        card(
-            ui,
-            iris_i18n::t("Element Detection"),
-            Some(iris_i18n::t(
-                "Windows-only UI Automation refinement; off by default.",
-            )),
-            |ui| {
-                toggle(
-                    ui,
-                    iris_i18n::t("Windows UIA refinement"),
-                    &mut self.runtime.win_uia,
-                );
-            },
-        );
+        if self.settings_platform.windows_uia {
+            card(
+                ui,
+                iris_i18n::t("Element Detection"),
+                Some(iris_i18n::t(
+                    "Windows-only UI Automation refinement; off by default.",
+                )),
+                |ui| {
+                    toggle(
+                        ui,
+                        iris_i18n::t("Windows UIA refinement"),
+                        &mut self.runtime.win_uia,
+                    );
+                },
+            );
+        }
     }
 
     fn ui_manage(&mut self, ui: &mut Ui) {

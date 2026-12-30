@@ -53,6 +53,13 @@ impl D3d11SimpleWindow {
             .with_resizable(options.resizable)
             .with_decorations(options.decorations)
             .with_visible(options.visible);
+        if let Some(hook) = options.platform_attributes {
+            let app_id = options
+                .app_id
+                .as_deref()
+                .unwrap_or("io.github.irispick.IrisPick");
+            attrs = hook(app_id, attrs);
+        }
         if options.always_on_top {
             attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
         }

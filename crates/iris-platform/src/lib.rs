@@ -1,4 +1,4 @@
-//! Platform seams shared by the Windows and macOS implementations.
+//! Platform seams shared by the Windows, macOS and Linux implementations.
 //!
 //! The UI layer talks to the platform, element and renderer seams only; it
 //! never imports an OS module. A platform backend supplies:
@@ -12,14 +12,38 @@
 //! Shared-texture import is a separate wgpu-facing seam in `iris-gpu-api`, so
 //! this crate stays free of GPU framework types.
 //!
-//! Everything else (`iris-core`, `iris-ui`) is platform-independent. A macOS
-//! backend implements the same traits with ScreenCaptureKit, AppKit and
-//! `NSPasteboard`; `iris-ui::overlay` and the canvas do not change.
+//! Everything else (`iris-core`, `iris-ui`) is platform-independent. The
+//! Windows, macOS and Linux backends implement the same traits; target-specific
+//! choices are resolved in `iris-native`, so `iris-ui::overlay` and the canvas
+//! do not change.
 
 pub use iris_element::UiElementDetector;
 use std::sync::Arc;
 
 use iris_core::frame::{CapturedFrame, MonitorInfo};
+
+/// Outcome of ensuring the platform element-detection helper is active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ElementSetup {
+    /// This desktop does not need a helper extension.
+    NotApplicable,
+    /// Window/element detection is ready now.
+    Ready,
+    /// A helper was installed or enabled; restarting the session activates it.
+    NeedsRestart,
+    /// Installing or enabling the helper extension failed.
+    Declined(String),
+}
+
+/// Result of the interactive element-detection setup flow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementSetupResult {
+    /// Nothing changed.
+    Unchanged,
+    /// The user declined; the preference was disabled and persisted.
+    DisabledPreference,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
     #[error("screen capture is unavailable")]
@@ -91,6 +115,31 @@ pub enum PinMenuAction {
     OpacityDown,
     OpacityUp,
     Close,
+}
+
+impl PinMenuAction {
+    /// Short localized label for native platform context menus.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CopyImage => iris_i18n::t("Copy image"),
+            Self::SaveImage => iris_i18n::t("Save image"),
+            Self::CopyOriginal => iris_i18n::t("Copy original image"),
+            Self::SaveOriginal => iris_i18n::t("Save original image as"),
+            Self::Thumbnail => iris_i18n::t("Thumbnail mode"),
+            Self::Brighten => iris_i18n::t("Brightness +10%"),
+            Self::Darken => iris_i18n::t("Brightness -10%"),
+            Self::RestoreImage => iris_i18n::t("Restore original image"),
+            Self::ResetZoom => iris_i18n::t("Reset zoom to 100%"),
+            Self::CopyText => iris_i18n::t("Copy all text"),
+            Self::PlainText => iris_i18n::t("Ignore formatting"),
+            Self::Topmost => iris_i18n::t("Pin on top"),
+            Self::Lock => iris_i18n::t("Lock"),
+            Self::Passthrough => iris_i18n::t("Mouse passthrough"),
+            Self::OpacityDown => iris_i18n::t("Opacity -5%"),
+            Self::OpacityUp => iris_i18n::t("Opacity +5%"),
+            Self::Close => iris_i18n::t("Close"),
+        }
+    }
 }
 
 /// Outcome of a native context menu. `Unsupported` lets `iris-ui` fall back

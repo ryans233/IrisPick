@@ -164,8 +164,8 @@ check desktop launch and offline OCR, enable and disable the user unit
 globally inside the container, then remove the package. A real graphical
 login, portal permissions, mixed-DPI displays and HDR require desktop tests.
 
-The [Linux development plan](linux-roadmap.md) lists the remaining work and
-the checks for each milestone.
+The [Linux verification matrix](linux-verification.md) lists automated coverage
+and the remaining desktop, hardware and packaging checks.
 
 ### Additional Linux install options
 

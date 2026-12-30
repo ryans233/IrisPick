@@ -260,6 +260,7 @@ pub(super) fn settings_content(
     SettingsUi::new(settings, hotkeys, tone)
         .with_tone_defaults(tone_defaults)
         .with_wgpu_available(super::WGPU_BACKEND_AVAILABLE)
+        .with_platform_settings(iris_native::settings_platform())
         .with_diagnostics_provider(iris_native::system_diagnostics)
         .with_system_action(iris_native::handle_system_action)
         .with_apply(move |runtime, hotkeys, tone| {
@@ -279,14 +280,6 @@ pub(super) fn settings_content(
         })
 }
 
-fn show_info_dialog(title: &str, description: &str) {
-    let _ = rfd::MessageDialog::new()
-        .set_title(title)
-        .set_description(description)
-        .set_level(rfd::MessageLevel::Info)
-        .show();
-}
-
 /// A failed or dismissed dialog conveys no preference.
 fn confirmation_choice(answer: rfd::MessageDialogResult, subject: &str) -> Option<bool> {
     match answer {
@@ -297,51 +290,6 @@ fn confirmation_choice(answer: rfd::MessageDialogResult, subject: &str) -> Optio
             None
         }
     }
-}
-
-/// Return true only if the user explicitly disabled the preference.
-fn apply_linux_element_setup(settings: &mut RuntimeSettings) -> bool {
-    if !settings.linux_elements || !iris_native::linux_element_setup_required() {
-        return false;
-    }
-    let answer = rfd::MessageDialog::new()
-        .set_title(iris_i18n::t("Install GNOME Shell extension?"))
-        .set_description(iris_i18n::t(
-            "Element detection on GNOME requires the IrisPick Shell extension, which is not installed or not enabled. Install and enable it now in your user's extension directory? Choose No to disable element detection; you can re-enable it later in Settings → Advanced → Element Detection.",
-        ))
-        .set_buttons(rfd::MessageButtons::YesNoCancel)
-        .show();
-    match confirmation_choice(answer, "GNOME extension") {
-        Some(false) => {
-            settings.linux_elements = false;
-            if let Err(err) = iris_config::settings_file::update_runtime_preference(|runtime| {
-                runtime.linux_elements = false;
-            }) {
-                log::warn!("persist disabled Linux element detection: {err}");
-                show_info_dialog(iris_i18n::t("IrisPick"), &err);
-            }
-            return true;
-        }
-        Some(true) => {}
-        None => return false,
-    }
-    match iris_native::ensure_linux_element_detection() {
-        iris_native::LinuxElementSetup::NotApplicable | iris_native::LinuxElementSetup::Ready => {}
-        iris_native::LinuxElementSetup::InstalledNeedsRelogin => show_info_dialog(
-            iris_i18n::t("IrisPick"),
-            iris_i18n::t(
-                "The IrisPick GNOME Shell extension was installed and enabled. Log out and log back in once to activate it; element detection will work after the next login.",
-            ),
-        ),
-        iris_native::LinuxElementSetup::Declined(reason) => {
-            log::warn!("GNOME extension setup declined or failed: {reason}");
-            show_info_dialog(
-                iris_i18n::t("IrisPick"),
-                &iris_i18n::tf("GNOME Shell extension error: {err}", &[("err", &reason)]),
-            );
-        }
-    }
-    false
 }
 
 fn text_pin_approved(
@@ -532,7 +480,7 @@ impl ApplicationHandler<UserEvent> for Resident {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::SetupElements => {
-                apply_linux_element_setup(&mut self.settings);
+                let _ = iris_native::configure_element_detection(&mut self.settings);
             }
             UserEvent::CaptureReady {
                 requested_at,
@@ -560,7 +508,10 @@ impl ApplicationHandler<UserEvent> for Resident {
                                 return;
                             }
                         };
-                        session.set_runtime_settings(self.settings.clone());
+                        session.set_runtime_settings(
+                            self.settings.clone(),
+                            iris_native::element_preferences(&self.settings),
+                        );
                         if self.open_overlay(
                             event_loop,
                             Some(session),
@@ -598,10 +549,13 @@ impl ApplicationHandler<UserEvent> for Resident {
             UserEvent::ApplySettings { runtime, hotkeys } => {
                 // The settings window persists the document synchronously
                 // before emitting this event so save errors reach its footer.
-                let was_elements_enabled = self.settings.linux_elements;
+                let was_elements_enabled = iris_native::element_preferences(&self.settings).enabled;
                 self.settings = *runtime;
                 self.hotkeys = hotkeys;
-                if !was_elements_enabled && apply_linux_element_setup(&mut self.settings) {
+                if !was_elements_enabled
+                    && iris_native::configure_element_detection(&mut self.settings)
+                        == iris_native::ElementSetupResult::DisabledPreference
+                {
                     self.settings_window = None;
                 }
                 let system_locale = iris_native::system_locale();
@@ -610,7 +564,10 @@ impl ApplicationHandler<UserEvent> for Resident {
                     service.refresh_language();
                 }
                 if let Some(session) = self.overlay.as_mut() {
-                    session.set_runtime_settings(self.settings.clone());
+                    session.set_runtime_settings(
+                        self.settings.clone(),
+                        iris_native::element_preferences(&self.settings),
+                    );
                     session.window().request_redraw();
                 }
             }
@@ -902,7 +859,7 @@ impl Resident {
             Ok(service) => {
                 self.platform = Some(service);
                 // The resident socket must be listening before setup can show a dialog.
-                if self.settings.linux_elements {
+                if iris_native::element_preferences(&self.settings).enabled {
                     let _ = self.proxy.send_event(UserEvent::SetupElements);
                 }
             }
@@ -1102,7 +1059,10 @@ impl Resident {
         // Warm path: a parked overlay only needs a frame.
         if self.overlay.is_some() {
             let session = self.overlay.as_mut().expect("overlay");
-            session.set_runtime_settings(self.settings.clone());
+            session.set_runtime_settings(
+                self.settings.clone(),
+                iris_native::element_preferences(&self.settings),
+            );
             let capture_started = Instant::now();
             let mut frame = if self.synthetic_frame {
                 crate::probes::synthetic_frame(target.clone())
@@ -1173,7 +1133,10 @@ impl Resident {
             self.render_host.as_mut(),
         ) {
             Ok(mut session) => {
-                session.set_runtime_settings(self.settings.clone());
+                session.set_runtime_settings(
+                    self.settings.clone(),
+                    iris_native::element_preferences(&self.settings),
+                );
                 session
             }
             Err(err) => {
@@ -1274,7 +1237,10 @@ impl Resident {
             self.render_host.as_mut(),
         ) {
             Ok(mut session) => {
-                session.set_runtime_settings(self.settings.clone());
+                session.set_runtime_settings(
+                    self.settings.clone(),
+                    iris_native::element_preferences(&self.settings),
+                );
                 session.window().request_redraw();
 
                 self.overlay = Some(session);
@@ -1405,7 +1371,8 @@ impl Resident {
             .close_on_escape(false)
             .visible(false)
             .transparent(!backend.window.supports_window_opacity())
-            .app_id("io.github.irispick.IrisPick.pin");
+            .app_id("io.github.irispick.IrisPick.pin")
+            .platform_attributes(Some(iris_native::window_attributes));
         // Pin placement follows the trigger (see `PinAnchor`); the resolved
         // position is applied after creation, since winit's creation path
         // converts positions with the main display's scale on macOS and
@@ -1527,12 +1494,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gnome_setup_requires_an_explicit_choice() {
+    fn confirmation_requires_an_explicit_choice() {
         use rfd::MessageDialogResult::{Cancel, No, Ok, Yes};
-        assert_eq!(confirmation_choice(Yes, "GNOME extension"), Some(true));
-        assert_eq!(confirmation_choice(No, "GNOME extension"), Some(false));
-        assert_eq!(confirmation_choice(Cancel, "GNOME extension"), None);
-        assert_eq!(confirmation_choice(Ok, "GNOME extension"), None);
+        assert_eq!(confirmation_choice(Yes, "Confirmation"), Some(true));
+        assert_eq!(confirmation_choice(No, "Confirmation"), Some(false));
+        assert_eq!(confirmation_choice(Cancel, "Confirmation"), None);
+        assert_eq!(confirmation_choice(Ok, "Confirmation"), None);
     }
 
     #[test]

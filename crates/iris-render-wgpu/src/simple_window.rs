@@ -221,14 +221,12 @@ impl WgpuSimpleWindow {
             .with_decorations(options.decorations)
             .with_transparent(options.transparent)
             .with_visible(options.visible);
-        #[cfg(target_os = "linux")]
-        {
-            use winit::platform::wayland::WindowAttributesExtWayland;
+        if let Some(hook) = options.platform_attributes {
             let app_id = options
                 .app_id
                 .as_deref()
                 .unwrap_or("io.github.irispick.IrisPick");
-            attrs = attrs.with_name(app_id, "");
+            attrs = hook(app_id, attrs);
         }
         if options.always_on_top {
             attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);

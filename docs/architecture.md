@@ -13,19 +13,26 @@ with an optional wgpu/DX12 backend. macOS uses wgpu/Metal and Linux uses wgpu/Vu
 | `iris-element` | element-detection traits, async host, compatibility lists, rectangle geometry | none |
 | `iris-ocr` | platform-independent PP-OCRv6 small detector/recognizer, worker service and result contracts | none (CPU only) |
 | `iris-i18n` | interface language resolution, English source catalog and per-language translation tables | none |
-| `iris-platform` | `Capture`, `Clipboard`, `WindowOps`, `AppService` and `Platform` seams | none |
+| `iris-platform` | `Capture`, `Clipboard`, `WindowOps`, `AppService`, `Platform` and element-setup result seams | none |
 | `iris-platform-win` | WGC/DXGI capture, shared-texture import, clipboard, DWM/DPI/taskbar, tray and element detection | Windows only |
 | `iris-platform-mac` | ScreenCaptureKit capture, IOSurface/Metal import, NSPasteboard, AppKit window hooks, status item/hotkey and element detection | macOS only |
-| `iris-platform-linux` | Wayland and X11 capture, DMA-BUF import, window detection, clipboard ownership, tray, shortcuts and IPC | Linux only |
+| `iris-platform-linux` | Wayland and X11 capture, DMA-BUF import, window/AT-SPI detection, GNOME helper extension and setup flow, clipboard ownership, tray, global shortcuts, pin rules/menus, resident IPC and startup integration | Linux only |
 | `iris-gpu-api` | `SharedTextureImporter` seam between platform importers and the wgpu renderer | none |
 | `iris-fonts` | CJK system-font discovery and embedded toolbar icon-font subset | `cfg` only |
 | `iris-render-api` | `OverlayRenderer`, `RendererHost`, `RendererInit`, `SimpleUi`/`SimpleWindowHost`, shared About/settings UI | none |
 | `iris-render-wgpu` | wgpu canvas, WGSL shaders, egui HUD, simple-window host, warm adapter/device host | none (wgpu) |
 | `iris-d3d11` | D3D11 device and DXGI swapchain, HLSL shaders, overlay and simple-window renderers | Windows only |
 | `iris-render` | backend selection facade: `RendererKind`, `host()`, `window_host()`, diagnostic re-exports | Windows dependency only |
-| `iris-native` | target-specific composition root: `Platform`, importer, `ocr_service()`, tray, cursor and detector | `cfg` only |
+| `iris-native` | target-specific composition root: `Platform`, importer, `ocr_service()`, tray, cursor and detector, resolved element preferences, settings platform cards, element-setup selection and simple-window attributes | `cfg` only |
 | `iris-ui` | screenshot overlay state machine, annotations, OCR result UI and selectable text layer, pins | none |
 | `apps/irispick` | CLI, entry point, resident lifecycle, tray events, probes and pin windows | uses `iris-native` / `iris-render` |
+
+`none` means no OS or GPU backend dependency. A few legacy `cfg` branches
+remain for user-facing conventions: app-data path resolution and macOS key
+labels in `iris-core` and `iris-config`, macOS chord/Option labels in `iris-ui`
+and `iris-render-api`, and macOS activation/backend branches in the app. New
+platform behavior belongs in the platform crates or capability seams rather
+than adding more target checks to shared crates.
 
 ## Dependency rules
 
@@ -44,9 +51,36 @@ with an optional wgpu/DX12 backend. macOS uses wgpu/Metal and Linux uses wgpu/Vu
 - Platform-specific code belongs in `iris-platform-win`, `iris-platform-mac` or `iris-platform-linux`
   (or backend crates for GPU work). `iris-native` is the only target selection
   point; do not add OS branches inside `iris-ui`.
+- Shared UI consumes platform-resolved capabilities rather than target checks:
+  `iris-native::element_preferences` maps settings to
+  `iris_element::ElementPreferences`, `iris_config::SettingsPlatform` (from
+  `iris-native::settings_platform()`) gates platform-specific settings cards,
+  and `SimpleWindowOptions::platform_attributes` applies platform window
+  attributes.
 - OCR lives only in `iris-ocr`; platform crates do not contain OCR engines.
 - Probe and diagnostic entry points must be self-contained and exit on their
   own. Probes that need desktop content are the documented exception.
+
+## Linux adapter layout
+
+- `capture/`: `mod.rs` owns the capture worker, backend routing and
+  `finish_capture`; `buffers.rs` holds shared-memory/DMA-BUF helpers and pixel
+  conversion; `wayland_direct.rs` implements ext-image-copy-capture and
+  wlr-screencopy; `kwin.rs` implements KWin ScreenShot2 and QImage conversion;
+  `portal.rs` handles ScreenCast/PipeWire negotiation and portal screenshots.
+- `wm/`: `mod.rs` detects the compositor and reads the global cursor; `pins.rs`
+  applies compositor pin rules and placement; `kwin.rs` owns the KWin D-Bus
+  scripting bridge; `diagnostics.rs` assembles session capabilities.
+- `service/`: `mod.rs` owns `PlatformService` and runtime status; `ipc.rs` owns
+  the per-display lock, Unix socket and command framing; `shortcuts.rs` owns
+  XDG GlobalShortcuts, GNOME stored bindings and portal retry logic.
+- `element_setup.rs` owns the GNOME consent prompt, preference persistence and
+  helper-extension setup outcome used by element detection.
+- `compositor_ipc.rs` is the single client for Niri, Hyprland and Sway socket
+  discovery and request framing, shared by `wm`, `display` and `ui_detect`.
+- `lib.rs` re-exports the small cross-crate surface (`platform`, `importer`,
+  `init_process`, diagnostics, element setup, resident service, window
+  attributes and startup); adapter modules stay private to the crate.
 
 ## Rendering and window seams
 
@@ -87,6 +121,12 @@ through `SimpleWindowHost`:
   textures tied to the old egui context. Image pins disable dithering and
   absorb small size differences in the border to preserve 1:1 sampling.
 - A new window must not directly import a GPU backend.
+
+`SimpleWindowOptions::platform_attributes` carries the platform creation hook
+(`iris_render_api::PlatformWindowAttributes`). The app supplies
+`iris_native::window_attributes`, which applies Wayland's `app_id` through
+`iris-platform-linux::apply_attributes`; every window host invokes the hook
+without target-specific branches.
 
 Overlay dialogs and panels must use `iris-ui::overlay_window` (foreground
 order). The preview layer is a raw foreground layer; every frame must call
@@ -253,12 +293,29 @@ contains the menu rectangle table and top-level window filter pipeline.
   The Linux element preference gates detection. The first control query
   opens a dedicated AT-SPI connection. If accessibility is inactive, the
   worker registers for additions to the application tree and briefly waits
-  for the target process to join. Leaving control mode releases the connection
-  even when the resident backend or pins keep the detector alive. GNOME
-  Wayland extension setup requires consent and leaves the shell's global
-  extension switch unchanged.
+  for the target process to join. Leaving control mode, making a selection or
+  parking the overlay releases the connection through
+  `UiElementDetector::release_controls()`; queued hits cannot reopen it before
+  the next configure, even when the resident backend or pins keep the detector
+  alive. GNOME Wayland extension setup requires consent and leaves the shell's
+  global extension switch unchanged.
 - Coordinates are physical screen pixels with exclusive right/bottom edges.
-  Detection only previews an element until the user clicks to confirm it.
+Detection only previews an element until the user clicks to confirm it.
+
+`DetectorConfig` is platform-neutral (`only_window`, `enabled`, `refine`,
+`excluded`). The composition root resolves `RuntimeSettings` into
+`iris_element::ElementPreferences` through `iris-native::element_preferences`;
+`iris-ui` applies only those flags and never checks the target OS.
+`UiElementDetector::release_controls()` makes queued requests window-only and
+lets the backend drop accessibility refinement resources; the next `configure`
+restores control mode. GNOME extension confirmation, preference persistence and
+helper installation live in `iris-platform-linux::element_setup` (reached
+through the thin `iris-native::configure_element_detection` /
+`ensure_element_setup` selectors); the app only reacts to
+`iris_platform::ElementSetupResult` and never owns platform prompt strings.
+Platform-specific settings cards are gated by `iris_config::SettingsPlatform`
+from `iris-native::settings_platform()`, so the platform-specific element cards
+in shared settings UI have no OS branches.
 
 ## OCR
 
@@ -301,4 +358,11 @@ committed `.cso` bytecode, so editing a `.hlsl` requires regenerating its
 `shader_freshness` test recompiles with `fxc` and byte-compares the result.
 
 wgpu shaders are WGSL files under `crates/iris-render-wgpu/` and are embedded
-by the renderer.
+by the renderer. The Linux DMA-BUF normalizer also embeds
+`crates/iris-platform-linux/src/gpu/normalize.wgsl`. Its PQ LUT is shared with
+the CPU conversion (`pipewire_capture::PQ_LUT`), and its BT.2020 to BT.709
+matrix and FP16 rounding must stay in sync with `convert_hdr_chunk`. The
+ignored GPU parity tests in `crates/iris-platform-linux/src/gpu/tests.rs`
+compare both outputs; run
+`cargo test -p iris-platform-linux --lib -- --ignored` on a Vulkan system with
+DMA-BUF import support.

@@ -87,6 +87,13 @@ pub trait SimpleWindow {
     fn paint_once(&mut self) {}
 }
 
+/// Platform hook applied to window attributes before creation.
+///
+/// Receives the requested application id (or the default) and returns the
+/// adjusted attributes. Keeps OS window properties out of renderer backends.
+pub type PlatformWindowAttributes =
+    fn(&str, winit::window::WindowAttributes) -> winit::window::WindowAttributes;
+
 /// Creation-time policy shared by every simple window.
 #[derive(Clone, Debug)]
 pub struct SimpleWindowOptions {
@@ -120,6 +127,9 @@ pub struct SimpleWindowOptions {
     pub dithering: bool,
     /// Optional platform application ID (e.g. Wayland `xdg_toplevel.app_id`).
     pub app_id: Option<String>,
+    /// Platform attribute hook applied at window creation (see
+    /// [`PlatformWindowAttributes`]).
+    pub platform_attributes: Option<PlatformWindowAttributes>,
 }
 
 impl SimpleWindowOptions {
@@ -137,6 +147,7 @@ impl SimpleWindowOptions {
             transparent: false,
             dithering: true,
             app_id: None,
+            platform_attributes: None,
         }
     }
 
@@ -196,6 +207,12 @@ impl SimpleWindowOptions {
     /// Set the platform application ID (see [`Self::app_id`]).
     pub fn app_id(mut self, app_id: impl Into<String>) -> Self {
         self.app_id = Some(app_id.into());
+        self
+    }
+
+    /// Install the platform attributes hook applied at creation.
+    pub fn platform_attributes(mut self, hook: Option<PlatformWindowAttributes>) -> Self {
+        self.platform_attributes = hook;
         self
     }
 }

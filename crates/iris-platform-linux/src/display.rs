@@ -18,6 +18,10 @@ use wayland_protocols::wp::color_management::v1::client::wp_image_description_v1
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
 
+use crate::compositor_ipc::{
+    hyprland_request, hyprland_socket_candidates, niri_request, sway_request, sway_socket_path,
+};
+
 mod kwin;
 mod layout;
 pub(crate) use layout::{logical_bounds, logical_to_physical, physical_to_logical, project_point};
@@ -659,48 +663,25 @@ pub fn monitor_at_pointer() -> Option<MonitorInfo> {
 
 fn query_focused_output_name() -> Option<String> {
     if let Some(socket) = std::env::var_os("NIRI_SOCKET").filter(|v| !v.is_empty())
-        && let Some(name) = query_niri_focused_output(std::path::Path::new(&socket))
+        && let Some(line) = niri_request(std::path::Path::new(&socket), "\"FocusedOutput\"\n")
+        && let Some(name) = parse_niri_focused_output(&line)
     {
         return Some(name);
     }
-    if let Some(sig) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").filter(|v| !v.is_empty()) {
-        let sig = sig.to_string_lossy();
-        let mut candidates = Vec::new();
-        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-            candidates.push(
-                std::path::PathBuf::from(runtime)
-                    .join("hypr")
-                    .join(sig.as_ref())
-                    .join(".socket.sock"),
-            );
-        }
-        candidates.push(
-            std::path::PathBuf::from("/tmp/hypr")
-                .join(sig.as_ref())
-                .join(".socket.sock"),
-        );
-        for socket in candidates {
-            if let Some(name) = query_hyprland_focused_output(&socket) {
-                return Some(name);
-            }
+    for socket in hyprland_socket_candidates() {
+        if let Some(body) = hyprland_request(&socket, "j/monitors")
+            && let Some(name) = parse_focused_name_from_array(&body)
+        {
+            return Some(name);
         }
     }
-    if let Some(socket) = std::env::var_os("SWAYSOCK").filter(|v| !v.is_empty())
-        && let Some(name) = query_sway_focused_output(std::path::Path::new(&socket))
+    if let Some(socket) = sway_socket_path()
+        && let Some(body) = sway_request(&socket, 3, b"")
+        && let Some(name) = parse_focused_name_from_array(&body)
     {
         return Some(name);
     }
     None
-}
-
-fn query_niri_focused_output(socket: &std::path::Path) -> Option<String> {
-    use std::io::{BufRead, BufReader, Write};
-    let mut stream = crate::wm::connect_ipc(socket)?;
-    stream.write_all(b"\"FocusedOutput\"\n").ok()?;
-    stream.flush().ok()?;
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).ok()?;
-    parse_niri_focused_output(&line)
 }
 
 fn parse_niri_focused_output(json: &str) -> Option<String> {
@@ -712,41 +693,6 @@ fn parse_niri_focused_output(json: &str) -> Option<String> {
         .as_str()
         .filter(|name| !name.is_empty())
         .map(ToOwned::to_owned)
-}
-
-fn query_hyprland_focused_output(socket: &std::path::Path) -> Option<String> {
-    use std::io::{Read, Write};
-    let mut stream = crate::wm::connect_ipc(socket)?;
-    stream.write_all(b"j/monitors").ok()?;
-    stream.flush().ok()?;
-    let mut body = String::new();
-    stream.read_to_string(&mut body).ok()?;
-    parse_focused_name_from_array(&body)
-}
-
-fn query_sway_focused_output(socket: &std::path::Path) -> Option<String> {
-    use std::io::{Read, Write};
-    const MAGIC: &[u8; 6] = b"i3-ipc";
-    const GET_OUTPUTS: u32 = 3;
-    let mut stream = crate::wm::connect_ipc(socket)?;
-    let mut header = [0u8; 14];
-    header[..6].copy_from_slice(MAGIC);
-    header[6..10].copy_from_slice(&0u32.to_ne_bytes());
-    header[10..14].copy_from_slice(&GET_OUTPUTS.to_ne_bytes());
-    stream.write_all(&header).ok()?;
-    stream.flush().ok()?;
-    stream.read_exact(&mut header).ok()?;
-    if &header[..6] != MAGIC {
-        return None;
-    }
-    let len = u32::from_ne_bytes([header[6], header[7], header[8], header[9]]) as usize;
-    if len == 0 || len > 4 * 1024 * 1024 {
-        return None;
-    }
-    let mut payload = vec![0u8; len];
-    stream.read_exact(&mut payload).ok()?;
-    let body = String::from_utf8(payload).ok()?;
-    parse_focused_name_from_array(&body)
 }
 
 fn parse_focused_name_from_array(json: &str) -> Option<String> {

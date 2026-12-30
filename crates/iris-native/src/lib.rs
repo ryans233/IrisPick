@@ -1,53 +1,121 @@
 //! Target-specific composition root for the native backends.
 //!
-//! Keeps every `cfg(windows)` / `cfg(target_os = "macos")` choice in one crate
-//! so the application entry point and the resident lifecycle are platform-free.
+//! Keeps every `cfg(windows)` / `cfg(target_os = "macos")` / `cfg(target_os = "linux")`
+//! choice in one crate so the application entry point and the resident
+//! lifecycle stay platform-free.
 
-pub use iris_platform::{AppEvent, AppService};
+pub use iris_platform::{AppEvent, AppService, ElementSetup, ElementSetupResult};
 
-/// Outcome of ensuring the Linux/GNOME element-detection helper is active.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LinuxElementSetup {
-    /// Not a Linux GNOME session; no helper extension is needed.
-    NotApplicable,
-    /// Window/element detection is ready now.
-    Ready,
-    /// The gnome-shell extension was installed; logout/login is needed before
-    /// GNOME Shell loads it.
-    InstalledNeedsRelogin,
-    /// Installing or enabling the helper extension failed.
-    Declined(String),
-}
+use iris_config::{RuntimeSettings, SettingsPlatform};
+use iris_element::ElementPreferences;
 
+/// Resolve the runtime element-detection settings into platform-neutral
+/// capability flags for the overlay session.
 #[cfg(target_os = "linux")]
-pub fn ensure_linux_element_detection() -> LinuxElementSetup {
-    match iris_platform_linux::ensure_element_detection() {
-        iris_platform_linux::GnomeSetupOutcome::NotGnome => LinuxElementSetup::NotApplicable,
-        iris_platform_linux::GnomeSetupOutcome::Ready => LinuxElementSetup::Ready,
-        iris_platform_linux::GnomeSetupOutcome::InstalledNeedsRelogin => {
-            LinuxElementSetup::InstalledNeedsRelogin
-        }
-        iris_platform_linux::GnomeSetupOutcome::Declined(reason) => {
-            LinuxElementSetup::Declined(reason)
-        }
+pub fn element_preferences(settings: &RuntimeSettings) -> ElementPreferences {
+    ElementPreferences {
+        enabled: settings.linux_elements,
+        controls: settings.linux_atspi,
+        refine: false,
+        prefetch_initial_hit: settings.linux_atspi,
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn ensure_linux_element_detection() -> LinuxElementSetup {
-    LinuxElementSetup::NotApplicable
+#[cfg(windows)]
+pub fn element_preferences(settings: &RuntimeSettings) -> ElementPreferences {
+    ElementPreferences {
+        enabled: true,
+        controls: true,
+        refine: settings.win_uia,
+        prefetch_initial_hit: false,
+    }
 }
 
-/// True when Linux element detection requires the user to approve installing
-/// or enabling the GNOME Shell helper extension.
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn element_preferences(_settings: &RuntimeSettings) -> ElementPreferences {
+    ElementPreferences {
+        enabled: true,
+        controls: true,
+        refine: false,
+        prefetch_initial_hit: false,
+    }
+}
+
+/// Which platform-specific settings the settings window should expose.
 #[cfg(target_os = "linux")]
-pub fn linux_element_setup_required() -> bool {
+pub fn settings_platform() -> SettingsPlatform {
+    SettingsPlatform {
+        linux_elements: true,
+        windows_uia: false,
+    }
+}
+
+#[cfg(windows)]
+pub fn settings_platform() -> SettingsPlatform {
+    SettingsPlatform {
+        linux_elements: false,
+        windows_uia: true,
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn settings_platform() -> SettingsPlatform {
+    SettingsPlatform::default()
+}
+
+/// Apply platform-specific creation attributes to a simple window.
+///
+/// Keeps OS window properties (for example the Wayland app id) behind the
+/// composition root instead of inside the renderer backends.
+pub fn window_attributes(
+    app_id: &str,
+    attrs: winit::window::WindowAttributes,
+) -> winit::window::WindowAttributes {
+    #[cfg(target_os = "linux")]
+    {
+        iris_platform_linux::apply_attributes(app_id, attrs)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app_id;
+        attrs
+    }
+}
+
+/// True when element detection needs an explicit helper-extension setup step.
+#[cfg(target_os = "linux")]
+pub fn element_setup_required() -> bool {
     iris_platform_linux::element_setup_required()
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn linux_element_setup_required() -> bool {
+pub fn element_setup_required() -> bool {
     false
+}
+
+/// Ensure the platform element-detection helper is ready.
+#[cfg(target_os = "linux")]
+pub fn ensure_element_setup() -> ElementSetup {
+    iris_platform_linux::ensure_element_setup()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn ensure_element_setup() -> ElementSetup {
+    ElementSetup::NotApplicable
+}
+
+/// Run the platform's interactive element-detection setup flow.
+///
+/// On GNOME Wayland this asks whether to install/enable the helper extension
+/// and persists an explicit refusal. Other platforms do nothing.
+#[cfg(target_os = "linux")]
+pub fn configure_element_detection(runtime: &mut RuntimeSettings) -> ElementSetupResult {
+    iris_platform_linux::configure_element_detection(runtime)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn configure_element_detection(_runtime: &mut RuntimeSettings) -> ElementSetupResult {
+    ElementSetupResult::Unchanged
 }
 
 use iris_platform::{CaptureError, Platform};
@@ -139,7 +207,7 @@ pub fn system_locale() -> Option<String> {
 /// can report them independently of winit (Wayland fractional scaling).
 #[cfg(target_os = "linux")]
 pub fn logical_monitor_size() -> Option<(f64, f64)> {
-    iris_platform_linux::display::wayland_logical_size()
+    iris_platform_linux::wayland_logical_size()
 }
 
 /// Non-Wayland platforms let winit's monitor scale determine window sizing.
@@ -197,9 +265,9 @@ pub fn start_service(
     on_event: impl Fn(AppEvent) + Send + Sync + 'static,
     hotkeys: iris_config::HotkeySettings,
 ) -> Result<Box<dyn AppService>, String> {
-    Ok(Box::new(
-        iris_platform_linux::service::PlatformService::start(on_event, hotkeys)?,
-    ))
+    Ok(Box::new(iris_platform_linux::PlatformService::start(
+        on_event, hotkeys,
+    )?))
 }
 
 /// Run any internal clipboard owner before probing the desktop or opening UI.
@@ -260,7 +328,7 @@ pub fn acquire_single_instance() -> Result<bool, String> {
 /// Unix command socket for the current graphical session.
 pub fn ipc_path() -> Result<std::path::PathBuf, String> {
     #[cfg(target_os = "linux")]
-    return iris_platform_linux::service::ipc_path();
+    return iris_platform_linux::ipc_path();
     #[cfg(not(target_os = "linux"))]
     Err("resident socket paths are only available on Linux".into())
 }
@@ -283,7 +351,7 @@ pub fn signal_existing_instance() {
 /// Reuse the resident settings or about window when the platform supports it.
 pub fn forward_to_resident(event: AppEvent) -> Result<bool, String> {
     #[cfg(target_os = "linux")]
-    if iris_platform_linux::service::resident_running()? {
+    if iris_platform_linux::resident_running()? {
         activate_resident(&[event])?;
         return Ok(true);
     }
@@ -296,7 +364,7 @@ pub fn forward_to_resident(event: AppEvent) -> Result<bool, String> {
 pub fn activate_resident(events: &[AppEvent]) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        iris_platform_linux::service::activate_resident(events)
+        iris_platform_linux::activate_resident(events)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -321,7 +389,7 @@ pub fn launch_at_login_enabled() -> Result<bool, String> {
 /// Whether launching the resident app at user login is currently enabled.
 #[cfg(target_os = "linux")]
 pub fn launch_at_login_enabled() -> Result<bool, String> {
-    iris_platform_linux::startup::launch_at_login_enabled()
+    iris_platform_linux::launch_at_login_enabled()
 }
 
 /// Other targets have no startup integration yet.
@@ -345,7 +413,7 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
 /// Enable or disable launching the resident app at user login.
 #[cfg(target_os = "linux")]
 pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
-    iris_platform_linux::startup::set_launch_at_login(enabled)
+    iris_platform_linux::set_launch_at_login(enabled)
 }
 
 /// Auto-detected platform/session capabilities and active enhancements.

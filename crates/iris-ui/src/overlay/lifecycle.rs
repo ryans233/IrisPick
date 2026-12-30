@@ -16,28 +16,29 @@ impl OverlaySession {
     }
 
     /// Override runtime settings (including save policy). Call before attach.
-    pub fn set_runtime_settings(&mut self, settings: iris_config::RuntimeSettings) {
+    ///
+    /// `element_prefs` is resolved by the composition root from the runtime
+    /// settings, so the shared UI never branches on the target OS.
+    pub fn set_runtime_settings(
+        &mut self,
+        settings: iris_config::RuntimeSettings,
+        element_prefs: ElementPreferences,
+    ) {
         self.save = settings.save.clone();
         self.ui.apply_defaults(&settings.tool_defaults);
         self.shortcuts = settings.shot_shortcuts.clone();
         self.picker.settings = settings.clone();
         self.show_shortcut_hints = settings.show_shortcut_hints;
-        self.win_uia = settings.win_uia;
-        // Linux-only preferences: ignore them on other platforms so a shared
-        // settings file or `IRISPICK_LINUX_*` env never alters macOS/Windows
-        // element detection.
-        let linux = cfg!(target_os = "linux");
-        let enabled = !linux || settings.linux_elements;
-        if !enabled || self.selection.is_some() {
+        let was_enabled = self.element_prefs.enabled;
+        if !element_prefs.enabled || self.selection.is_some() {
             self.release_control_detection();
-        } else if !self.elements_enabled {
+        } else if !was_enabled {
             self.element_mode = true;
         }
-        self.elements_enabled = enabled;
-        self.atspi_enabled = linux && settings.linux_atspi;
-        self.element_only_window = linux && !self.atspi_enabled;
+        self.element_prefs = element_prefs;
+        self.element_only_window = !element_prefs.controls;
         self.element_configured = false;
-        if !self.elements_enabled {
+        if !self.element_prefs.enabled {
             self.element_mode = false;
             self.element_preview = None;
             self.element_result = None;
@@ -158,8 +159,8 @@ impl OverlaySession {
         self.auto_saved = false;
         // Element detection is part of the screenshot mode from the start;
         // `W` only turns it off/on again (e.g. to draw a manual selection).
-        self.element_mode = self.elements_enabled && self.platform.element_detector.is_some();
-        self.element_only_window = cfg!(target_os = "linux") && !self.atspi_enabled;
+        self.element_mode = self.element_detection_available();
+        self.element_only_window = !self.element_prefs.controls;
         self.element_configured = false;
         self.element_preview = None;
         self.element_result = None;
@@ -337,9 +338,11 @@ impl OverlaySession {
             pending_action: None,
             raster: MaskRasterizer::new(),
             raster_cache: Vec::new(),
-            win_uia: false,
             // Detector setup needs the user's runtime preferences first.
-            elements_enabled: false,
+            element_prefs: ElementPreferences {
+                enabled: false,
+                ..ElementPreferences::default()
+            },
             annotations: Vec::new(),
             history: Vec::new(),
             redo: Vec::new(),
@@ -373,7 +376,6 @@ impl OverlaySession {
             prompt_rect: None,
             monitor: native_handle,
             monitor_bounds: bounds,
-            atspi_enabled: false,
             element_mode: true,
             element_configured: false,
             element_preview: None,

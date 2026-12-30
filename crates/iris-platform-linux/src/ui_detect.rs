@@ -6,8 +6,7 @@
 //! - Sway / i3 (`$SWAYSOCK`)
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use iris_core::frame::MonitorInfo;
 use iris_core::geometry::RectI;
@@ -18,6 +17,10 @@ use iris_element::{
 use serde_json::Value;
 
 use crate::atspi_tree::{AppRef, AtspiClient};
+use crate::compositor_ipc::{
+    hyprland_request, hyprland_socket_candidates, niri_request, niri_socket_path, sway_request,
+    sway_socket_path,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WindowEntry {
@@ -41,6 +44,7 @@ pub struct LinuxDetectorEngine {
     atspi_apps: std::collections::HashMap<u32, Vec<AppRef>>,
     monitors: Vec<MonitorInfo>,
     enabled: bool,
+    controls_released: bool,
 }
 
 impl Default for LinuxDetectorEngine {
@@ -51,6 +55,7 @@ impl Default for LinuxDetectorEngine {
             atspi_apps: std::collections::HashMap::new(),
             monitors: Vec::new(),
             enabled: true,
+            controls_released: false,
         }
     }
 }
@@ -94,7 +99,8 @@ impl LinuxDetectorEngine {
 
 impl DetectorEngine for LinuxDetectorEngine {
     fn rebuild(&mut self, config: &DetectorConfig, _policy: &DetectionPolicy) {
-        self.enabled = config.linux_elements;
+        self.enabled = config.enabled;
+        self.controls_released = false;
         if !self.enabled {
             self.snapshot.clear();
             self.atspi = None;
@@ -117,6 +123,12 @@ impl DetectorEngine for LinuxDetectorEngine {
         }
     }
 
+    fn release_controls(&mut self) {
+        self.controls_released = true;
+        self.atspi = None;
+        self.atspi_apps.clear();
+    }
+
     fn detect(
         &mut self,
         query: ElementQuery,
@@ -124,7 +136,7 @@ impl DetectorEngine for LinuxDetectorEngine {
         config: &DetectorConfig,
         policy: &DetectionPolicy,
     ) -> Option<UiElement> {
-        if !self.enabled || !config.linux_elements {
+        if !self.enabled {
             return None;
         }
         let point = query.point();
@@ -135,7 +147,8 @@ impl DetectorEngine for LinuxDetectorEngine {
             .collect();
         let top = (*matching.first()?).clone();
 
-        let mut candidates = if config.only_window || top.pid == 0 {
+        let refine = !config.only_window && !self.controls_released;
+        let mut candidates = if !refine || top.pid == 0 {
             Vec::new()
         } else {
             self.atspi_candidates(&top, point, policy)
@@ -157,7 +170,7 @@ impl DetectorEngine for LinuxDetectorEngine {
             ElementQuery::Hit(_) => smallest_at_point(&candidates, -1).unwrap_or(top.rect),
             ElementQuery::Parent(_) => {
                 if let Some((_, current)) = cached
-                    && !config.only_window
+                    && refine
                 {
                     candidates
                         .iter()
@@ -170,7 +183,7 @@ impl DetectorEngine for LinuxDetectorEngine {
                 }
             }
             ElementQuery::Child(_) => {
-                if config.only_window {
+                if !refine {
                     top.rect
                 } else {
                     let current = cached.map(|(_, rect)| rect).unwrap_or(top.rect);
@@ -212,35 +225,18 @@ pub(crate) fn is_self_window(app_id: &str, title: &str) -> bool {
 }
 
 fn query_compositor_windows(excluded: &[isize], outputs: &[MonitorInfo]) -> Vec<WindowEntry> {
-    if let Some(socket) = std::env::var_os("NIRI_SOCKET").filter(|v| !v.is_empty())
-        && let Some(windows) = query_niri_windows(Path::new(&socket), excluded, outputs)
+    if let Some(socket) = niri_socket_path()
+        && let Some(windows) = query_niri_windows(&socket, excluded, outputs)
     {
         return windows;
     }
-    if let Some(sig) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").filter(|v| !v.is_empty()) {
-        let sig = sig.to_string_lossy();
-        let mut candidates = Vec::new();
-        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-            candidates.push(
-                PathBuf::from(runtime)
-                    .join("hypr")
-                    .join(sig.as_ref())
-                    .join(".socket.sock"),
-            );
-        }
-        candidates.push(
-            PathBuf::from("/tmp/hypr")
-                .join(sig.as_ref())
-                .join(".socket.sock"),
-        );
-        for socket in candidates {
-            if let Some(windows) = query_hyprland_windows(&socket, excluded, outputs) {
-                return windows;
-            }
+    for socket in hyprland_socket_candidates() {
+        if let Some(windows) = query_hyprland_windows(&socket, excluded, outputs) {
+            return windows;
         }
     }
-    if let Some(socket) = std::env::var_os("SWAYSOCK").filter(|v| !v.is_empty())
-        && let Some(windows) = query_sway_windows(Path::new(&socket), excluded, outputs)
+    if let Some(socket) = sway_socket_path()
+        && let Some(windows) = query_sway_windows(&socket, excluded, outputs)
     {
         return windows;
     }
@@ -332,15 +328,6 @@ fn parse_gnome_windows(
 // ---------------------------------------------------------------------------
 // Niri IPC
 // ---------------------------------------------------------------------------
-
-fn niri_request(socket: &Path, request: &str) -> Option<String> {
-    let mut stream = crate::wm::connect_ipc(socket)?;
-    stream.write_all(request.as_bytes()).ok()?;
-    stream.flush().ok()?;
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).ok()?;
-    Some(line)
-}
 
 fn query_niri_windows(
     socket: &Path,
@@ -702,15 +689,6 @@ fn parse_niri_windows(
 // Hyprland IPC
 // ---------------------------------------------------------------------------
 
-fn hyprland_request(socket: &Path, request: &str) -> Option<String> {
-    let mut stream = crate::wm::connect_ipc(socket)?;
-    stream.write_all(request.as_bytes()).ok()?;
-    stream.flush().ok()?;
-    let mut body = String::new();
-    stream.read_to_string(&mut body).ok()?;
-    Some(body)
-}
-
 fn query_hyprland_windows(
     socket: &Path,
     excluded: &[isize],
@@ -969,28 +947,6 @@ fn parse_hyprland_scene(
 // Sway / i3 IPC
 // ---------------------------------------------------------------------------
 
-fn sway_request(socket: &Path, msg_type: u32) -> Option<String> {
-    const MAGIC: &[u8; 6] = b"i3-ipc";
-    let mut stream = crate::wm::connect_ipc(socket)?;
-    let mut header = [0u8; 14];
-    header[..6].copy_from_slice(MAGIC);
-    header[6..10].copy_from_slice(&0u32.to_ne_bytes());
-    header[10..14].copy_from_slice(&msg_type.to_ne_bytes());
-    stream.write_all(&header).ok()?;
-    stream.flush().ok()?;
-    stream.read_exact(&mut header).ok()?;
-    if &header[..6] != MAGIC {
-        return None;
-    }
-    let len = u32::from_ne_bytes([header[6], header[7], header[8], header[9]]) as usize;
-    if len == 0 || len > 16 * 1024 * 1024 {
-        return None;
-    }
-    let mut payload = vec![0u8; len];
-    stream.read_exact(&mut payload).ok()?;
-    String::from_utf8(payload).ok()
-}
-
 fn query_sway_windows(
     socket: &Path,
     excluded: &[isize],
@@ -998,8 +954,8 @@ fn query_sway_windows(
 ) -> Option<Vec<WindowEntry>> {
     const GET_OUTPUTS: u32 = 3;
     const GET_TREE: u32 = 4;
-    let outputs = sway_request(socket, GET_OUTPUTS)?;
-    let tree = sway_request(socket, GET_TREE)?;
+    let outputs = sway_request(socket, GET_OUTPUTS, b"")?;
+    let tree = sway_request(socket, GET_TREE, b"")?;
     parse_sway_tree(&outputs, &tree, layout, excluded)
 }
 

@@ -1387,7 +1387,7 @@ impl OverlaySession {
     }
 
     pub(super) fn element_detection_available(&self) -> bool {
-        self.elements_enabled && self.platform.element_detector.is_some()
+        self.element_prefs.enabled && self.platform.element_detector.is_some()
     }
 
     /// Element detection toggle; `only_window` switches to window-only.
@@ -1441,8 +1441,8 @@ impl OverlaySession {
             .collect();
         detector.configure(DetectorConfig {
             only_window: self.element_only_window,
-            win_uia: self.win_uia,
-            linux_elements: self.elements_enabled,
+            enabled: self.element_prefs.enabled,
+            refine: self.element_prefs.refine,
             excluded,
         });
         self.element_configured = true;
@@ -1450,24 +1450,21 @@ impl OverlaySession {
 
     pub(super) fn request_initial_control(&mut self) {
         // A hotkey capture can start without any CursorMoved event.
-        if self.active && self.atspi_enabled && self.element_configured && self.element_mode {
+        if self.active
+            && self.element_prefs.prefetch_initial_hit
+            && self.element_configured
+            && self.element_mode
+        {
             self.request_element(ElementQuery::Hit(self.screen_point()));
         }
     }
 
     pub(super) fn release_control_detection(&mut self) {
-        if cfg!(target_os = "linux")
-            && self.element_configured
-            && !self.element_only_window
-            && let Some(detector) = self.platform.element_detector.as_deref()
-        {
-            // Reconfigure on the worker so queued hits cannot reopen AT-SPI.
-            detector.configure(DetectorConfig {
-                linux_elements: false,
-                only_window: true,
-                ..Default::default()
-            });
-            self.element_configured = false;
+        self.element_configured = false;
+        if let Some(detector) = self.platform.element_detector.as_deref() {
+            // The host makes queued requests window-only before the backend
+            // drops its accessibility connection.
+            detector.release_controls();
         }
     }
 

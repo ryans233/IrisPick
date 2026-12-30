@@ -23,6 +23,11 @@ use winit::window::{Fullscreen, Window, WindowAttributes};
 
 pub struct LinuxWindowOps;
 
+/// Apply Linux window creation attributes (Wayland `xdg_toplevel.app_id`).
+pub fn apply_attributes(app_id: &str, attrs: WindowAttributes) -> WindowAttributes {
+    attrs.with_name(app_id, "")
+}
+
 struct SurfaceState;
 
 delegate_noop!(SurfaceState: ignore WlCompositor);

@@ -11,28 +11,6 @@ use winit::dpi::PhysicalPosition;
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use winit::window::Window;
 
-fn label(action: PinMenuAction) -> &'static str {
-    match action {
-        PinMenuAction::CopyImage => iris_i18n::t("Copy image"),
-        PinMenuAction::SaveImage => iris_i18n::t("Save image"),
-        PinMenuAction::CopyOriginal => iris_i18n::t("Copy original image"),
-        PinMenuAction::SaveOriginal => iris_i18n::t("Save original image as"),
-        PinMenuAction::Thumbnail => iris_i18n::t("Thumbnail mode"),
-        PinMenuAction::Brighten => iris_i18n::t("Brightness +10%"),
-        PinMenuAction::Darken => iris_i18n::t("Brightness -10%"),
-        PinMenuAction::RestoreImage => iris_i18n::t("Restore original image"),
-        PinMenuAction::ResetZoom => iris_i18n::t("Reset zoom to 100%"),
-        PinMenuAction::CopyText => iris_i18n::t("Copy all text"),
-        PinMenuAction::PlainText => iris_i18n::t("Ignore formatting"),
-        PinMenuAction::Topmost => iris_i18n::t("Pin on top"),
-        PinMenuAction::Lock => iris_i18n::t("Lock"),
-        PinMenuAction::Passthrough => iris_i18n::t("Mouse passthrough"),
-        PinMenuAction::OpacityDown => iris_i18n::t("Opacity -5%"),
-        PinMenuAction::OpacityUp => iris_i18n::t("Opacity +5%"),
-        PinMenuAction::Close => iris_i18n::t("Close"),
-    }
-}
-
 const ITEM_HEIGHT: f32 = 28.0;
 const PAD_X: f32 = 12.0;
 const PAD_Y: f32 = 6.0;
@@ -62,7 +40,7 @@ impl MenuLayout {
         let masks: Vec<Option<TextMask>> = items
             .iter()
             .map(|action| {
-                iris_core::mask::rasterize_text_line(label(*action), font_px, false).map(
+                iris_core::mask::rasterize_text_line(action.label(), font_px, false).map(
                     |(width, height, alpha)| TextMask {
                         width,
                         height,
@@ -217,7 +195,7 @@ pub(crate) fn show_pin_menu(
     }
     let labels: Vec<String> = items
         .iter()
-        .map(|action| iris_i18n::t(label(*action)).to_string())
+        .map(|action| iris_i18n::t(action.label()).to_string())
         .collect();
     if !crate::is_x11() && crate::gnome_extension::is_gnome_session() {
         match crate::gnome_extension::show_pin_menu(&labels) {

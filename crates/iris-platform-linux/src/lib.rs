@@ -5,22 +5,24 @@
 #![cfg(target_os = "linux")]
 
 mod atspi_tree;
-pub mod capture;
-pub mod clipboard;
-pub mod display;
-pub mod gnome_extension;
+mod capture;
+mod clipboard;
+mod compositor_ipc;
+mod display;
+mod element_setup;
+mod gnome_extension;
 #[cfg(feature = "wgpu-backend")]
-pub mod gpu;
+mod gpu;
 mod pin_menu;
 mod pipewire_capture;
 mod portal;
-pub mod service;
-pub mod startup;
-pub mod tray;
-pub mod ui_detect;
+mod service;
+mod startup;
+mod tray;
+mod ui_detect;
 mod wayland;
-pub mod window;
-pub mod wm;
+mod window;
+mod wm;
 mod x11;
 mod x11_hotkeys;
 
@@ -121,25 +123,17 @@ pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
     wm::collect_diagnostics()
 }
 
-pub use gnome_extension::{
-    GNOME_EXTENSION_UUID, GnomeExtensionStatus, GnomeSetupOutcome, extension_status,
-    is_gnome_session,
+pub use display::wayland_logical_size;
+pub use element_setup::{
+    configure_element_detection, element_setup_required, ensure_element_setup,
 };
-pub use service::{APP_ID, acquire_single_instance, signal_existing_instance};
-
-/// Ensure the GNOME helper extension is ready when element detection is on.
-pub fn ensure_element_detection() -> GnomeSetupOutcome {
-    if is_x11() {
-        GnomeSetupOutcome::NotGnome
-    } else {
-        gnome_extension::ensure_gnome_extension()
-    }
-}
-
-/// True when GNOME element detection needs interactive install/enable consent.
-pub fn element_setup_required() -> bool {
-    !is_x11() && gnome_extension::setup_required()
-}
+pub(crate) use gnome_extension::{GnomeExtensionStatus, extension_status, is_gnome_session};
+pub use service::{
+    APP_ID, PlatformService, acquire_single_instance, activate_resident, ipc_path,
+    resident_running, signal_existing_instance,
+};
+pub use startup::{launch_at_login_enabled, set_launch_at_login};
+pub use window::apply_attributes;
 
 /// Async X11 or compositor window detector with optional AT-SPI refinement.
 pub fn ui_detector() -> Arc<dyn UiElementDetector> {
