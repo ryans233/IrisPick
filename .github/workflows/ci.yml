@@ -130,5 +130,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: irispick-Linux-x86_64-debug
-          path: target/linux-dist/*.tar.gz
+          path: target/linux-dist/IrisPick-*
           if-no-files-found: error
