@@ -143,15 +143,16 @@ needed. On systems using systemd, run `systemctl --user daemon-reload` and
 
 Reproduce the release checks on an x86_64 or aarch64 Ubuntu builder with the
 dependencies listed in [scripts/ci-linux-deps.sh](../scripts/ci-linux-deps.sh).
-Run as a regular user. Replace the example version with the release tag.
+Run as a regular user. The version is read from `Cargo.toml`.
 
 ```sh
+VERSION="v$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p')"
 cargo build --locked --release -p irispick
 python3 scripts/fetch-ocr-models.py
 cargo test --locked -p iris-ocr --test service -- --ignored --nocapture
-scripts/package-linux.sh v1.1.0
-scripts/test-linux-packages.sh v1.1.0 "$(uname -m)"
-scripts/test-linux-install.sh v1.1.0 "$(uname -m)"
+scripts/package-linux.sh "$VERSION"
+scripts/test-linux-packages.sh "$VERSION" "$(uname -m)"
+scripts/test-linux-install.sh "$VERSION" "$(uname -m)"
 ```
 
 The packages land in `target/linux-dist/`. Verification extracts all three
