@@ -71,6 +71,7 @@
     <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M4 4l16 16"/><path d="M8.5 6.6A5 5 0 0 1 17 10a3.5 3.5 0 0 1 2.5 5.6M17 18H7a4 4 0 0 1-.8-7.9"/></symbol>
     <symbol id="i-windows" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 5.5l7-1v7H3v-6zM11 4.3l10-1.4v8.6H11V4.3zM3 12.5h7v7l-7-1v-6zM11 12.5h10v8.6l-10-1.4v-7.2z"/></symbol>
     <symbol id="i-apple" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M16.4 1.4c0 1.1-.5 2.3-1.2 3.1-.7.9-2 1.6-3 1.5-.1-1.1.4-2.3 1-3 .8-1 2.1-1.6 3.2-1.6zM20.5 17.1c-.5 1.2-.7 1.7-1.4 2.7-.9 1.4-2.2 3.2-3.7 3.2-1.4 0-1.8-.9-3.7-.9-1.9 0-2.3.9-3.7.9-1.6 0-2.8-1.6-3.7-3.1-2.5-4-2.8-8.7-1.2-11.2 1.1-1.8 2.8-2.8 4.5-2.8 1.7 0 2.7.9 4.1.9 1.3 0 2.1-.9 4.1-.9 1.5 0 3 .8 4.1 2.2-3.6 2-3 7.1.6 8z"/></symbol>
+    <symbol id="i-linux" viewBox="0 0 24 24"><path d="M12 2.6c-2.2 0-3.6 1.5-3.6 3.7 0 .6.1 1.1.3 1.6-1.4.8-2.8 2.7-3.8 5-.8 1.8-1.1 3.1-1.1 4.1 0 1.7 1.1 2.9 2.6 2.9 1 0 1.9-.4 2.6-1.1.9.3 1.9.5 3 .5s2.1-.2 3-.5c.7.7 1.6 1.1 2.6 1.1 1.5 0 2.6-1.2 2.6-2.9 0-1-.3-2.3-1.1-4.1-1-2.3-2.4-4.2-3.8-5 .2-.5.3-1 .3-1.6 0-2.2-1.4-3.7-3.6-3.7z"/><circle cx="10.5" cy="6.3" r=".65" fill="currentColor" stroke="none"/><circle cx="13.5" cy="6.3" r=".65" fill="currentColor" stroke="none"/><path d="M10.6 8.1l1.4.9 1.4-.9"/><path d="M9.5 13.2c.4 2.9 1.2 4.3 2.5 4.3s2.1-1.4 2.5-4.3"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></symbol>
     <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="15" rx="2"/><path d="M3 9h18"/></symbol>
     <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l4.5-1 10-10a2.12 2.12 0 0 0-3-3l-10 10L4 20z"/><path d="M13.5 7.5l3 3M4 20l4-4"/></symbol>
@@ -113,7 +114,7 @@
         <a href="#features">Features</a>
         <a href="#hdr">HDR</a>
         <a href="#privacy">Privacy</a>
-        <a href="docs/index.html">Docs</a>
+        <a href="#docs">Docs</a>
         <a href="#download">Download</a>
       </nav>
 
@@ -126,7 +127,7 @@
             <a href="#features">Features</a>
             <a href="#hdr">HDR</a>
             <a href="#privacy">Privacy</a>
-            <a href="docs/index.html">Docs</a>
+            <a href="#docs">Docs</a>
             <a href="#download">Download</a>
           </nav>
         </details>
@@ -147,7 +148,7 @@
           <div class="hero__copy">
             <p class="hero__eyebrow">
               <span class="pulse-dot" aria-hidden="true"></span>
-              <span>Windows · macOS 26+ · Linux (Wayland)</span>
+              <span>Windows · macOS 26+ · Linux (experimental)</span>
               <span class="sep" aria-hidden="true"></span>
               <span>Live HDR→SDR curve</span>
               <span class="sep" aria-hidden="true"></span>
@@ -156,7 +157,7 @@
             <h1>HDR in.<br><span class="hero__accent">Tune it live.</span></h1>
             <p class="hero__lead">IrisPick is a local screenshot workbench built around a live HDR→SDR curve: drag seven tone controls on the frozen frame and watch every change re-map the shot. Configure shortcuts, tool defaults, saving, and performance policy to trade response speed against resource use—with local OCR, QR recognition, annotation, and floating pins in the same overlay.</p>
             <div class="hero__actions">
-              <a class="btn btn--primary btn--lg" data-os-download data-linux-href="docs/index.html#install" href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">
+              <a class="btn btn--primary btn--lg" data-os-download href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">
                 <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
                 <span data-os-label>Download latest</span>
               </a>
@@ -578,7 +579,6 @@
             <li><strong>0 accounts</strong> No sign-in, no online activation.</li>
             <li><strong>MIT open source</strong> Every line can be inspected, built, and changed on GitHub.</li>
           </ul>
-          <p class="privacy__fine">The only network access in the repository is the build-time script that downloads OCR models.</p>
         </div>
 
         <div class="boundary reveal" aria-label="On-device data boundary diagram">
@@ -637,71 +637,49 @@
 
     <section class="section section--light docs" id="docs">
       <div class="container">
-        <div class="docs-banner reveal">
-          <div class="docs-banner__body">
-            <p class="eyebrow eyebrow--dark"><span class="eyebrow__rule" aria-hidden="true"></span>NEW · DOCUMENTATION HUB</p>
-            <p class="docs-banner__title">Linux / Wayland documentation</p>
-            <p class="docs-banner__desc">Automatic compositor detection and enhancements for Niri, Hyprland, Sway, and KDE KWin, installation guides for NixOS (Home Manager) and Arch Linux (AUR / <code>makepkg</code>), daemon IPC and keybindings, and layered Linux debugging strategies.</p>
-            <div class="docs-banner__chips">
-              <a class="docs-banner__chip" href="docs/index.html#wm">WM support matrix</a>
-              <a class="docs-banner__chip" href="docs/index.html#install">NixOS &amp; Arch setup</a>
-              <a class="docs-banner__chip" href="docs/index.html#usage">Daemon &amp; keybindings</a>
-              <a class="docs-banner__chip" href="docs/index.html#debug">Debug strategies</a>
+        <div class="docs-hub reveal">
+          <div class="docs-hub__head">
+            <p class="eyebrow"><span class="eyebrow__rule" aria-hidden="true"></span>DOCUMENTATION</p>
+            <h2>When you need the details,<br>the docs are right here.</h2>
+            <p class="docs-hub__lead">Complete documentation organized by the repository <code>docs/</code> chapters: from your first screenshot to settings, Linux, builds, and troubleshooting.</p>
+            <div class="docs-hub__actions">
+              <a class="btn btn--dark btn--lg" href="docs/index.html">
+                Open the docs
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="btn btn--outline-dark" href="docs/index.html#quickstart">Quick start</a>
             </div>
           </div>
-          <div class="docs-banner__cta">
-            <a class="btn btn--primary btn--lg" href="docs/index.html">
-              Open docs hub
+          <div class="docs-hub__cards">
+            <a class="docs-feature" href="docs/index.html#usage">
+              <span class="docs-feature__icon"><svg class="icon" aria-hidden="true"><use href="#i-doc"></use></svg></span>
+              <div class="docs-feature__body"><span class="docs-feature__eyebrow">USAGE</span><h3>Usage guide</h3><p>Selection, annotations, color picker, HDR curve, OCR, QR and pins.</p></div>
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+            </a>
+            <a class="docs-feature" href="docs/index.html#settings">
+              <span class="docs-feature__icon"><svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg></span>
+              <div class="docs-feature__body"><span class="docs-feature__eyebrow">SETTINGS</span><h3>Settings &amp; saving</h3><p>Hotkeys, save templates, update checks, env vars and performance.</p></div>
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+            </a>
+            <a class="docs-feature" href="docs/index.html#linux">
+              <span class="docs-feature__icon"><svg class="icon" aria-hidden="true"><use href="#i-linux"></use></svg></span>
+              <div class="docs-feature__body"><span class="docs-feature__eyebrow">LINUX</span><h3>Linux guide</h3><p>X11 and Wayland capture, installation, IPC, permissions and diagnostics.</p></div>
               <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
             </a>
           </div>
         </div>
 
-        <div class="docs__grid">
-          <div class="docs__intro reveal">
-            <p class="eyebrow"><span class="eyebrow__rule" aria-hidden="true"></span>DOCS &amp; FAQ</p>
-            <h2>When you need the details,<br>the docs are right here.</h2>
-            <p>Hotkeys, save templates, OCR models, builds, and renderers—all documented in the repository.</p>
-          </div>
-          <div class="doc-links reveal">
-            <a class="doc-link" href="docs/index.html">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg></span>
-              <div><strong>Linux &amp; Wayland</strong><span>4-WM support, NixOS / Arch setup &amp; debug</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-doc"></use></svg></span>
-              <div><strong>Usage</strong><span>Hotkeys, overlay tools, OCR, QR, curves, pins</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg></span>
-              <div><strong>Settings</strong><span>Every setting, save templates, env vars</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
-              <div><strong>Building</strong><span>Source builds, packages, macOS permissions</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/faq.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg></span>
-              <div><strong>FAQ</strong><span>Permissions, HDR, renderers, troubleshooting</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/architecture.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span>
-              <div><strong>Architecture</strong><span>Module boundaries, renderers, HDR pipeline</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/CREDIT.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
-              <div><strong>Credits &amp; license</strong><span>Third-party components and MIT License</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-          </div>
+        <div class="docs-hub__secondary reveal">
+          <a class="docs-mini" href="docs/index.html#linux-install"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span><strong>Linux installation</strong><small>NixOS / Arch / Flatpak / user install</small></span></a>
+          <a class="docs-mini" href="docs/index.html#building"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg><span><strong>Building &amp; packaging</strong><small>Source builds, packages and permissions</small></span></a>
+          <a class="docs-mini" href="docs/index.html#debug"><svg class="icon" aria-hidden="true"><use href="#i-bolt"></use></svg><span><strong>Diagnostics</strong><small>Panel, CLI probes and logs</small></span></a>
+          <a class="docs-mini" href="docs/index.html#repo-docs"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg><span><strong>Repository docs</strong><small>Full Markdown documentation index</small></span></a>
         </div>
 
+        <div class="docs-faq__head reveal">
+          <p class="eyebrow"><span class="eyebrow__rule" aria-hidden="true"></span>FAQ</p>
+          <h3>Frequently asked questions</h3>
+        </div>
         <div class="faq reveal">
           <details open>
             <summary>Is IrisPick free?</summary>
@@ -709,7 +687,7 @@
           </details>
           <details>
             <summary>Does it upload my screenshots?</summary>
-            <p>No. Capture, annotation, OCR, QR decoding, and export all run on-device: no account, no telemetry, no network upload. The only network activity is the build-time script that fetches OCR models from source.</p>
+            <p>No. Capture, annotation, OCR, QR decoding, and export all run on-device: no account, no telemetry, no network upload. The only runtime network request is the GitHub Release update check (public release metadata only); fetching OCR models during source builds is a build-time network step.</p>
           </details>
           <details>
             <summary>Is the HDR curve live?</summary>
@@ -780,18 +758,18 @@
 
           <article class="dl-card reveal" data-platform="linux">
             <div class="dl-card__top">
-              <span class="dl-os"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
-              <span class="tag">Wayland</span>
+              <span class="dl-os"><svg class="icon" aria-hidden="true"><use href="#i-linux"></use></svg></span>
+              <span class="tag tag--current">Experimental</span>
             </div>
-            <h3>Linux (Wayland)</h3>
-            <p>Native enhancements for Niri, Hyprland, Sway, and KDE KWin. Install via NixOS Flake / Home Manager or Arch Linux AUR (<code>makepkg</code>).</p>
-            <a class="btn btn--primary btn--full" href="docs/index.html#install">
-              Linux install guide
+            <h3>Linux</h3>
+            <p>Supports X11 and Wayland compositors such as Niri, Hyprland, Sway and KDE KWin. Linux support is still experimental with limited test coverage; please report issues on <a href="https://github.com/ryans233/IrisPick/issues" target="_blank" rel="noopener">GitHub Issues</a>, or see the <a href="docs/index.html#linux-install">Linux installation guide</a> for other options.</p>
+            <a class="btn btn--primary btn--full" href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">
+              Download Linux package
               <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
             </a>
             <ul class="dl-notes">
-              <li>NixOS Flake &amp; Home Manager module</li>
-              <li>Arch Linux PKGBUILD (x86_64 / aarch64)</li>
+              <li><code>.deb</code> / <code>.rpm</code> / <code>.tar.gz</code> (x86_64 / aarch64)</li>
+              <li>NixOS Flake &amp; Home Manager / Arch Linux AUR</li>
               <li>Bundled PP-OCRv6 small models &amp; systemd user unit</li>
             </ul>
           </article>
@@ -829,7 +807,7 @@
       </nav>
       <nav class="footer__col" aria-label="Docs">
         <h3>Docs</h3>
-        <a href="docs/index.html">Docs hub (Linux / Wayland)</a>
+        <a href="docs/index.html">Documentation hub</a>
         <a href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">Usage</a>
         <a href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">Settings</a>
         <a href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">Building</a>

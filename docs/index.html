@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>文档 — IrisPick Linux / Wayland 指南、安装与调试策略</title>
-  <meta name="description" content="IrisPick 文档专栏：Niri、Hyprland、Sway、KDE KWin 等 Wayland 合成器适配矩阵，NixOS（Home Manager）与 Arch Linux（AUR / makepkg）安装使用指南，以及 Linux 常见调试策略。">
+  <title>文档 — IrisPick 使用指南、设置、Linux 与排障</title>
+  <meta name="description" content="IrisPick 中文文档：安装与快速开始、覆盖层与标注、取色器与 HDR 曲线、OCR 与贴图、设置与保存策略、Linux 指南、构建、诊断探针与常见问题。">
   <meta name="theme-color" content="#070c1b">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="IrisPick 文档 — Linux / Wayland 适配、安装与调试">
-  <meta property="og:description" content="Niri、Hyprland、Sway、KWin 深度增强说明；NixOS 与 Arch Linux 安装使用教程；分层调试与排障策略。">
+  <meta property="og:title" content="IrisPick 文档 — 使用、设置、Linux 与排障">
+  <meta property="og:description" content="按仓库 docs 章节整理：使用指南、设置与保存、Linux、构建、诊断探针与常见问题。">
   <meta property="og:image" content="../assets/img/og-card.png">
   <link rel="icon" type="image/png" href="../assets/img/favicon-32.png">
   <link rel="apple-touch-icon" href="../assets/img/apple-touch-icon.png">
@@ -80,14 +80,16 @@
           <span aria-hidden="true">/</span>
           <span>文档</span>
         </div>
-        <p class="eyebrow eyebrow--dark"><span class="eyebrow__rule" aria-hidden="true"></span>DOCUMENTATION · LINUX / WAYLAND</p>
-        <h1>Linux / Wayland 文档专栏</h1>
-        <p class="doc-hero__lead">详细介绍 IrisPick 在 Niri、Hyprland、Sway 与 KDE Plasma（KWin）上的自动检测与原生增强能力、NixOS（Home Manager）与 Arch Linux（AUR / <code>makepkg</code>）的安装与日常使用方式，以及一套从 UI 诊断面板到命令行探针的分层 Debug 策略。</p>
+        <p class="eyebrow eyebrow--dark"><span class="eyebrow__rule" aria-hidden="true"></span>DOCUMENTATION · PRODUCT MANUAL</p>
+        <h1>IrisPick 文档</h1>
+        <p class="doc-hero__lead">按仓库 <code>docs/</code> 的章节结构整理：从第一次截图、覆盖层与标注、取色与 HDR 曲线、OCR 与贴图，到设置、保存策略、Linux 适配、构建与诊断排障。</p>
         <div class="doc-hero__pills">
-          <a class="doc-hero__pill" href="#wm"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg>支持的 WM</a>
-          <a class="doc-hero__pill" href="#install"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>NixOS / Arch 安装</a>
-          <a class="doc-hero__pill" href="#usage"><svg class="icon" aria-hidden="true"><use href="#i-bolt"></use></svg>使用与快捷键</a>
-          <a class="doc-hero__pill" href="#debug"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>Linux Debug 策略</a>
+          <a class="doc-hero__pill" href="#quickstart"><svg class="icon" aria-hidden="true"><use href="#i-bolt"></use></svg>快速开始</a>
+          <a class="doc-hero__pill" href="#usage"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg>使用指南</a>
+          <a class="doc-hero__pill" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg>设置与保存</a>
+          <a class="doc-hero__pill" href="#linux"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>Linux</a>
+          <a class="doc-hero__pill" href="#building"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>构建与诊断</a>
+          <a class="doc-hero__pill" href="#faq"><svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg>常见问题</a>
         </div>
       </div>
     </section>
@@ -97,621 +99,703 @@
         <aside class="doc-toc" aria-label="文档目录" data-doc-toc>
           <p class="doc-toc__title">目录</p>
           <ul class="doc-toc__list">
-            <li><a href="#overview">概览与跨平台说明</a></li>
-            <li><a href="#wm">支持的 Wayland WM</a></li>
-            <li class="doc-toc__sub"><a href="#wm-matrix">能力矩阵</a></li>
-            <li class="doc-toc__sub"><a href="#wm-details">四个 WM 深度适配</a></li>
-            <li class="doc-toc__sub"><a href="#wm-protocols">通用 Wayland 协议</a></li>
-            <li><a href="#install">系统安装指南</a></li>
-            <li class="doc-toc__sub"><a href="#install-nixos">NixOS / Home Manager</a></li>
-            <li class="doc-toc__sub"><a href="#install-arch">Arch Linux（AUR）</a></li>
-            <li><a href="#usage">运行、IPC 与快捷键</a></li>
-            <li class="doc-toc__sub"><a href="#usage-ipc">守护进程与 IPC 命令</a></li>
-            <li class="doc-toc__sub"><a href="#usage-binds">WM 快捷键配置片段</a></li>
-            <li class="doc-toc__sub"><a href="#usage-keys">覆盖层与贴图热键</a></li>
-            <li><a href="#debug">Linux Debug 策略</a></li>
-            <li class="doc-toc__sub"><a href="#debug-ui">设置页诊断面板</a></li>
-            <li class="doc-toc__sub"><a href="#debug-probes">分层 CLI 探针</a></li>
-            <li class="doc-toc__sub"><a href="#debug-env">环境变量隔离</a></li>
-            <li class="doc-toc__sub"><a href="#debug-playbook">常见故障排查清单</a></li>
+            <li><a href="#overview">产品概览</a></li>
+            <li><a href="#platforms">平台支持</a></li>
+            <li><a href="#quickstart">快速开始</a></li>
+            <li class="doc-toc__sub"><a href="#install">安装与下载</a></li>
+            <li><a href="#usage">使用指南</a></li>
+            <li class="doc-toc__sub"><a href="#usage-select">选区、复制与保存</a></li>
+            <li class="doc-toc__sub"><a href="#usage-tools">标注工具</a></li>
+            <li class="doc-toc__sub"><a href="#usage-picker">放大镜与取色</a></li>
+            <li class="doc-toc__sub"><a href="#usage-hdr">HDR 与色调曲线</a></li>
+            <li class="doc-toc__sub"><a href="#usage-ocr">OCR 与二维码</a></li>
+            <li class="doc-toc__sub"><a href="#usage-elements">元素检测</a></li>
+            <li class="doc-toc__sub"><a href="#usage-pins">悬浮贴图</a></li>
+            <li class="doc-toc__sub"><a href="#usage-shortcuts">快捷键速查</a></li>
+            <li><a href="#settings">设置与保存</a></li>
+            <li class="doc-toc__sub"><a href="#settings-paths">配置存放位置</a></li>
+            <li class="doc-toc__sub"><a href="#settings-window">设置窗口</a></li>
+            <li class="doc-toc__sub"><a href="#settings-updates">更新检查</a></li>
+            <li class="doc-toc__sub"><a href="#settings-save">保存策略与模板</a></li>
+            <li class="doc-toc__sub"><a href="#settings-env">环境变量</a></li>
+            <li><a href="#linux">Linux</a></li>
+            <li class="doc-toc__sub"><a href="#wm">窗口管理器支持</a></li>
+            <li class="doc-toc__sub"><a href="#linux-capture">抓屏、颜色与权限</a></li>
+            <li class="doc-toc__sub"><a href="#linux-install">安装指南</a></li>
+            <li class="doc-toc__sub"><a href="#linux-ipc">守护进程与 IPC</a></li>
+            <li class="doc-toc__sub"><a href="#linux-binds">WM 快捷键示例</a></li>
+            <li><a href="#building">构建与打包</a></li>
+            <li><a href="#debug">诊断与排障</a></li>
+            <li class="doc-toc__sub"><a href="#debug-panel">诊断面板</a></li>
+            <li class="doc-toc__sub"><a href="#debug-cli">CLI 探针</a></li>
+            <li><a href="#faq">常见问题</a></li>
             <li><a href="#repo-docs">仓库完整文档</a></li>
           </ul>
           <div class="doc-toc__foot">
             <a href="../index.html">← 返回产品首页</a>
-            <a href="https://github.com/ryans233/IrisPick/blob/main/docs/linux.md" target="_blank" rel="noopener">在 GitHub 查看 linux.md ↗</a>
+            <a href="https://github.com/ryans233/IrisPick/tree/main/docs" target="_blank" rel="noopener">在 GitHub 查看 docs/ ↗</a>
           </div>
         </aside>
 
         <article class="doc-main">
-          <!-- Overview -->
           <section class="doc-section" id="overview">
-            <h2>概览与跨平台说明</h2>
-            <p>在 Linux 上，IrisPick 以原生 Wayland 客户端方式运行：底层采用 <code>wgpu</code>（Vulkan）渲染、多级抓屏后端（支持 Vulkan DMA-BUF 零拷贝导入）、单实例用户态 <code>systemd</code> 守护进程以及 <code>$XDG_RUNTIME_DIR/irispick.sock</code> Unix Socket 热唤醒，并内置离线 PP-OCRv6 small 模型。</p>
+            <h2>产品概览</h2>
+            <p>IrisPick 是运行在系统托盘 / 菜单栏的本地截图工作台：截屏后直接在冻结画面上框选、标注、取色、OCR、识别二维码与贴图。Windows、macOS 26+ 与 Linux 共用一个完整功能集，应用本身没有主窗口。</p>
+            <ul>
+              <li><strong>HDR → SDR 实时曲线：</strong>HDR 截图在覆盖层内即可拖动七项影调参数并实时重映射，输出统一为 8-bit sRGB。</li>
+              <li><strong>完整标注与取色：</strong>矩形、椭圆、聚光灯、箭头、折线、画笔、高亮、文本、序号、马赛克、模糊、橡皮擦；像素放大镜支持自定义颜色格式与大小写。</li>
+              <li><strong>本地智能：</strong>PP-OCRv6 small 离线 OCR、二维码识别与窗口 / 控件元素检测，全部在本机完成。</li>
+              <li><strong>高自由度：</strong>全局热键、覆盖层快捷键、标注默认样式、保存模板与自动保存、性能热缓存、贴图行为均可配置。</li>
+            </ul>
             <div class="doc-callout">
-              <strong>与特定 WM 零强绑定</strong>
-              <p>IrisPick 在运行时自动识别当前合成器/WM，按可用能力启用原生 IPC 增强；如果在未专项适配的 Wayland 桌面（如 GNOME、COSMIC 等）运行，会自动平滑回退到 <code>xdg-desktop-portal</code> 与标准 Wayland 协议，不会因缺少某套 IPC 而崩溃或不可用。</p>
+              <strong>隐私与联网边界</strong>
+              <p>没有账号、遥测或上传。捕获、OCR、二维码解码、标注和导出全部本地执行。唯一的运行时网络请求是 GitHub Release 更新检查，仅获取公开版本元数据，不发送截图、文字或剪贴板内容；可在设置中关闭或设置 <code>IRISPICK_CHECK_UPDATES_ON_STARTUP=0</code>。</p>
             </div>
-            <p>Windows 10/11（<code>irispick.exe</code>，默认热键 <kbd>F1</kbd>）与 macOS 26+（<code>IrisPick.app</code>，默认热键 <kbd>⌥⇧1</kbd>）请直接前往 <a class="doc-inline-link" href="../index.html#download">首页下载区</a> 获取发布包。</p>
           </section>
 
-          <!-- Supported WMs -->
-          <section class="doc-section" id="wm">
-            <h2>支持的 Wayland 窗口管理器 / 合成器</h2>
-            <p>启动与诊断时，IrisPick 会按以下优先级自动识别当前桌面环境，并将检测来源一并展示在 <strong>设置 → 高级</strong> 与 <code>irispick --wm-probe</code> 中：</p>
-            <ol>
-              <li><code>$NIRI_SOCKET</code>（socket 文件存在）→ <strong>Niri</strong></li>
-              <li><code>$HYPRLAND_INSTANCE_SIGNATURE</code>（解析 <code>$XDG_RUNTIME_DIR/hypr/&lt;sig&gt;/.socket.sock</code> 或 <code>/tmp/hypr/&lt;sig&gt;/.socket.sock</code>）→ <strong>Hyprland</strong></li>
-              <li><code>$SWAYSOCK</code>（socket 文件存在）→ <strong>Sway</strong></li>
-              <li><code>$KDE_FULL_SESSION</code> / <code>$XDG_CURRENT_DESKTOP</code> / <code>$XDG_SESSION_DESKTOP</code> / <code>org.kde.KWin</code>（D-Bus）→ <strong>KDE Plasma (KWin)</strong></li>
-              <li>其余设置了 <code>$WAYLAND_DISPLAY</code> 的会话 → 通用 Wayland 回退模式（<code>xdg-desktop-portal</code>）</li>
-            </ol>
-
-            <h3 id="wm-matrix">能力支持矩阵</h3>
+          <section class="doc-section" id="platforms">
+            <h2>平台支持</h2>
             <div class="doc-table-wrap">
               <table class="doc-table">
                 <thead>
-                  <tr>
-                    <th>合成器 / WM</th>
-                    <th>抓屏协议</th>
-                    <th>GPU 零拷贝</th>
-                    <th>活动屏幕 / 光标定位</th>
-                    <th>窗口与元素框选</th>
-                    <th>贴图自动浮动与定位</th>
-                  </tr>
+                  <tr><th>平台</th><th>捕获与渲染</th><th>默认截图热键</th><th>权限 / 说明</th></tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td><strong>Niri</strong></td>
-                    <td><code>ext-image-copy-capture-v1</code>（回退 <code>wlr-screencopy</code>）</td>
-                    <td><span class="doc-badge doc-badge--ok">Vulkan DMA-BUF</span></td>
-                    <td><span class="doc-badge doc-badge--warn">仅焦点屏幕</span> <code>FocusedOutput</code> IPC（无全局光标）</td>
-                    <td>滚动布局窗口几何（旧版无视口坐标时回退仅浮动窗口）</td>
-                    <td><code>MoveWindowToFloating</code> + <code>MoveFloatingWindow</code></td>
+                    <td><strong>Windows 10 / 11</strong></td>
+                    <td>发布包使用 D3D11；带 wgpu 的构建可用 <code>--win-backend wgpu</code></td>
+                    <td><kbd>F1</kbd></td>
+                    <td>常规捕获与元素检测无需额外权限</td>
                   </tr>
                   <tr>
-                    <td><strong>Hyprland</strong></td>
-                    <td><code>wlr-screencopy-unstable-v1</code></td>
-                    <td><span class="doc-badge doc-badge--ok">Vulkan DMA-BUF (v3)</span></td>
-                    <td><span class="doc-badge doc-badge--ok">全局光标</span> <code>j/cursorpos</code> + <code>j/monitors</code></td>
-                    <td><code>j/clients</code> + <code>j/layers</code></td>
-                    <td><code>windowrulev2</code> + <code>movewindowpixel</code></td>
+                    <td><strong>macOS 26+</strong></td>
+                    <td>wgpu / Metal；HDR 支持 EDR &gt; 1.0 的显示器</td>
+                    <td><kbd>⌥⇧1</kbd></td>
+                    <td>屏幕录制用于截图；辅助功能用于窗口 / 控件检测</td>
                   </tr>
                   <tr>
-                    <td><strong>Sway</strong></td>
-                    <td><code>ext-image-copy-capture-v1</code> / <code>wlr-screencopy</code></td>
-                    <td><span class="doc-badge doc-badge--ok">Vulkan DMA-BUF</span></td>
-                    <td><span class="doc-badge doc-badge--warn">仅焦点屏幕</span> <code>GET_OUTPUTS</code> IPC（无全局光标）</td>
-                    <td><code>GET_TREE</code> 窗口与分屏容器</td>
-                    <td><code>for_window</code> + <code>move position</code></td>
-                  </tr>
-                  <tr>
-                    <td><strong>KDE Plasma (KWin)</strong></td>
-                    <td><code>org.kde.KWin.ScreenShot2</code> → Portal</td>
-                    <td><span class="doc-badge doc-badge--warn">Portal 回退</span></td>
-                    <td><span class="doc-badge doc-badge--ok">全局光标</span> KWin Scripting <code>workspace.cursorPos</code></td>
-                    <td>KWin Scripting 堆叠顺序</td>
-                    <td><code>keepAbove</code> / <code>skipTaskbar</code> / <code>frameGeometry</code></td>
-                  </tr>
-                  <tr>
-                    <td><strong>其他 Wayland</strong></td>
-                    <td><code>xdg-desktop-portal</code>（ScreenCast / Screenshot）</td>
-                    <td><span class="doc-badge doc-badge--muted">CPU 回退</span></td>
-                    <td>主 <code>wl_output</code></td>
-                    <td>手动框选</td>
-                    <td>依赖用户窗口规则</td>
+                    <td><strong>Linux</strong></td>
+                    <td>Wayland 优先原生协议 / Portal；X11 使用 GetImage；wgpu / Vulkan</td>
+                    <td><kbd>Alt+Shift+1</kbd></td>
+                    <td>目前为<strong>实验性支持</strong>，测试覆盖有限；Wayland 可能需要屏幕共享与全局快捷键授权，详见 <a class="doc-inline-link" href="#linux">Linux 指南</a></td>
                   </tr>
                 </tbody>
               </table>
             </div>
-
-            <h3 id="wm-details">四个主力 WM 的深度适配细节</h3>
-            <div class="doc-cards">
-              <div class="doc-card">
-                <div class="doc-card__head">
-                  <strong>Niri</strong>
-                  <span class="doc-badge doc-badge--ok">原生 IPC</span>
-                </div>
-                <p>通过 <code>$NIRI_SOCKET</code> 通信，无需在 <code>config.kdl</code> 中手写任何贴图 <code>window-rule</code>。</p>
-                <ul>
-                  <li><strong>抓屏：</strong>优先 <code>ext-image-copy-capture-v1</code> + Vulkan DMA-BUF 零拷贝导入。</li>
-                  <li><strong>光标屏幕：</strong>查询 <code>FocusedOutput</code>，仅定位当前焦点显示器（无全局光标坐标，诊断面板标记为「降级回退」）。</li>
-                  <li><strong>框选检测：</strong>解析 Niri <code>"Windows"</code> 中的 <code>layout.tile_pos_in_workspace_view</code> 滚动布局与浮动窗口坐标，支持 <kbd>Tab</kbd> 悬停框选；在平铺窗口该字段为 <code>null</code> 的旧版 Niri 上自动降级为仅检测浮动窗口。</li>
-                  <li><strong>贴图窗口：</strong>对 <code>io.github.irispick.IrisPick.pin</code> 自动发送 <code>MoveWindowToFloating</code>、<code>MoveWindowToMonitor</code> 与 <code>MoveFloatingWindow</code>。</li>
-                </ul>
-              </div>
-
-              <div class="doc-card">
-                <div class="doc-card__head">
-                  <strong>Hyprland</strong>
-                  <span class="doc-badge doc-badge--ok">原生 IPC</span>
-                </div>
-                <p>通过 Hyprland IPC socket 动态注入会话级规则并读取全局物理坐标。</p>
-                <ul>
-                  <li><strong>抓屏：</strong><code>wlr-screencopy-unstable-v1</code>（v3 支持 DMA-BUF 零拷贝）。</li>
-                  <li><strong>光标屏幕：</strong>结合 <code>j/cursorpos</code> 与 <code>j/monitors</code> 缩放比例精确映射到物理像素。</li>
-                  <li><strong>框选检测：</strong>同时读取 <code>j/clients</code> 与 <code>j/layers</code>，覆盖面板与浮动层。</li>
-                  <li><strong>贴图窗口：</strong>会话内自动应用 <code>windowrulev2</code>（<code>float</code>、<code>pin</code>、<code>noborder</code>、<code>noanim</code>）并使用 <code>movewindowpixel exact</code> 定位。</li>
-                </ul>
-              </div>
-
-              <div class="doc-card">
-                <div class="doc-card__head">
-                  <strong>Sway</strong>
-                  <span class="doc-badge doc-badge--ok">i3-ipc</span>
-                </div>
-                <p>通过 <code>$SWAYSOCK</code> 使用标准 <code>i3-ipc</code> 二进制协议交互。</p>
-                <ul>
-                  <li><strong>抓屏：</strong>优先 <code>ext-image-copy-capture-v1</code> 或 <code>wlr-screencopy</code>，配合 DMA-BUF 零拷贝。</li>
-                  <li><strong>光标屏幕：</strong>查询 <code>GET_OUTPUTS</code> 获取当前焦点输出（无全局光标坐标，诊断面板标记为「降级回退」）。</li>
-                  <li><strong>框选检测：</strong>递归解析 <code>GET_TREE</code>，同时识别叶子窗口与分屏容器节点。</li>
-                  <li><strong>贴图窗口：</strong>会话内自动下发 <code>for_window [app_id="io.github.irispick.IrisPick.pin"] floating enable, sticky enable, border none</code> 并按目标坐标移动。</li>
-                </ul>
-              </div>
-
-              <div class="doc-card">
-                <div class="doc-card__head">
-                  <strong>KDE Plasma (KWin)</strong>
-                  <span class="doc-badge doc-badge--warn">D-Bus + 脚本</span>
-                </div>
-                <p>通过 D-Bus 接入 KWin 原生能力，在安装好 <code>.desktop</code> 文件后可跳过每次 Portal 弹窗。</p>
-                <ul>
-                  <li><strong>抓屏：</strong>优先 <code>org.kde.KWin.ScreenShot2</code>（需 <code>.desktop</code> 声明 <code>X-KDE-DBUS-Restricted-Interfaces</code>），失败时自动回退 <code>xdg-desktop-portal</code>（支持 <code>restore_token</code>）。</li>
-                  <li><strong>光标屏幕：</strong>通过临时 KWin Scripting 读取 <code>workspace.cursorPos</code>。</li>
-                  <li><strong>框选检测：</strong>读取 KWin 窗口堆叠顺序并按显示器缩放换算为物理像素矩形。</li>
-                  <li><strong>贴图窗口：</strong>自动设置 <code>keepAbove</code>、<code>skipTaskbar</code> 并调整 <code>frameGeometry</code> 位置。</li>
-                </ul>
-              </div>
-            </div>
-
-            <h3 id="wm-protocols">通用 Wayland 协议能力</h3>
-            <ul>
-              <li><strong>HDR 显示元数据：</strong>当合成器广播 <code>wp-color-management-v1</code> 时自动查询色彩元数据。仅当传输函数为 <code>ExtLinear</code> 且原色为 sRGB（或未指定）时启用 FP16 线性 scRGB；PQ / HLG（HDR10）及 BT.2020 / Display-P3 等广色域输出会安全降级为由合成器色调映射的 8-bit sRGB。</li>
-              <li><strong>覆盖层快捷键独占：</strong>借助 <code>zwp_keyboard_shortcuts_inhibit_manager_v1</code>，在截图覆盖层激活时将 <kbd>Esc</kbd>、<kbd>Tab</kbd> 和修饰键组合优先路由给 IrisPick。</li>
-              <li><strong>持久剪贴板：</strong>通过 <code>wl-clipboard-rs</code> 使用 <code>ext-data-control-v1</code> 或 <code>wlr-data-control-unstable-v1</code> 持有剪贴板内容（非守护模式自动拉起一次性 helper 子进程保活），不可用时回退至 <code>arboard</code>。</li>
-              <li><strong>系统托盘：</strong>支持 <code>org.kde.StatusNotifierItem</code> 与 <code>com.canonical.dbusmenu</code> 菜单协议。</li>
-            </ul>
+            <p>发布包内置 PP-OCRv6 small 模型与全部运行资源；从源码构建时需要先获取 OCR 模型，步骤见 <a class="doc-inline-link" href="#building">构建与打包</a>。</p>
           </section>
 
-          <!-- Installation -->
-          <section class="doc-section" id="install">
-            <h2>安装指南（NixOS 与 Arch Linux）</h2>
-            <p>两个发行版的打包方案都会自动内置 PP-OCRv6 small 模型、<code>io.github.irispick.IrisPick.desktop</code>、应用图标以及用户态 <code>irispick.service</code>，安装后无需再手动下载 OCR 权重。</p>
+          <section class="doc-section" id="quickstart">
+            <h2>快速开始</h2>
+            <p>IrisPick 常驻托盘 / 菜单栏，启动后不显示主窗口；按下全局热键或点击托盘菜单即可开始截图。</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead>
+                  <tr><th>操作</th><th>Windows</th><th>macOS 26+</th><th>Linux</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>截图</td><td><kbd>F1</kbd></td><td><kbd>⌥⇧1</kbd></td><td><kbd>Alt+Shift+1</kbd> 或再次运行 <code>irispick</code></td></tr>
+                  <tr><td>贴图剪贴板</td><td><kbd>Ctrl+2</kbd></td><td><kbd>⌥⇧2</kbd></td><td><kbd>Alt+Shift+2</kbd></td></tr>
+                  <tr><td>恢复上次贴图</td><td><kbd>Ctrl+3</kbd></td><td><kbd>⌥⇧3</kbd></td><td><kbd>Alt+Shift+3</kbd></td></tr>
+                  <tr><td>设置 / 关于</td><td>托盘菜单</td><td>状态栏菜单</td><td>托盘菜单或 <code>irispick --settings</code> / <code>--about</code></td></tr>
+                  <tr><td>关闭覆盖层</td><td><kbd>Esc</kbd></td><td><kbd>Esc</kbd></td><td><kbd>Esc</kbd></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ol>
+              <li>按截图热键，IrisPick 在光标所在显示器打开覆盖层。</li>
+              <li>直接拖动选区；没有选区时元素检测会自动预览光标下的窗口或控件，点击确认。滚轮可切换父 / 子层级。</li>
+              <li>使用工具栏标注、取色、OCR、二维码或 HDR 曲线；按 <kbd>Ctrl+C</kbd> / <kbd>⌘C</kbd>、<kbd>Enter</kbd> 或双击复制，<kbd>Ctrl+S</kbd> / <kbd>⌘S</kbd> 手动保存。</li>
+              <li>按 <kbd>T</kbd> 将选区贴到屏幕上，或按 <kbd>Esc</kbd> 返回托盘。</li>
+            </ol>
 
-            <h3 id="install-nixos">NixOS（Flake / Home Manager）</h3>
-            <p>先在你的系统 <code>flake.nix</code> 中添加 input：</p>
-            <div class="code-block">
-              <div class="code-block__head">
-                <span class="code-block__lang">flake.nix</span>
-                <button type="button" class="code-copy" data-copy-code>复制</button>
+            <h3 id="install">安装与下载</h3>
+            <div class="doc-cards">
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>Windows / macOS</strong><span class="doc-badge doc-badge--ok">发布包</span></div>
+                <p>从 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">GitHub Releases</a> 下载最新版本。Windows 运行 <code>irispick.exe</code>；macOS 拖动 <code>IrisPick.app</code> 到应用程序目录。macOS 首次截图需授予屏幕录制权限。</p>
               </div>
-              <pre><code>{
-  inputs.irispick.url = "github:ryans233/IrisPick";
-}</code></pre>
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>Linux</strong><span class="doc-badge doc-badge--warn">实验性支持</span></div>
+                <p>提供 <code>.deb</code>、<code>.rpm</code>、<code>.tar.gz</code>、Flatpak 清单、NixOS Flake / Home Manager 模块与 Arch Linux AUR 包。Linux 支持目前仍处于实验阶段，测试覆盖有限，欢迎在 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/issues" target="_blank" rel="noopener">GitHub Issues</a> 反馈；详见 <a class="doc-inline-link" href="#linux-install">Linux 安装指南</a>。</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="doc-section" id="usage">
+            <h2>使用指南</h2>
+            <p>完整说明见仓库 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">usage.md</a>。所有覆盖层快捷键都可以在 <strong>设置 → 交互 → 热键</strong> 中修改或清空。</p>
+
+            <h3 id="usage-select">选区、复制与保存</h3>
+            <ul>
+              <li>没有选区时自动开启元素检测；悬停预览窗口或控件，点击确认。滚轮向上依次扩展到父容器、整个窗口，再回到桌面。</li>
+              <li>拖动空白处创建选区；选中 <strong>选择工具</strong> 时拖动选区内部可移动，拖动四边手柄可缩放；拖动选区外可从按下点反向重新框选。</li>
+              <li>已有选区且选择工具激活时，滚轮以 1 px 步进伸缩选区；标注工具激活时滚轮调整当前工具的线宽、强度或圆角。</li>
+            </ul>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>操作</th><th>默认快捷方式</th></tr></thead>
+                <tbody>
+                  <tr><td>复制选区并关闭</td><td><kbd>Ctrl+C</kbd> / <kbd>⌘C</kbd>、<kbd>Enter</kbd>，或标注工具下双击选区空白处</td></tr>
+                  <tr><td>手动保存并关闭</td><td><kbd>Ctrl+S</kbd> / <kbd>⌘S</kbd>（对话框可选全部格式）</td></tr>
+                  <tr><td>快速保存并关闭</td><td><kbd>Ctrl+Shift+S</kbd> / <kbd>⌘⇧S</kbd>（无对话框）</td></tr>
+                  <tr><td>取消 / 退出</td><td><kbd>Esc</kbd>、右键、右上角关闭</td></tr>
+                </tbody>
+              </table>
             </div>
 
-            <p><strong>推荐方式（Home Manager）：</strong>导入 <code>inputs.irispick.homeManagerModules.default</code> 并启用服务，守护进程会自动挂到 <code>graphical-session.target</code>（若定义了 <code>wayland.systemd.target</code> 则优先使用它）：</p>
-            <div class="code-block">
-              <div class="code-block__head">
-                <span class="code-block__lang">home.nix</span>
-                <button type="button" class="code-copy" data-copy-code>复制</button>
+            <h3 id="usage-tools">标注工具</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>工具</th><th>能力</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>选择</strong></td><td>移动 / 缩放选区，取色与放大镜。</td></tr>
+                  <tr><td><strong>矩形 / 椭圆 / 聚光灯</strong></td><td>数字键 <kbd>2</kbd> 循环；聚光灯压暗形状外部，可仅描边。</td></tr>
+                  <tr><td><strong>箭头 / 折线</strong></td><td><kbd>3</kbd> 循环；七种箭头头部、曲线箭头、文字批注、双向箭头；折线支持平滑曲线与填充。</td></tr>
+                  <tr><td><strong>画笔 / 高亮笔</strong></td><td><kbd>4</kbd> 循环；自由绘制或矩形高亮，支持正片叠底 / 半透明混合。</td></tr>
+                  <tr><td><strong>文本</strong></td><td><kbd>5</kbd>；粗体 / 斜体、描边、背景、字体与字号、指针箭头、自动换行；点击已有文本可重新编辑。</td></tr>
+                  <tr><td><strong>序号</strong></td><td><kbd>6</kbd>；五种编号格式与五种外观，<kbd>Z</kbd> / <kbd>X</kbd> 调整下一个序号。</td></tr>
+                  <tr><td><strong>马赛克 / 模糊 / 纯色</strong></td><td><kbd>7</kbd> 循环；矩形或笔刷模式，草稿与提交效果使用同一 GPU 通道。</td></tr>
+                  <tr><td><strong>橡皮擦</strong></td><td><kbd>8</kbd>；笔刷或矩形擦除标注与打码。</td></tr>
+                  <tr><td><strong>OCR</strong></td><td><kbd>O</kbd>；识别选区文字并启用可选择文本层。</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li>撤销 / 重做：<kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Shift+Z</kbd>（macOS 为 <kbd>⌘Z</kbd> / <kbd>⌘⇧Z</kbd>）；全部清除默认未绑定。</li>
+              <li>选中标注后可移动、缩放、旋转、改样式或删除（<kbd>Delete</kbd> / <kbd>Backspace</kbd>）；方向键按 2 px 微移，按住 <kbd>Alt</kbd> / <kbd>Option</kbd> 为 0.5 px；拖动时按住 <kbd>Alt</kbd> / <kbd>Option</kbd> 复制标注。</li>
+              <li>滚轮按工具调整宽度 / 强度 / 圆角；<kbd>Ctrl</kbd> + 滚轮调整标注或文本背景透明度。</li>
+            </ul>
+
+            <h3 id="usage-picker">放大镜与取色</h3>
+            <p>没有选区时自动显示像素放大镜；建立选区后按住 <kbd>Alt</kbd> / <kbd>Option</kbd> 显示（可在设置中关闭，关闭后仅在无选区时显示）。放大镜跟随光标并显示采样像素、坐标与颜色值。</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>输入</th><th>动作</th></tr></thead>
+                <tbody>
+                  <tr><td><kbd>W</kbd> / <kbd>A</kbd> / <kbd>S</kbd> / <kbd>D</kbd></td><td>采样点按物理像素移动</td></tr>
+                  <tr><td><kbd>Shift</kbd></td><td>切换已启用的颜色格式，默认 <code>rgb</code> → <code>#hex</code></td></tr>
+                  <tr><td><kbd>C</kbd>（选择工具）</td><td>复制采样颜色并关闭覆盖层</td></tr>
+                  <tr><td><kbd>C</kbd>（标注工具）</td><td>把采样颜色应用到当前工具</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>颜色格式在 <strong>设置 → 交互 → 截图</strong> 中多选：<code>rgb</code>、<code>bgr</code>、<code>hex</code>、<code>#hex</code>、<code>HEX</code>、<code>#HEX</code>、<code>hsv</code>、<code>hsl</code>。每项会预览实际输出文本；<code>hex</code> / <code>#hex</code> 输出小写，<code>HEX</code> / <code>#HEX</code> 输出大写，四项互不冲突。放大镜倍率、网格、十字线、中心框、选区轮廓、坐标读数、提示行、平滑采样与辅助线颜色也在同一页配置。</p>
+
+            <h3 id="usage-hdr">HDR 与色调曲线</h3>
+            <p>捕获到 HDR 像素时，IrisPick 在覆盖层内将其转换为 SDR；复制、导出的图片与贴图统一为 8-bit sRGB。默认曲线保持 SDR 内容不变（桌面白色仍为 <code>#FFFFFF</code>）。Windows、带 EDR 的 macOS 显示器与兼容的 Wayland 桌面支持 HDR 捕获；X11 仅 SDR。</p>
+            <p>HDR 画面上按 <kbd>H</kbd> 或点击滑杆按钮打开实时 <strong>HDR → SDR 曲线</strong> 面板；每次拖动都会在冻结画面上重新运行同一色调映射。</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>参数</th><th>覆盖层范围</th><th>含义</th></tr></thead>
+                <tbody>
+                  <tr><td>纸白 (nits)</td><td>80–600</td><td>映射为 SDR 白的 HDR 亮度，默认跟随显示器 SDR 白</td></tr>
+                  <tr><td>峰值 (nits)</td><td>200–4000</td><td>高光肩部使用的上限</td></tr>
+                  <tr><td>曝光</td><td>0.1–4.0</td><td>映射前线性增益；<kbd>[</kbd> / <kbd>]</kbd> 约 1/8 档调整</td></tr>
+                  <tr><td>高光拐点 / 肩部软度</td><td>0.3–1.0 / 0.05–2.0</td><td>高光滚降起点与柔化程度</td></tr>
+                  <tr><td>暗部趾部 / 对比度</td><td>−0.5–1.0 / −1.0–1.0</td><td>阴影 gamma 与 S 曲线</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>曲线文件保存在应用数据目录的 <code>tonemap</code> 子目录（Linux 默认 <code>~/.config/irispick/tonemap</code>）。<code>app.json</code> 是默认曲线，<strong>保存</strong>写入 <code>&lt;name&gt;.json</code>，<strong>加载</strong>列出预设，<strong>重置</strong>恢复 app 曲线。设置 → HDR 页面提供更宽的参数范围、内置预览场景与预设管理；<code>IRISPICK_FORCE_SDR=1</code> 可强制 SDR 捕获。</p>
+
+            <h3 id="usage-ocr">OCR 与二维码</h3>
+            <ul>
+              <li><strong>运行 OCR：</strong>建立选区后按 <kbd>O</kbd> 或点击工具栏 OCR。IrisPick 对无标注的选区运行 PP-OCRv6 small，绘制蓝色识别框并打开结果窗口。</li>
+              <li><strong>选择文本：</strong>拖动选择字符，双击选词，三击选当前行；右键或结果窗口可复制选中内容或全部文本。OCR 框与高亮仅用于预览，永远不写入复制 / 保存的图片。</li>
+              <li><strong>退出 OCR：</strong>再次按 <kbd>O</kbd>、在没有文本选区时按 <kbd>Esc</kbd>，或点击选区外；会清除截图选区并关闭结果窗口。</li>
+              <li><strong>二维码：</strong>选区变化后自动在工作线程中扫描；解码成功的位置显示蓝点，点击蓝点打开结果文本窗口，可选中复制或一键复制全部。</li>
+            </ul>
+            <div class="doc-callout">
+              <strong>离线模型</strong>
+              <p>发布包已包含 PP-OCRv6 small 模型：Windows / Linux 发布包在 <code>ocr/ppocrv6-small</code> 或 Linux <code>&lt;prefix&gt;/share/irispick/ocr/ppocrv6-small</code>，macOS 在 <code>IrisPick.app/Contents/Resources/ocr/ppocrv6-small</code>。源码构建运行 <code>python scripts/fetch-ocr-models.py</code>；模型缺失时可用 <code>IRISPICK_OCR_MODEL_DIR</code> 指定目录。</p>
+            </div>
+
+            <h3 id="usage-elements">元素检测</h3>
+            <ul>
+              <li><strong>Windows：</strong>默认使用 <code>EnumWindows</code> + DWM 可视边界 + MSAA <code>IAccessible</code> 命中测试，并带浏览器与弹出菜单兼容回退。<code>IRISPICK_WIN_UIA=1</code> 或设置中可开启 UIA 细化。</li>
+              <li><strong>macOS：</strong>使用 <code>CGWindowListCopyWindowInfo</code> 与 <code>AXUIElement</code> 遍历，需要辅助功能权限。</li>
+              <li><strong>Linux：</strong>默认仅检测窗口：X11 使用 EWMH / QueryTree；Wayland 使用 Niri、Hyprland、Sway、KWin 接口，GNOME Wayland 可选 IrisPick Shell 扩展。开启 <strong>设置 → 高级 → 元素检测 → 使用 AT-SPI 控件</strong> 或按 <kbd>Shift+Tab</kbd> 可检测单个控件。</li>
+              <li>无选区时 <kbd>Tab</kbd> 开关元素检测，<kbd>Shift+Tab</kbd> 切换仅窗口模式；已有选区且矩形 / 椭圆工具激活时 <kbd>Tab</kbd> 在矩形与椭圆间切换。坐标均为物理屏幕像素，右 / 下边界为开区间。</li>
+            </ul>
+
+            <h3 id="usage-pins">悬浮贴图</h3>
+            <ul>
+              <li>覆盖层按 <kbd>T</kbd> 或点击贴图按钮：将选区贴在原捕获位置。</li>
+              <li>托盘 / 菜单栏「贴图剪贴板」或全局热键：优先图片、其次图片文件列表、最后文本；菜单操作居中到当前显示器，热键居中到光标。</li>
+              <li>「恢复上次贴图」重新打开本次运行中最后关闭的贴图；贴图不持久化到下次启动。</li>
+              <li><code>--pin-file</code>、<code>--pin-text</code>、<code>--pin-clipboard</code> 可从命令行创建贴图；Linux 会转发给常驻实例。</li>
+            </ul>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>输入</th><th>贴图操作</th></tr></thead>
+                <tbody>
+                  <tr><td>拖动 / 拖动边缘</td><td>移动 / 调整贴图大小</td></tr>
+                  <tr><td>滚轮 / <kbd>Alt</kbd> + 滚轮 / 中键</td><td>缩放 10% / 精细 1% / 重置到 100%</td></tr>
+                  <tr><td><kbd>Ctrl</kbd> + 滚轮</td><td>不透明度调整 5%</td></tr>
+                  <tr><td><kbd>T</kbd> / <kbd>L</kbd> / <kbd>P</kbd></td><td>切换置顶 / 锁定 / 鼠标穿透（点击退出条或 <kbd>P</kbd> 恢复）</td></tr>
+                  <tr><td><kbd>R</kbd>（图片） / <kbd>F</kbd>（文本）</td><td>缩略图模式 / 忽略格式（等宽纯文本）</td></tr>
+                  <tr><td><kbd>1</kbd>–<kbd>8</kbd>、<kbd>0</kbd>（图片）</td><td>旋转、翻转、灰度、反色、亮度 ±10%、恢复原图</td></tr>
+                  <tr><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+S</kbd>（图片）</td><td>复制 / 保存当前图片</td></tr>
+                  <tr><td><kbd>Esc</kbd> / 双击</td><td>关闭贴图</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>图片贴图以 100% 打开（一个图片像素对应一个物理屏幕像素），缩放时窗口随图像尺寸变化。文本贴图随缩放调整字号（8–96 pt），按设置宽度换行（<code>0</code> 表示不限制）；超过 2048 字符时会先确认（可配置）。右键打开原生菜单（不支持的系统使用窗口内回退菜单）。</p>
+
+            <h3 id="usage-shortcuts">快捷键速查</h3>
+            <p><kbd>Ctrl</kbd> 在 macOS 上对应 <kbd>⌘</kbd>。完整的可配置列表见仓库 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md#overlay-shortcuts" target="_blank" rel="noopener">settings.md</a>。</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>工具与操作</th><th>默认</th><th>选择 / 取色 / 导航</th><th>默认</th></tr></thead>
+                <tbody>
+                  <tr><td>选择工具</td><td><kbd>1</kbd></td><td>取色（放大镜激活）</td><td><kbd>C</kbd></td></tr>
+                  <tr><td>几何工具循环</td><td><kbd>2</kbd></td><td>切换颜色格式</td><td><kbd>Shift</kbd></td></tr>
+                  <tr><td>箭头 / 折线循环</td><td><kbd>3</kbd></td><td>放大镜移动</td><td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></td></tr>
+                  <tr><td>画笔 / 高亮笔循环</td><td><kbd>4</kbd></td><td>曝光降低 / 提高（HDR）</td><td><kbd>[</kbd> / <kbd>]</kbd></td></tr>
+                  <tr><td>文本 / 序号</td><td><kbd>5</kbd> / <kbd>6</kbd></td><td>开关元素检测</td><td><kbd>Tab</kbd></td></tr>
+                  <tr><td>打码工具循环 / 橡皮擦</td><td><kbd>7</kbd> / <kbd>8</kbd></td><td>仅窗口元素检测</td><td><kbd>Shift+Tab</kbd></td></tr>
+                  <tr><td>撤销 / 重做</td><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Shift+Z</kbd></td><td>微移选中标注</td><td>方向键（<kbd>Alt</kbd> 0.5 px）</td></tr>
+                  <tr><td>HDR 曲线 / OCR / 贴图</td><td><kbd>H</kbd> / <kbd>O</kbd> / <kbd>T</kbd></td><td>删除选中标注</td><td><kbd>Delete</kbd> / <kbd>Backspace</kbd></td></tr>
+                  <tr><td>复制 / 保存 / 快速保存</td><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+S</kbd> / <kbd>Ctrl+Shift+S</kbd></td><td>复制</td><td><kbd>Enter</kbd> 或 <kbd>Ctrl+C</kbd></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="doc-section" id="settings">
+            <h2>设置与保存</h2>
+            <p>完整字段、范围与说明见仓库 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">settings.md</a>。</p>
+
+            <h3 id="settings-paths">配置存放位置</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>项目</th><th>Windows</th><th>macOS</th><th>Linux</th></tr></thead>
+                <tbody>
+                  <tr><td>应用数据目录</td><td><code>%APPDATA%\IrisPick</code></td><td><code>~/Library/Application Support/IrisPick</code></td><td><code>$XDG_CONFIG_HOME/irispick</code>（默认 <code>~/.config/irispick</code>）</td></tr>
+                  <tr><td>便携设置</td><td><code>settings.json</code></td><td><code>settings.json</code></td><td><code>settings.json</code></td></tr>
+                  <tr><td>HDR 曲线 / 预设</td><td><code>tonemap\*.json</code></td><td><code>tonemap/*.json</code></td><td><code>tonemap/*.json</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>设置加载顺序：内置默认值 → <code>settings.json</code> → <code>IRISPICK_*</code> 环境变量（启动覆盖）→ 命令行覆盖（目前为 <code>--win-backend</code>）。<code>settings.json</code> 是版本化文档 <code>SettingsDocument { version, runtime, hotkeys, tone }</code>；格式错误或未知字段会被忽略并记录日志。</p>
+
+            <h3 id="settings-window">设置窗口</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>分组</th><th>页面</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>交互</strong></td><td>热键（全局 + 覆盖层）、截图（取色器、放大镜、快捷键提示卡）、标注（各工具默认样式）、贴图（透明度、文本宽度）</td></tr>
+                  <tr><td><strong>输出</strong></td><td>保存（模板、格式、自动保存）、HDR（曲线、预设、预览场景）</td></tr>
+                  <tr><td><strong>系统</strong></td><td>高级（语言、开机启动、更新、渲染后端、热缓存、元素检测）、诊断（能力与权限）、管理（JSON 导入导出、设置文件）</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li>所有修改先暂存，点击 <strong>应用</strong> 后写入 <code>settings.json</code>、当前曲线 <code>tonemap/app.json</code>、必要时更新开机启动，并即时应用到覆盖层与未来贴图；渲染后端和全局热键修改需重启应用。</li>
+              <li>关闭有未应用修改的设置窗口时会询问保留编辑、放弃或应用。<strong>管理</strong> 页的 <strong>保存到文件</strong> 会立即写入当前表单但不应用。</li>
+              <li>除管理 / 诊断外的页面都有 <strong>恢复默认值</strong>，应用前可一键撤销。空颜色格式、非法保存模板与重复快捷键会被内联校验阻止。</li>
+            </ul>
+
+            <h3 id="settings-updates">更新检查</h3>
+            <ul>
+              <li><strong>关于</strong> 窗口在版本号同一行提供更新状态：默认显示 <strong>检查更新</strong>；点击后变为正在检查；成功结果会显示 <strong>有新版本</strong> 链接或 <strong>已是最新版本</strong>，此时不再提供重复检查入口；检查失败可点击失败文案重试。</li>
+              <li>开启 <strong>设置 → 高级 → 更新 → 启动时检查更新</strong>（默认开启）时，常驻应用启动后检查一次，并在发现新版本时发送系统通知（Windows 托盘气泡、macOS 通知中心、Linux D-Bus 通知）。</li>
+              <li>这是应用唯一的运行时网络请求，只查询 <code>api.github.com</code> 的最新 Release JSON，使用 <code>IrisPick/&lt;version&gt;</code> User-Agent，不发送截图、OCR 文本、剪贴板或遥测数据。</li>
+            </ul>
+
+            <h3 id="settings-save">保存策略与模板</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>设置</th><th>环境变量</th><th>默认值</th><th>说明</th></tr></thead>
+                <tbody>
+                  <tr><td><code>format</code></td><td><code>IRISPICK_SAVE_FORMAT</code></td><td><code>png</code></td><td><code>png</code> / <code>jpg</code> / <code>webp</code> / <code>bmp</code> / <code>gif</code></td></tr>
+                  <tr><td><code>quality</code></td><td><code>IRISPICK_SAVE_QUALITY</code></td><td><code>100</code></td><td>仅 JPEG 生效，0–100</td></tr>
+                  <tr><td><code>manual_template</code></td><td><code>IRISPICK_SAVE_NAME_TEMPLATE</code></td><td><code>IrisPick_$yyyy-MM-dd_HH-mm-ss$.png</code></td><td>手动保存对话框的默认文件名</td></tr>
+                  <tr><td><code>quick_path</code></td><td><code>IRISPICK_SAVE_QUICK_PATH</code></td><td><code>%IRISPICK_PICTURES%/IrisPick_$yyyy-MM-dd_HH-mm-ss$.png</code></td><td>快速保存完整路径模板，无对话框</td></tr>
+                  <tr><td><code>on_conflict</code></td><td><code>IRISPICK_SAVE_ON_CONFLICT</code></td><td><code>suffix</code></td><td><code>suffix</code>（自动编号）或 <code>overwrite</code></td></tr>
+                  <tr><td><code>after</code></td><td><code>IRISPICK_SAVE_AFTER</code></td><td><code>none</code></td><td>保存后复制文件或路径：<code>file</code> / <code>path</code></td></tr>
+                  <tr><td><code>auto_save</code></td><td><code>IRISPICK_SAVE_AUTO</code></td><td>关闭</td><td>在复制、贴图、保存或 OCR 时保留独立备份</td></tr>
+                  <tr><td><code>auto_path</code> / <code>auto_triggers</code> / <code>auto_cleanup_days</code></td><td><code>IRISPICK_SAVE_AUTO_*</code></td><td><code>%IRISPICK_PICTURES%/AutoSave/...</code> / <code>all</code> / 关闭</td><td>备份路径、触发子集（<code>copy,pin,save,ocr</code>）与 1–365 天清理</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li>手动保存通过系统对话框，可选全部格式，所选扩展名覆盖当次配置格式；快速保存直接写配置路径；自动保存每次截图流程最多触发一次。</li>
+              <li>模板中的 <code>$...$</code> 为本地时间（可用 <code>$yyyyUtc-MMUtc-ddUtc_HHUtc-mmUtc-ssUtc$</code> 指定 UTC）；<code>%...%</code> 为变量，如 <code>%title%</code>、<code>%process%</code>、<code>%width%</code>、<code>%height%</code>、<code>%os%</code>、<code>%uuid%</code>、<code>%timestampMS%</code>、<code>%IRISPICK_PICTURES%</code>；<code>$$</code> / <code>%%</code> 输出字面量。</li>
+              <li>变量支持修饰符：<code>%title#10%</code> 截断为 10 字符，<code>%process!%</code> 去掉扩展名，可组合为 <code>%process!#12%</code>。非法文件夹字符会替换为 <code>-</code>。</li>
+              <li>每个模板必须以当前格式扩展名结尾（<code>.png</code> / <code>.jpg</code> / <code>.webp</code> / <code>.bmp</code> / <code>.gif</code>）；切换格式会自动重定向字面量扩展名。</li>
+            </ul>
+
+            <h3 id="settings-env">环境变量</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>变量</th><th>默认值</th><th>作用</th></tr></thead>
+                <tbody>
+                  <tr><td><code>IRISPICK_CONFIG_DIR</code></td><td>平台应用数据目录</td><td>移动设置与 tonemap 存储位置</td></tr>
+                  <tr><td><code>IRISPICK_LANGUAGE</code></td><td><code>system</code></td><td><code>system</code> / <code>en</code> / <code>zh-CN</code>，支持加后缀的区域标签</td></tr>
+                  <tr><td><code>IRISPICK_CHECK_UPDATES_ON_STARTUP</code></td><td>开启</td><td>设为假值可跳过启动检查；关于窗口仍可手动检查</td></tr>
+                  <tr><td><code>IRISPICK_COLOR_FORMATS</code></td><td><code>rgb,#hex</code></td><td>逗号分隔的取色格式及循环顺序</td></tr>
+                  <tr><td><code>IRISPICK_COLOR_PICKER_ON_ALT</code></td><td>开启</td><td>选区建立后按住 Alt / Option 显示放大镜</td></tr>
+                  <tr><td><code>IRISPICK_WIN_BACKEND</code></td><td><code>auto</code></td><td><code>auto</code> / <code>d3d11</code> / <code>wgpu</code>，需重启</td></tr>
+                  <tr><td><code>IRISPICK_PARK_SECS</code> / <code>IRISPICK_WGPU_KEEP_GPU</code> / <code>IRISPICK_D3D11_KEEP_GPU</code></td><td><code>30</code> / 开启 / 开启</td><td>控制热缓存窗口与渲染设备保留</td></tr>
+                  <tr><td><code>IRISPICK_ZERO_COPY</code></td><td>开启</td><td>优先使用共享纹理捕获，避免 CPU 回读</td></tr>
+                  <tr><td><code>IRISPICK_FORCE_SDR</code></td><td>未设置</td><td>在 HDR 显示器上强制 8-bit SDR 捕获</td></tr>
+                  <tr><td><code>IRISPICK_OCR_MODEL_DIR</code> / <code>IRISPICK_OCR_THREADS</code> / <code>IRISPICK_OCR_IDLE_SECS</code></td><td>自动发现 / CPU 一半且最多 4 / <code>60</code></td><td>OCR 模型目录、线程数与空闲卸载时间</td></tr>
+                  <tr><td><code>IRISPICK_SAVE_PATH</code></td><td>未设置</td><td>手动保存直接写入指定路径并跳过对话框（自动化 / 诊断）</td></tr>
+                  <tr><td><code>IRISPICK_LINUX_CAPTURE</code></td><td><code>auto</code></td><td>Linux Wayland 捕获后端：<code>auto</code> / <code>ext</code> / <code>wlr</code> / <code>portal</code></td></tr>
+                  <tr><td><code>IRISPICK_DISABLE_GLOBAL_SHORTCUTS</code></td><td>未设置</td><td>任意值都会禁用全局快捷键注册</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>布尔变量使用统一规则：<code>""</code>、<code>0</code>、<code>false</code>、<code>no</code>、<code>off</code>（忽略大小写）为假，其他值为真。更多性能、贴图、标注与快捷键环境变量见 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">settings.md</a>。</p>
+          </section>
+
+          <section class="doc-section" id="linux">
+            <h2>Linux</h2>
+            <div class="doc-callout doc-callout--warn">
+              <strong>Linux 支持仍处于实验阶段</strong>
+              <p>Wayland / X11 的捕获、元素检测、贴图与桌面集成仍在持续完善，自动化与人工测试覆盖有限，不同合成器与桌面环境的实际表现可能有差异。遇到问题或希望补充兼容性反馈，欢迎到 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/issues" target="_blank" rel="noopener">GitHub Issues</a> 提交 issue，并附上 <code>irispick --diagnostics-probe</code> 的输出。</p>
+            </div>
+            <p>设置 <code>WAYLAND_DISPLAY</code> 或 <code>WAYLAND_SOCKET</code> 时使用 Wayland；仅设置 <code>DISPLAY</code> 时使用原生 X11。两种会话都使用 wgpu 渲染并需要可用的 Vulkan 驱动。首次启动可直接运行 <code>irispick</code> 进入常驻应用，再按 <kbd>Alt+Shift+1</kbd> 截图。</p>
+
+            <h3 id="wm">窗口管理器支持</h3>
+            <p>可在 <strong>设置 → 系统 → 诊断</strong> 查看当前会话、合成器与活动能力。抓屏路径为自动模式下的典型路线，实际取决于合成器公布的协议、驱动与帧格式。</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>会话</th><th>常用抓屏路径</th><th>HDR 捕获</th><th>Vulkan 零拷贝</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>GNOME Wayland</strong></td><td>ScreenCast / PipeWire，回退 Screenshot</td><td>兼容输出上的 10-bit PQ；无扩展也能截图</td><td>兼容 PipeWire DMA-BUF</td></tr>
+                  <tr><td><strong>KDE Plasma Wayland</strong></td><td>ScreenCast / ScreenShot2</td><td>仅 SDR</td><td>PipeWire DMA-BUF，含非线性布局</td></tr>
+                  <tr><td><strong>Niri / Sway</strong></td><td>ext-image-copy-capture、wlr-screencopy 或 Portal</td><td>直接 FP16 scRGB 或 Portal PQ</td><td>ext、wlr v3 或 PipeWire DMA-BUF</td></tr>
+                  <tr><td><strong>Hyprland</strong></td><td>通常 wlr-screencopy，也可用 ext / Portal</td><td>同上</td><td>ext、wlr v3 或 PipeWire DMA-BUF</td></tr>
+                  <tr><td><strong>其他 Wayland</strong></td><td>可用直接协议，否则 Portal</td><td>取决于协议与帧格式</td><td>兼容直接协议或 DMA-BUF</td></tr>
+                  <tr><td><strong>X11</strong></td><td>X Server GetImage</td><td>仅 SDR</td><td>CPU 上传</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>会话</th><th>指针 / 显示器定位</th><th>自动选区</th><th>贴图定位</th><th>切换置顶</th></tr></thead>
+                <tbody>
+                  <tr><td>GNOME + IrisPick 扩展</td><td>光标所在显示器，全局坐标</td><td>Shell 窗口列表</td><td>扩展放置每个贴图</td><td>支持</td></tr>
+                  <tr><td>GNOME 无扩展</td><td>第一个输出或 Portal 选择</td><td>仅手动</td><td>由桌面决定</td><td>不支持</td></tr>
+                  <tr><td>KDE Plasma</td><td>KWin 脚本读取光标坐标</td><td>当前桌面 / 活动的顶层窗口</td><td>KWin 设置位置并保存</td><td>支持</td></tr>
+                  <tr><td>Hyprland</td><td>全局光标 <code>j/cursorpos</code></td><td>当前工作区窗口与图层</td><td>浮动并移动到坐标</td><td>不支持</td></tr>
+                  <tr><td>Niri</td><td>仅焦点输出</td><td>滚动与浮动窗口（旧版仅浮动）</td><td>浮动并移动到输出局部坐标</td><td>不支持</td></tr>
+                  <tr><td>Sway</td><td>仅焦点输出</td><td>窗口与分屏容器</td><td>浮动、sticky 并移动</td><td>不支持</td></tr>
+                  <tr><td>X11</td><td>RandR 与指针查询</td><td>EWMH 堆叠顺序，回退 QueryTree</td><td>窗口管理器处理位置请求</td><td>由窗口管理器决定</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3 id="linux-capture">抓屏、颜色与权限</h3>
+            <ul>
+              <li>自动 Wayland 捕获优先直接协议（<code>ext-image-copy-capture</code> / <code>wlr-screencopy</code>），其次 ScreenCast Portal 或 KWin。直接捕获会应用输出变换并丢弃 XRGB 填充；兼容 DMA-BUF 可零拷贝导入 Vulkan，失败时重试一次 CPU 像素。</li>
+              <li>ScreenCast Portal 可能要求选择显示器；勾选 <strong>记住此选择</strong> 可复用授权。桌面布局变化或授权过期后可能需要重新选择。</li>
+              <li>Wayland HDR 需要 <code>wp_color_manager_v1</code> 输出元数据与兼容帧：直接捕获要求扩展线性输出、sRGB 原色与 FP16 scRGB DMA-BUF；原生 PipeWire 接受标记为 PQ + BT.2020 的 10-bit <code>xBGR_210LE</code> DMA-BUF。<code>IRISPICK_FORCE_SDR=1</code> 显式请求 SDR。</li>
+              <li>Wayland 全局快捷键使用 <code>GlobalShortcuts</code> Portal，需要用户批准；GNOME 可能保留旧绑定，IrisPick 会在绑定前同步自己的快捷键。Portal 暂不可用时会自动重试，取消或拒绝授权后停止注册直到重启。X11 直接向 X Server 注册。</li>
+              <li>控件检测需要目标应用在无障碍总线上暴露信息；Linux 桌面的 at-spi2-core 2.61+ 可在首次控件查询时激活辅助功能。Qt 应用可能需要 <code>QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1</code>，Chrome 可能需要 <code>--force-renderer-accessibility</code>。</li>
+              <li>GNOME Wayland 的窗口几何、指针、贴图放置与原生贴图菜单需要可选的 IrisPick Shell 扩展；截图与手动选区无需扩展也能工作。安装一次后需重新登录 Shell 以加载。</li>
+              <li>剪贴板持久化依赖 <code>ext-data-control-v1</code> 或 <code>wlr-data-control-unstable-v1</code>，否则回退到 XWayland 或 X11；纯 Wayland 且无 data-control 时仍可保存图片文件。</li>
+            </ul>
+
+            <h3 id="linux-install">安装指南</h3>
+            <div class="doc-callout">
+              <strong>预编译包：前往 GitHub Releases 下载</strong>
+              <p>在 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">GitHub Releases</a> 下载对应架构（<code>x86_64</code> / <code>aarch64</code>）的 <code>.deb</code>、<code>.rpm</code> 或 <code>.tar.gz</code>。所有发布包已内置 PP-OCRv6 small 模型；<code>.deb</code> / <code>.rpm</code> 使用发行版包管理器安装，<code>.tar.gz</code> 解压后运行 <code>./install-linux.sh</code> 安装到用户目录。</p>
+            </div>
+            <p>以下方式适用于 NixOS、Arch 源码包、Flatpak 或本地源码构建；运行依赖与原生包列表见仓库 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/tree/main/packaging" target="_blank" rel="noopener">packaging/</a>。</p>
+            <div class="doc-cards">
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>NixOS / Home Manager</strong><code>flake.nix</code></div>
+                <p>添加 IrisPick 为 flake input 并导入 <code>homeManagerModules.default</code>；模块提供 <code>services.irispick</code>、桌面条目、图标、OCR 模型与 systemd 用户单元。</p>
               </div>
-              <pre><code>{ inputs, ... }:
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>Arch Linux</strong><code>PKGBUILD</code></div>
+                <p>仓库提供稳定版 <code>packaging/aur/irispick</code> 与 VCS 版 <code>packaging/aur/irispick-git</code>，构建并安装应用、用户服务、桌面条目与图标。</p>
+              </div>
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>Flatpak</strong><span class="doc-badge doc-badge--warn">本地构建</span></div>
+                <p>清单位于 <code>packaging/flatpak/io.github.irispick.IrisPick.yml</code>，尚未发布到 Flathub；使用 <code>flatpak-builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.irispick.IrisPick.yml</code> 构建。</p>
+              </div>
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>本地源码安装</strong><code>scripts/install-linux.sh</code></div>
+                <p>先运行 <code>python3 scripts/fetch-ocr-models.py</code>，再运行 <code>scripts/install-linux.sh</code> 编译并把二进制、桌面条目、图标、许可与模型安装到 XDG 用户目录。</p>
+              </div>
+            </div>
+            <div class="code-block">
+              <div class="code-block__head"><span class="code-block__lang">Home Manager</span><button type="button" class="code-copy" data-copy-code>复制</button></div>
+              <pre><code>{# flake.nix
+  inputs.irispick.url = "github:ryans233/IrisPick";
+}
+
+# home.nix
 {
   imports = [ inputs.irispick.homeManagerModules.default ];
-
   services.irispick = {
     enable = true;
-    # 可选项：
-    # systemdTarget = "graphical-session.target";
     # extraArgs = [ ];
-    # environment = {
-    #   IRISPICK_LINUX_CAPTURE = "ext";
-    # };
+    # environment.IRISPICK_LINUX_CAPTURE = "ext";
   };
 }</code></pre>
             </div>
-
-            <div class="doc-table-wrap">
-              <table class="doc-table">
-                <thead>
-                  <tr>
-                    <th>选项</th>
-                    <th>默认值</th>
-                    <th>说明</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><code>services.irispick.enable</code></td>
-                    <td><code>false</code></td>
-                    <td>安装包并启用用户态 <code>irispick.service</code>。</td>
-                  </tr>
-                  <tr>
-                    <td><code>services.irispick.package</code></td>
-                    <td><code>packages.&lt;system&gt;.irispick</code></td>
-                    <td>要安装的 IrisPick 包，含内置模型、<code>.desktop</code> 与图标。</td>
-                  </tr>
-                  <tr>
-                    <td><code>services.irispick.systemdTarget</code></td>
-                    <td><code>config.wayland.systemd.target</code> 或 <code>graphical-session.target</code></td>
-                    <td>控制守护进程随哪一个用户 target 启动与停止。</td>
-                  </tr>
-                  <tr>
-                    <td><code>services.irispick.extraArgs</code></td>
-                    <td><code>[ ]</code></td>
-                    <td>追加给 <code>ExecStart</code> 的额外命令行参数。</td>
-                  </tr>
-                  <tr>
-                    <td><code>services.irispick.environment</code></td>
-                    <td><code>{ }</code></td>
-                    <td>传递给用户服务的环境变量键值对。</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <p><strong>不使用 Home Manager 的 NixOS 用户：</strong>可直接把 <code>inputs.irispick.packages.${pkgs.stdenv.hostPlatform.system}.default</code> 加入 <code>environment.systemPackages</code> 与 <code>systemd.packages</code>，然后以普通用户执行 <code>systemctl --user enable --now irispick.service</code>。Nix 包会自动修补 ELF <code>DT_RUNPATH</code>，无需额外 <code>LD_LIBRARY_PATH</code> 包装脚本。</p>
-            <p><code>irispick.service</code> 以 <code>irispick --daemon</code> 启动：如果已有实例持有单实例锁则静默退出（退出码 <code>0</code>），避免与 XDG Autostart（含 <code>X-systemd-skip=true</code>）同时启动时误弹截图覆盖层。当系统已安装 <code>irispick.service</code> 时，设置页的「开机启动」开关会联动 <code>systemctl --user</code>。</p>
-
-            <h3 id="install-arch">Arch Linux（AUR / <code>makepkg</code>）</h3>
-            <p>仓库在 <code>packaging/aur/PKGBUILD</code> 中提供了 VCS 包定义 <code>irispick-git</code>（支持 <code>x86_64</code> 与 <code>aarch64</code>）。</p>
-            <ul>
-              <li><strong>运行时依赖（<code>depends</code>）：</strong><code>gcc-libs</code>、<code>glibc</code>、<code>wayland</code>、<code>libxkbcommon</code>、<code>vulkan-icd-loader</code>、<code>libglvnd</code>、<code>libx11</code>、<code>libxcursor</code>、<code>libxi</code>、<code>libxrandr</code>、<code>fontconfig</code>、<code>hicolor-icon-theme</code></li>
-              <li><strong>构建依赖（<code>makedepends</code>）：</strong><code>git</code>、<code>cargo</code>、<code>python</code></li>
-              <li><strong>可选依赖（<code>optdepends</code>）：</strong><code>xdg-desktop-portal</code>（Portal 抓屏与全局快捷键）、<code>gst-plugin-pipewire</code> / <code>gst-plugins-base</code> / <code>gst-plugins-good</code>（PipeWire 抓屏回退）、<code>noto-fonts-cjk</code>（CJK 字体渲染）</li>
-            </ul>
             <div class="code-block">
-              <div class="code-block__head">
-                <span class="code-block__lang">sh</span>
-                <button type="button" class="code-copy" data-copy-code>复制</button>
-              </div>
-              <pre><code>git clone https://github.com/ryans233/IrisPick.git
-cd IrisPick/packaging/aur
+              <div class="code-block__head"><span class="code-block__lang">Arch Linux</span><button type="button" class="code-copy" data-copy-code>复制</button></div>
+              <pre><code>cd packaging/aur/irispick
 makepkg -si
 systemctl --user enable --now irispick.service</code></pre>
             </div>
-            <p><code>PKGBUILD</code> 在 <code>source=()</code> 中固定 PP-OCRv6 ONNX 模型及 <code>x86_64</code> / <code>aarch64</code> 预编译 <code>ort-sys</code> 静态库与 SHA-256 校验值；<code>source=()</code> 与 <code>prepare()</code>（<code>cargo fetch --locked</code>）负责拉取依赖，随后 <code>build()</code> 与 <code>check()</code> 通过 <code>cargo --frozen</code> 和 <code>ORT_CACHE_DIR</code> 离线编译并测试（不再导出 <code>CARGO_NET_OFFLINE=true</code>，避免 <code>ort-sys</code> 跳过静态库链接），最后将二进制、<code>/usr/lib/systemd/user/irispick.service</code>（<code>ExecStart=... --daemon</code>）、<code>.desktop</code> 文件、图标、模型与许可证安装至 <code>/usr</code>。</p>
-          </section>
+            <p>也可以启用用户服务开机启动：<code>systemctl --user daemon-reload &amp;&amp; systemctl --user enable --now irispick.service</code>。使用独立窗口管理器时，把 <code>WAYLAND_DISPLAY</code>、<code>WAYLAND_SOCKET</code>（服务会清理它）、<code>DISPLAY</code>、<code>NIRI_SOCKET</code>、<code>HYPRLAND_INSTANCE_SIGNATURE</code> 等会话环境导入 systemd user 环境。</p>
 
-          <!-- Usage -->
-          <section class="doc-section" id="usage">
-            <h2>运行、IPC 命令与 WM 快捷键</h2>
-            <p>启用 <code>irispick.service</code> 后，IrisPick 会持有单实例文件锁 <code>$XDG_RUNTIME_DIR/irispick.lock</code> 并监听 <code>$XDG_RUNTIME_DIR/irispick.sock</code>。在 Wayland 上 <code>supports_window_parking()</code> 为 <code>false</code>，关闭覆盖层后会立即销毁窗口；<code>park_secs</code>（默认 30 秒，设为 <code>0</code> 时立即释放）只用于保留预热 GPU 状态与抓屏工作线程（隐藏常驻窗口仅适用于 Windows / macOS）。独立合成器请在启动配置中执行 <code>dbus-update-activation-environment --systemd --all</code>，以便用户态 <code>systemd</code> 服务拿到会话环境变量。</p>
-
-            <h3 id="usage-ipc">守护进程与 Unix Socket IPC 命令</h3>
-            <p>在守护进程运行时直接运行 <code>irispick</code>，会自动向 socket 发送 <code>screenshot</code> 唤醒现有实例；也可以通过 <code>nc -U</code> 或任意脚本发送以下命令：</p>
+            <h3 id="linux-ipc">守护进程与 IPC</h3>
+            <p>常驻应用通过 Unix Socket 接受命令；运行 <code>irispick --ipc-path</code> 可查询当前显示会话的 socket 路径。脚本对旧共享路径的引用需要切换到该输出。每条连接发送一行 UTF-8，最多 4 MiB（含换行）；返回 <code>ok</code> 表示已接受动作。</p>
             <div class="code-block">
-              <div class="code-block__head">
-                <span class="code-block__lang">sh</span>
-                <button type="button" class="code-copy" data-copy-code>复制</button>
-              </div>
-              <pre><code>printf 'screenshot\n' | nc -U "$XDG_RUNTIME_DIR/irispick.sock"</code></pre>
+              <div class="code-block__head"><span class="code-block__lang">Shell</span><button type="button" class="code-copy" data-copy-code>复制</button></div>
+              <pre><code>irispick
+irispick --settings
+irispick --about
+irispick --pin-clipboard
+irispick --pin-text 'Review this selection'
+irispick --pin-file ./first.png --pin-file ./second.png
+printf 'settings\n' | nc -N -U "$(irispick --ipc-path)"</code></pre>
             </div>
             <div class="doc-table-wrap">
               <table class="doc-table">
-                <thead>
-                  <tr>
-                    <th>命令</th>
-                    <th>别名</th>
-                    <th>作用</th>
-                  </tr>
-                </thead>
+                <thead><tr><th>命令</th><th>动作</th></tr></thead>
                 <tbody>
-                  <tr>
-                    <td><code>screenshot</code></td>
-                    <td>直接执行 <code>irispick</code></td>
-                    <td>截取光标/焦点所在显示器并打开覆盖层</td>
-                  </tr>
-                  <tr>
-                    <td><code>pin-clipboard</code></td>
-                    <td><code>pin_clipboard</code> / <code>pin</code></td>
-                    <td>将当前剪贴板中的图片或文本直接生成悬浮贴图</td>
-                  </tr>
-                  <tr>
-                    <td><code>restore-pin</code></td>
-                    <td><code>restore_pin</code> / <code>restore</code></td>
-                    <td>恢复最近关闭的一张贴图</td>
-                  </tr>
-                  <tr>
-                    <td><code>toggle-pins</code></td>
-                    <td><code>toggle_pins</code></td>
-                    <td>隐藏或显示全部当前贴图</td>
-                  </tr>
-                  <tr>
-                    <td><code>settings</code></td>
-                    <td>—</td>
-                    <td>打开设置窗口</td>
-                  </tr>
-                  <tr>
-                    <td><code>about</code></td>
-                    <td>—</td>
-                    <td>打开关于窗口</td>
-                  </tr>
-                  <tr>
-                    <td><code>quit</code></td>
-                    <td>—</td>
-                    <td>退出常驻守护进程</td>
-                  </tr>
+                  <tr><td><code>screenshot</code></td><td>开始截图</td></tr>
+                  <tr><td><code>diagnostics</code></td><td>返回常驻实例观察到的能力 JSON 数组</td></tr>
+                  <tr><td><code>pin-clipboard</code> / <code>tray-pin-clipboard</code></td><td>在光标 / 显示器中心贴图剪贴板内容</td></tr>
+                  <tr><td><code>restore-pin</code> / <code>toggle-pins</code></td><td>恢复上次关闭的贴图 / 隐藏或显示全部贴图</td></tr>
+                  <tr><td><code>settings</code> / <code>about</code> / <code>quit</code></td><td>打开窗口或退出守护进程</td></tr>
+                  <tr><td><code>pin-text "Line 1\nLine 2"</code></td><td>贴图 JSON 字符串编码的文本</td></tr>
+                  <tr><td><code>pin-files [[47,116,109,112,47,97,46,112,110,103]]</code></td><td>贴图一组 UTF-8 字节数组表示的绝对路径（支持非 UTF-8 文件名）</td></tr>
                 </tbody>
               </table>
             </div>
 
-            <h3 id="usage-binds">各 WM 快捷键配置片段</h3>
+            <h3 id="linux-binds">合成器快捷键示例</h3>
+            <p>先启动常驻应用，再在合成器中绑定以下示例；如果合成器已占用这些组合键，可在守护进程环境设置 <code>IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1</code>。</p>
             <div class="doc-cards">
               <div class="doc-card">
                 <div class="doc-card__head"><strong>Niri</strong><code>~/.config/niri/config.kdl</code></div>
                 <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">kdl</span>
-                    <button type="button" class="code-copy" data-copy-code>复制</button>
-                  </div>
+                  <div class="code-block__head"><span class="code-block__lang">KDL</span><button type="button" class="code-copy" data-copy-code>复制</button></div>
                   <pre><code>binds {
     Alt+Shift+1 { spawn "irispick"; }
-    Alt+Shift+2 { spawn "sh" "-c" "printf 'pin-clipboard\n' | nc -U \"$XDG_RUNTIME_DIR/irispick.sock\""; }
-    Alt+Shift+3 { spawn "sh" "-c" "printf 'restore-pin\n' | nc -U \"$XDG_RUNTIME_DIR/irispick.sock\""; }
+    Alt+Shift+2 { spawn "sh" "-c" "printf 'pin-clipboard\n' | nc -N -U \"$(irispick --ipc-path)\""; }
+    Alt+Shift+3 { spawn "sh" "-c" "printf 'restore-pin\n' | nc -N -U \"$(irispick --ipc-path)\""; }
 }</code></pre>
                 </div>
               </div>
-
               <div class="doc-card">
                 <div class="doc-card__head"><strong>Hyprland</strong><code>~/.config/hypr/hyprland.conf</code></div>
                 <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">ini</span>
-                    <button type="button" class="code-copy" data-copy-code>复制</button>
-                  </div>
+                  <div class="code-block__head"><span class="code-block__lang">Conf</span><button type="button" class="code-copy" data-copy-code>复制</button></div>
                   <pre><code>bind = ALT SHIFT, 1, exec, irispick
-bind = ALT SHIFT, 2, exec, sh -c 'printf "pin-clipboard\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
-bind = ALT SHIFT, 3, exec, sh -c 'printf "restore-pin\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'</code></pre>
+bind = ALT SHIFT, 2, exec, sh -c 'printf "pin-clipboard\n" | nc -N -U "$(irispick --ipc-path)"'
+bind = ALT SHIFT, 3, exec, sh -c 'printf "restore-pin\n" | nc -N -U "$(irispick --ipc-path)"'</code></pre>
                 </div>
               </div>
-
               <div class="doc-card">
                 <div class="doc-card__head"><strong>Sway</strong><code>~/.config/sway/config</code></div>
                 <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">sway</span>
-                    <button type="button" class="code-copy" data-copy-code>复制</button>
-                  </div>
+                  <div class="code-block__head"><span class="code-block__lang">Config</span><button type="button" class="code-copy" data-copy-code>复制</button></div>
                   <pre><code>bindsym Mod1+Shift+1 exec irispick
-bindsym Mod1+Shift+2 exec sh -c 'printf "pin-clipboard\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
-bindsym Mod1+Shift+3 exec sh -c 'printf "restore-pin\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'</code></pre>
+bindsym Mod1+Shift+2 exec sh -c 'printf "pin-clipboard\n" | nc -N -U "$(irispick --ipc-path)"'
+bindsym Mod1+Shift+3 exec sh -c 'printf "restore-pin\n" | nc -N -U "$(irispick --ipc-path)"'</code></pre>
                 </div>
               </div>
-
               <div class="doc-card">
-                <div class="doc-card__head"><strong>KDE Plasma（KWin）</strong><code>GlobalShortcuts</code></div>
-                <p>安装好 <code>io.github.irispick.IrisPick.desktop</code> 后，IrisPick 会自动向 <code>org.freedesktop.portal.GlobalShortcuts</code> 注册全局快捷键；你也可以在 KDE「自定义快捷键」中添加命令 <code>irispick</code>。</p>
-                <p>同时，<code>.desktop</code> 内置 <code>X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2</code>，使 KWin 允许静默截图而无需每次确认 Portal 弹窗。</p>
+                <div class="doc-card__head"><strong>KDE Plasma（KWin）</strong><span class="doc-badge doc-badge--ok">Portal</span></div>
+                <p>安装随包提供的 <code>io.github.irispick.IrisPick.desktop</code> 后，IrisPick 会自动注册 <code>org.freedesktop.portal.GlobalShortcuts</code>；也可以使用 KDE 自定义快捷键指向 <code>irispick</code>。CPU SDR 直接捕获需要桌面条目中的 <code>X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2</code>。</p>
               </div>
-            </div>
-
-            <h3 id="usage-keys">覆盖层与贴图常用快捷键</h3>
-            <div class="doc-table-wrap">
-              <table class="doc-table">
-                <thead>
-                  <tr>
-                    <th>快捷键</th>
-                    <th>作用</th>
-                    <th>快捷键</th>
-                    <th>作用</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td>
-                    <td>无选区时切换元素检测 / 仅窗口模式</td>
-                    <td><kbd>1</kbd>–<kbd>8</kbd></td>
-                    <td>选择与标注工具（重复按可循环同组工具）</td>
-                  </tr>
-                  <tr>
-                    <td><kbd>O</kbd></td>
-                    <td>进入 / 退出本地 OCR 识别</td>
-                    <td><kbd>H</kbd></td>
-                    <td>打开 / 关闭 HDR → SDR 实时曲线面板</td>
-                  </tr>
-                  <tr>
-                    <td><kbd>T</kbd></td>
-                    <td>将选区固定为悬浮贴图（贴图内为置顶）</td>
-                    <td><kbd>P</kbd> / <kbd>L</kbd></td>
-                    <td>贴图内切换鼠标穿透 / 锁定位置</td>
-                  </tr>
-                  <tr>
-                    <td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+S</kbd></td>
-                    <td>复制 / 保存截图并退出</td>
-                    <td><kbd>Ctrl+Shift+S</kbd> / <kbd>Esc</kbd></td>
-                    <td>快速保存 / 取消当前操作或返回托盘</td>
-                  </tr>
-                </tbody>
-              </table>
             </div>
           </section>
 
-          <!-- Debug Strategies -->
-          <section class="doc-section" id="debug">
-            <h2>Linux 常见 Debug 策略</h2>
-            <p>Wayland 环境下的问题往往出在「会话环境变量 → 合成器协议 → 零拷贝导入 → 窗口规则/权限」链路中的某一环。建议按以下三步由浅入深定位：</p>
-
-            <div class="debug-steps">
-              <div class="debug-step">
-                <span class="debug-step__num">01</span>
-                <strong>确认检测结果</strong>
-                <p>先看 <strong>设置 → 高级</strong> 或运行 <code>irispick --wm-probe</code>，核对会话协议、WM 名称、检测来源以及 9 项能力处于已启用还是回退状态。</p>
-              </div>
-              <div class="debug-step">
-                <span class="debug-step__num">02</span>
-                <strong>分层跑探针</strong>
-                <p>依次运行抓屏、零拷贝、HDR 与元素检测探针，区分问题是合成器协议不支持、Vulkan DMA-BUF 驱动失败，还是 UI 层行为异常。</p>
-              </div>
-              <div class="debug-step">
-                <span class="debug-step__num">03</span>
-                <strong>环境变量二分</strong>
-                <p>用 <code>IRISPICK_LINUX_CAPTURE=ext|wlr|portal</code>、<code>IRISPICK_FORCE_SDR=1</code> 和 <code>RUST_LOG=debug</code> 快速锁定故障模块并对比回退路径。</p>
-              </div>
-            </div>
-
-            <h3 id="debug-ui">策略一：设置页诊断面板</h3>
-            <p>打开 <strong>设置 → 高级</strong>，诊断卡片会在打开设置窗口时抓取一次快照，展示 <code>session_protocol</code>、<code>compositor</code>、<code>detection_source</code> 以及全部 9 项能力的状态徽章（非实时轮询）：</p>
+          <section class="doc-section" id="building">
+            <h2>构建与打包</h2>
+            <p>完整说明见仓库 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">building.md</a>。</p>
+            <h3 id="building-reqs">环境要求</h3>
             <ul>
-              <li><span class="doc-badge doc-badge--ok">已启用</span>（英文界面 <code>Enabled</code>，CLI <code>[active]</code>）：原生协议或对应 WM 增强路径已生效。</li>
-              <li><span class="doc-badge doc-badge--warn">降级回退</span>（英文界面 <code>Fallback</code>，CLI <code>[fallback]</code>）：当前正通过便携回退路径运行（例如 Portal 抓屏、CPU 上传或仅焦点屏幕/Unix Socket IPC）。</li>
-              <li><span class="doc-badge doc-badge--muted">未启用</span>（英文界面 <code>Unavailable</code>，CLI <code>[unavailable]</code>）：当前合成器未广播该协议，无 Wayland 连接，或构建时未启用相应特性（如 <code>wgpu-backend</code>）。</li>
+              <li>Rust <strong>1.92+</strong>（workspace 使用 edition 2024，<code>rust-toolchain.toml</code> 选择 stable）。</li>
+              <li>Windows 10/11 构建 Windows 后端；macOS 26+ 构建 macOS 后端。</li>
+              <li>Linux 需要 <code>libpipewire-0.3</code> 开发头文件与 <code>libclang</code>（Debian/Ubuntu：<code>libpipewire-0.3-dev</code> + <code>libclang-dev</code>；Fedora：<code>pipewire-devel</code> + <code>clang</code>；Arch：<code>pipewire</code> + <code>clang</code>）。</li>
+              <li>GNOME 设置与长文本贴图确认需要 <code>zenity</code>；原生 Linux 包将其声明为运行时依赖。</li>
             </ul>
-            <p>卡片底部操作栏提供 <strong>刷新检测</strong>（重新采样）与 <strong>复制诊断信息</strong>（纯文本报告）按钮，提交 Issue 时可直接粘贴。</p>
-
-            <h3 id="debug-probes">策略二：命令行探针（无需启动托盘）</h3>
+            <h3 id="building-build">获取模型与构建测试</h3>
             <div class="code-block">
-              <div class="code-block__head">
-                <span class="code-block__lang">sh</span>
-                <button type="button" class="code-copy" data-copy-code>复制</button>
-              </div>
-              <pre><code># 1. 输出检测到的合成器、检测依据及 9 项增强能力状态
-irispick --wm-probe
+              <div class="code-block__head"><span class="code-block__lang">Shell</span><button type="button" class="code-copy" data-copy-code>复制</button></div>
+              <pre><code>python scripts/fetch-ocr-models.py
+python scripts/fetch-ocr-models.py --check
 
-# 2. 连续 3 次抓屏，检查像素格式、stride、中心像素与色彩映射（CPU 读回路径）
+cargo build --workspace
+cargo test --workspace
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings</code></pre>
+            </div>
+            <p>模型文件不提交到 Git，下载脚本会校验 <code>crates/iris-ocr/models.lock.json</code> 中的字节数与 SHA-256，并写入开发目录 <code>target/ocr-models/ppocrv6-small</code>。OCR 集成测试需要模型：<code>cargo test -p iris-ocr --test service -- --ignored --nocapture</code>。</p>
+
+            <h3>发布包</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>平台</th><th>产物 / 构建方式</th><th>说明</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>Windows</strong></td><td><code>cargo build --release -p irispick --no-default-features</code></td><td>D3D11-only 发布配置；同时打入 <code>ocr/ppocrv6-small</code>、许可证与图标。默认 <code>wgpu-backend</code> 保留 wgpu 与相关探针。</td></tr>
+                  <tr><td><strong>macOS</strong></td><td><code>scripts/bundle-macos.sh</code> 或 <code>scripts/rebuild-macos.sh</code></td><td>生成 <code>IrisPick.app</code>，默认使用钥匙串中第一个有效签名证书以保持 TCC 授权稳定；<code>CODESIGN_IDENTITY=-</code> 可强制临时签名。应用包内含 OCR 模型与许可证。</td></tr>
+                  <tr><td><strong>Linux</strong></td><td><code>scripts/package-linux.sh v1.0.0</code></td><td>生成 x86_64 / aarch64 的 <code>.tar.gz</code>、<code>.deb</code>、<code>.rpm</code>；脚本 <code>scripts/test-linux-packages.sh</code> / <code>test-linux-install.sh</code> 验证包与安装。</td></tr>
+                  <tr><td><strong>Flatpak</strong></td><td><code>scripts/test-flatpak.sh</code></td><td>使用 <code>packaging/flatpak/io.github.irispick.IrisPick.yml</code> 与 <code>cargo-sources.json</code> 离线构建并冒烟测试。</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="doc-callout doc-callout--warn">
+              <strong>macOS 权限与旧授权</strong>
+              <p>屏幕录制与辅助功能授权绑定应用代码签名。若旧临时签名版本留下失效授权，可执行 <code>tccutil reset ScreenCapture com.ryans233.irispick</code> 后重新启动并授权。不要用裸 <code>target/debug/irispick</code> 验证菜单栏集成，它缺少应用包元数据与资源。</p>
+            </div>
+          </section>
+
+          <section class="doc-section" id="debug">
+            <h2>诊断与排障</h2>
+            <p>完整的探针列表与输出解释见仓库 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/diagnostics.md" target="_blank" rel="noopener">diagnostics.md</a>；Linux 桌面验证矩阵见 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/linux-verification.md" target="_blank" rel="noopener">linux-verification.md</a>。</p>
+
+            <h3 id="debug-panel">诊断面板</h3>
+            <p>打开 <strong>设置 → 系统 → 诊断</strong>，可刷新并把报告复制到剪贴板用于反馈问题。报告包含版本、平台、会话与逐项能力状态：屏幕捕获、HDR、零拷贝、元素检测、热键、托盘、开机启动、IPC 与权限。</p>
+            <ul>
+              <li><span class="doc-badge doc-badge--ok">已启用</span> / CLI <code>[active]</code>：原生协议或增强路径生效。</li>
+              <li><span class="doc-badge doc-badge--warn">回退</span> / CLI <code>[fallback]</code>：正在使用便携回退路径，例如 Portal 抓屏、CPU 上传或仅焦点屏幕。</li>
+              <li><span class="doc-badge doc-badge--muted">不可用</span> / CLI <code>[unavailable]</code>：当前合成器未公布该协议、无 Wayland 连接或构建未包含对应特性。</li>
+              <li>macOS 缺少辅助功能权限时，诊断页显示编号权限引导与 <strong>打开权限设置</strong> 按钮；macOS 27.3+ 需以 <code>+</code> 添加 <code>/Applications/IrisPick.app</code> 并选择 <strong>覆盖系统保护</strong>。</li>
+            </ul>
+
+            <h3 id="debug-cli">CLI 探针</h3>
+            <p>所有探针都是独立入口，运行后退出，不会常驻托盘；Linux 上 <code>--about</code> / <code>--settings</code> 会转发给正在运行的常驻实例。</p>
+            <div class="code-block">
+              <div class="code-block__head"><span class="code-block__lang">Shell</span><button type="button" class="code-copy" data-copy-code>复制</button></div>
+              <pre><code># 平台、会话、合成器与活动能力
+irispick --diagnostics-probe
+
+# 捕获光标所在显示器并打印格式、步长、中心像素与曲线
+irispick --capture-probe
 irispick --capture-probe --repeat 3
 
-# 3. 验证 DMA-BUF 共享纹理导入 wgpu（排查花屏 / 黑屏 / 驱动兼容）
+# 零拷贝共享纹理导入验证（macOS 需屏幕录制权限）
 irispick --zero-copy-probe
 
-# 4. 检查 Vulkan 适配器、表面格式与 wp-color-management-v1 HDR 元数据
-irispick --hdr-probe
-
-# 5. 检查光标下（或指定物理坐标）的窗口与元素检测矩形
+# 检测光标 / 指定物理像素下的窗口或控件
 irispick --ui-element-probe
+irispick --ui-element-probe --at-x 600 --at-y 401
+IRISPICK_LINUX_ATSPI=1 irispick --ui-element-probe
 
-# 6. 用合成画面打开演示覆盖层（完全绕过真实抓屏，排查渲染与 UI 问题）
-irispick --overlay --synthetic-frame --demo</code></pre>
+# 有效色调映射设置与 app.json
+irispick --tonemap
+irispick --save-tonemap
+
+# 强制 SDR 路径 / OCR 探针
+IRISPICK_FORCE_SDR=1 irispick --capture-probe --repeat 3
+irispick --ocr-probe --ocr-file PATH --ocr-json
+
+# PNG 头 / 块信息（位深、cICP、sRGB、pHYs）
+irispick --inspect PATH</code></pre>
             </div>
-
-            <h3 id="debug-env">策略三：用环境变量做二分隔离</h3>
-            <div class="doc-table-wrap">
-              <table class="doc-table">
-                <thead>
-                  <tr>
-                    <th>环境变量</th>
-                    <th>可选值</th>
-                    <th>排障用途</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><code>IRISPICK_LINUX_CAPTURE</code></td>
-                    <td><code>auto</code>（默认）/ <code>ext</code> / <code>wlr</code> / <code>portal</code></td>
-                    <td>强制指定抓屏后端，验证是 <code>ext-image-copy-capture</code>、<code>wlr-screencopy</code> 还是 Portal 的问题。</td>
-                  </tr>
-                  <tr>
-                    <td><code>IRISPICK_FORCE_SDR</code></td>
-                    <td><code>1</code></td>
-                    <td>强制走 8-bit SDR 路径，用于排查 HDR 色彩空间或色调映射异常。</td>
-                  </tr>
-                  <tr>
-                    <td><code>IRISPICK_DISABLE_GLOBAL_SHORTCUTS</code></td>
-                    <td>任意值（含空值，按变量是否存在判断）</td>
-                    <td>跳过绑定 <code>org.freedesktop.portal.GlobalShortcuts</code>，排查部分桌面 Portal 弹窗或卡顿。</td>
-                  </tr>
-                  <tr>
-                    <td><code>RUST_LOG</code></td>
-                    <td><code>info</code> / <code>debug</code></td>
-                    <td>输出完整生命周期、抓屏耗时（<code>screenshot end-to-end</code>）、WM 检测来源与 IPC 调试日志。</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <h3 id="debug-playbook">策略四：常见故障排查清单</h3>
-            <div class="faq">
-              <details open>
-                <summary>1. <code>irispick.service</code> 启动失败，或识别出的 WM 为 <code>Unknown</code></summary>
-                <p>用户态 <code>systemd</code> 服务默认可能拿不到 Wayland 合成器导出的 <code>WAYLAND_DISPLAY</code>、<code>NIRI_SOCKET</code>、<code>HYPRLAND_INSTANCE_SIGNATURE</code> 或 <code>SWAYSOCK</code>。先检查服务日志与用户环境：</p>
-                <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">sh</span>
-                    <button type="button" class="code-copy" data-copy-code>复制</button>
-                  </div>
-                  <pre><code>systemctl --user status irispick.service
-journalctl --user -u irispick.service -e
-systemctl --user show-environment | grep -E 'WAYLAND_DISPLAY|XDG_CURRENT_DESKTOP|NIRI_SOCKET|HYPRLAND|SWAYSOCK'</code></pre>
-                </div>
-                <p>若缺少相关变量，请在 WM 的启动脚本中执行 <code>dbus-update-activation-environment --systemd --all</code>，再重启 <code>irispick.service</code>。</p>
-              </details>
-
-              <details>
-                <summary>2. 截图黑屏、花屏，或零拷贝导入失败</summary>
-                <p>依次对比 <code>irispick --zero-copy-probe</code> 与 <code>irispick --capture-probe</code>。如果只有零拷贝失败而 CPU 读回正常，多半是显卡驱动的 DMA-BUF modifier 协商或 Vulkan 扩展问题；可先在设置中关闭零拷贝，或临时使用 <code>IRISPICK_LINUX_CAPTURE=wlr</code> / <code>portal</code> 定位具体后端。</p>
-                <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">sh</span>
-                    <button type="button" class="code-copy" data-copy-code>复制</button>
-                  </div>
-                  <pre><code>RUST_LOG=debug IRISPICK_LINUX_CAPTURE=wlr irispick --capture-probe
-RUST_LOG=debug IRISPICK_LINUX_CAPTURE=portal irispick --capture-probe</code></pre>
-                </div>
-              </details>
-
-              <details>
-                <summary>3. KDE Plasma（KWin）每次截图都弹出 Portal 授权对话框</summary>
-                <p>运行 <code>irispick --wm-probe</code> 检查 <strong>Global shortcuts &amp; IPC</strong> 是否显示 <code>.desktop installed</code>。KWin 的 <code>org.kde.KWin.ScreenShot2</code> 要求应用在 XDG <code>applications</code> 目录下安装包含 <code>X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2</code> 的 <code>io.github.irispick.IrisPick.desktop</code>；若从源码直接运行二进制且未安装 <code>.desktop</code>，会退回到 Portal。若确实需要走 Portal 回退，请确认已安装 <code>xdg-desktop-portal-kde</code> 与 <code>gst-plugin-pipewire</code>。</p>
-              </details>
-
-              <details>
-                <summary>4. 快捷键无法唤起截图，或贴图窗口被平铺（没有自动浮动）</summary>
-                <p>先验证守护进程 socket 是否正常响应，并确认 <code>irispick --wm-probe</code> 中的 <strong>Pin auto-float &amp; placement</strong> 输出 <code>[active]</code>：</p>
-                <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">sh</span>
-                    <button type="button" class="code-copy" data-copy-code>复制</button>
-                  </div>
-                  <pre><code>ls -l "$XDG_RUNTIME_DIR"/irispick.{lock,sock}
-printf 'screenshot\n' | nc -U "$XDG_RUNTIME_DIR/irispick.sock"
-# 向运行中的守护进程直接触发贴图（测试剪贴板内容）
-printf 'pin-clipboard\n' | nc -U "$XDG_RUNTIME_DIR/irispick.sock"
-# 独立贴图探针（跳过单实例锁与托盘；若需测试完整守护进程启动，先执行 systemctl --user stop irispick.service）
-irispick --pin-text "pin debug" --pin-auto-exit 3</code></pre>
-                </div>
-                <p>若在未专项适配的 WM 上使用，请为 <code>app_id</code> 为 <code>io.github.irispick.IrisPick.pin</code> 的窗口添加浮动、无边框与置顶规则。</p>
-              </details>
-
-              <details>
-                <summary>5. 关闭覆盖层后剪贴板内容丢失</summary>
-                <p>在 <code>irispick --wm-probe</code> 中查看 <strong>Persistent clipboard</strong>。当合成器支持 <code>ext-data-control-v1</code> 或 <code>wlr-data-control-unstable-v1</code> 时，IrisPick 会由 <code>wl-clipboard-rs</code> 持续提供剪贴板数据；若回退为 <code>arboard seat clipboard</code>，请保持 <code>irispick.service</code> 常驻，避免复制后进程立即退出导致 Wayland 选区被回收。</p>
-              </details>
-            </div>
+            <p>设置 <code>RUST_LOG=info</code> 可启用生命周期日志；常驻实例在首帧呈现时记录 <code>screenshot end-to-end: X ms</code>，该时间包含请求分发、捕获、GPU 初始化与上传。Windows 双后端构建可用 <code>--renderer-diff</code> 与 <code>--annotation-probe</code> 比较 D3D11 / wgpu 输出。</p>
           </section>
 
-          <!-- Repo Docs -->
+          <section class="doc-section" id="faq">
+            <h2>常见问题</h2>
+            <div class="faq">
+              <details open>
+                <summary>IrisPick 免费吗？会上传我的截图或文字吗？</summary>
+                <p>免费并以 MIT 许可证开源。捕获、标注、OCR、二维码解码和导出全部在本机执行，没有账号、遥测或上传。唯一的运行时网络请求是 GitHub Release 更新检查，仅获取公开版本元数据；从源码构建时下载 OCR 模型的脚本也只在构建阶段联网。</p>
+              </details>
+              <details>
+                <summary>OCR 模型在哪里？为什么 OCR 失败？</summary>
+                <p>发布包已包含 PP-OCRv6 small 模型：Windows / Linux 在 <code>ocr/ppocrv6-small</code> 或 Linux <code>&lt;prefix&gt;/share/irispick/ocr/ppocrv6-small</code>，macOS 在 <code>IrisPick.app/Contents/Resources/ocr/ppocrv6-small</code>。源码构建需要运行 <code>python scripts/fetch-ocr-models.py</code>，或通过 <code>IRISPICK_OCR_MODEL_DIR</code> 指向包含 <code>det.onnx</code>、<code>rec.onnx</code>、<code>dict.txt</code> 的目录。</p>
+              </details>
+              <details>
+                <summary>截图为什么第一次更慢？</summary>
+                <p>首次捕获需要创建设备、渲染管线与捕获会话。关闭覆盖层后默认保留资源 30 秒（<code>park_secs</code>），并可在之后 5 分钟内保留 GPU 设备。要降低内存占用可把 <code>park_secs</code> 设为 0，并关闭 <code>d3d11_keep_gpu</code> / <code>wgpu_keep_gpu</code>；下一次截图会重新创建这些资源。</p>
+              </details>
+              <details>
+                <summary>为什么 HDR 截图保存为 sRGB？为什么 HDR 曲线不出现？</summary>
+                <p>HDR 用于捕获与合成，覆盖层、标注、剪贴板与导出统一为 8-bit sRGB，便于其他应用一致显示。默认曲线保持 SDR 内容不变；按 <kbd>H</kbd> 或进入设置 → HDR 可调整。若桌面把 SDR 图像共享给截图应用，诊断中的 <strong>Last capture</strong> 会显示 <code>Bgra8Srgb (SDR)</code>，此时工具栏隐藏曲线与曝光快捷键；对比 <strong>Display mode</strong> 与 <strong>Last capture</strong> 可确认。</p>
+              </details>
+              <details>
+                <summary>使用哪个渲染后端？如何切换？</summary>
+                <p>Linux 使用 wgpu / Vulkan，macOS 使用 wgpu / Metal，Windows 发布包使用 D3D11；带 wgpu 的 Windows 构建可用 <code>--win-backend wgpu</code> 选择 wgpu / DX12。优先级为 <code>--win-backend</code> → <code>IRISPICK_WIN_BACKEND</code> → 设置 → 高级 → 后端。切换后需重启应用。</p>
+              </details>
+              <details>
+                <summary>macOS 提示权限或无法截图怎么办？</summary>
+                <p>屏幕录制用于截图，辅助功能用于窗口 / 控件检测，二者都绑定应用签名。发布包为临时签名，更新后可能需要重新授权。若权限开关显示已开启但仍失败，可执行 <code>tccutil reset ScreenCapture com.ryans233.irispick</code> 后重新启动并授权。</p>
+              </details>
+              <details>
+                <summary>为什么元素预览没有出现？</summary>
+                <p>macOS 请先授予辅助功能权限；Windows 默认使用 <code>EnumWindows</code> + DWM + MSAA，可启用 <code>IRISPICK_WIN_UIA=1</code> 细化；Linux 检查设置 → 高级 → 元素检测是否开启，GNOME Wayland 需要 IrisPick Shell 扩展，X11 读取 X Server 窗口列表。<kbd>Tab</kbd> 开关检测，<kbd>Shift+Tab</kbd> 切换仅窗口 / 控件模式。</p>
+              </details>
+              <details>
+                <summary>全局热键无效怎么办？</summary>
+                <p>另一个应用可能占用了同一组合键；在 <strong>设置 → 热键</strong> 更换组合并点击应用后重启。非法或冲突组合会被设置页拒绝。Linux X11 向 X Server 注册；Wayland 需要 Portal 批准或使用上面的合成器快捷键示例。</p>
+              </details>
+              <details>
+                <summary>如何重置设置或退出鼠标穿透？</summary>
+                <p>在 <strong>设置 → 管理</strong> 使用 JSON 导入导出，或在各页使用 <strong>恢复默认值</strong>；完全重置可关闭 IrisPick 后删除应用数据目录中的 <code>settings.json</code>。鼠标穿透时再次按 <kbd>P</kbd> 或点击仍可见的控制条即可退出。</p>
+              </details>
+            </div>
+            <p>更多问题请查看仓库 <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/faq.md" target="_blank" rel="noopener">docs/faq.md</a>。</p>
+          </section>
+
           <section class="doc-section" id="repo-docs">
             <h2>仓库完整文档</h2>
-            <p>需要查看架构细节、全部设置项或构建脚本时，可以直接查阅仓库内的 Markdown 文档：</p>
+            <p>官网文档按仓库 <code>docs/</code> 章节整理；需要查看完整环境变量表、架构细节、验证矩阵或打包脚本时，可直接查阅 Markdown 原文：</p>
             <div class="doc-links">
-              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/linux.md" target="_blank" rel="noopener">
-                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
-                <div><strong>linux.md</strong><span>WM 矩阵、NixOS / Arch 安装与环境变量</span></div>
-                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-              </a>
-              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/packaging/aur/PKGBUILD" target="_blank" rel="noopener">
-                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
-                <div><strong>packaging/aur/PKGBUILD</strong><span>Arch Linux AUR VCS 构建脚本</span></div>
-                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-              </a>
               <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">
                 <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-doc"></use></svg></span>
-                <div><strong>usage.md</strong><span>热键、标注工具、OCR、曲线与贴图</span></div>
+                <div><strong>usage.md</strong><span>覆盖层、标注、取色、HDR、OCR、贴图与快捷键</span></div>
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
               </a>
               <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">
                 <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg></span>
-                <div><strong>settings.md</strong><span>全部设置项、保存模板与环境变量</span></div>
+                <div><strong>settings.md</strong><span>全部设置项、保存模板、热键与环境变量</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/linux.md" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
+                <div><strong>linux.md</strong><span>Wayland / X11 支持矩阵、安装、IPC 与排障</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
+                <div><strong>building.md</strong><span>依赖、源码构建、发布包与 Flatpak / AUR</span></div>
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
               </a>
               <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/diagnostics.md" target="_blank" rel="noopener">
                 <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-bolt"></use></svg></span>
-                <div><strong>diagnostics.md</strong><span>全量命令行探测、日志与后端对比</span></div>
+                <div><strong>diagnostics.md</strong><span>全量 CLI 探针、日志与性能测量</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/faq.md" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg></span>
+                <div><strong>faq.md</strong><span>权限、HDR、OCR、渲染器与故障排除</span></div>
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
               </a>
               <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/architecture.md" target="_blank" rel="noopener">
                 <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span>
-                <div><strong>architecture.md</strong><span>模块边界、渲染后端与 HDR 管线</span></div>
+                <div><strong>architecture.md</strong><span>模块边界、渲染器、捕获生命周期与 OCR</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/linux-verification.md" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
+                <div><strong>linux-verification.md</strong><span>Linux 自动化覆盖与桌面 / 硬件验证矩阵</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/packaging/aur/irispick/PKGBUILD" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
+                <div><strong>packaging/</strong><span>Arch Linux、RPM / DEB、Flatpak 打包文件</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/CREDIT.md" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg></span>
+                <div><strong>CREDIT.md</strong><span>第三方组件、设计参考与许可信息</span></div>
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
               </a>
             </div>
@@ -728,7 +812,7 @@ irispick --pin-text "pin debug" --pin-auto-exit 3</code></pre>
           <img src="../assets/img/irispick-icon-64.png" alt="" width="34" height="34">
           <span>IrisPick</span>
         </a>
-        <p>HDR→SDR 实时可调的本地截图工作台。<br>支持 Windows、macOS 26+ 与 Linux (Wayland)。</p>
+        <p>HDR→SDR 实时可调的本地截图工作台。<br>支持 Windows、macOS 26+ 与 Linux。</p>
       </div>
       <nav class="footer__col" aria-label="产品">
         <h3>产品</h3>
@@ -739,11 +823,11 @@ irispick --pin-text "pin debug" --pin-auto-exit 3</code></pre>
       </nav>
       <nav class="footer__col" aria-label="文档">
         <h3>文档</h3>
-        <a href="index.html">Linux / Wayland 专栏</a>
-        <a href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">使用说明</a>
-        <a href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">设置</a>
-        <a href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">构建</a>
-        <a href="https://github.com/ryans233/IrisPick/blob/main/docs/faq.md" target="_blank" rel="noopener">常见问题</a>
+        <a href="#usage">使用指南</a>
+        <a href="#settings">设置</a>
+        <a href="#linux">Linux</a>
+        <a href="#building">构建</a>
+        <a href="#faq">常见问题</a>
       </nav>
       <nav class="footer__col" aria-label="项目">
         <h3>项目</h3>

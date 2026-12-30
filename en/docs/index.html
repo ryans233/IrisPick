@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Docs — IrisPick Linux / Wayland Guide, Setup &amp; Debugging</title>
-  <meta name="description" content="IrisPick documentation hub: Wayland compositor matrix for Niri, Hyprland, Sway, and KDE KWin, installation guides for NixOS (Home Manager) and Arch Linux (AUR / makepkg), and layered Linux debugging strategies.">
+  <title>Docs — IrisPick usage, settings, Linux, builds and diagnostics</title>
+  <meta name="description" content="IrisPick documentation: installation and quick start, overlay and annotations, color picker and HDR curve, OCR and pins, settings and save policy, Linux guide, builds, diagnostics and FAQ.">
   <meta name="theme-color" content="#070c1b">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="IrisPick Docs — Linux / Wayland Compositors, Setup &amp; Debugging">
-  <meta property="og:description" content="Per-WM enhancements for Niri, Hyprland, Sway, and KWin; NixOS and Arch Linux setup; diagnostics and CLI probes.">
+  <meta property="og:title" content="IrisPick Docs — Usage, Settings, Linux and Troubleshooting">
+  <meta property="og:description" content="Organized by the repository docs chapters: usage, settings and saving, Linux, building, diagnostics and FAQ.">
   <meta property="og:image" content="../../assets/img/og-card.png">
   <link rel="icon" type="image/png" href="../../assets/img/favicon-32.png">
   <link rel="apple-touch-icon" href="../../assets/img/apple-touch-icon.png">
@@ -37,17 +37,17 @@
 
   <header class="site-header">
     <div class="container header__inner">
-      <a class="brand" href="../index.html" aria-label="IrisPick home">
+      <a class="brand" href="../../index.html" aria-label="IrisPick home">
         <img src="../../assets/img/irispick-icon-64.png" alt="" width="34" height="34">
         <span>IrisPick</span>
       </a>
 
       <nav class="site-nav" aria-label="Main navigation">
-        <a href="../index.html#features">Features</a>
-        <a href="../index.html#hdr">HDR</a>
-        <a href="../index.html#privacy">Privacy</a>
+        <a href="../../index.html#features">Features</a>
+        <a href="../../index.html#hdr">HDR</a>
+        <a href="../../index.html#privacy">Privacy</a>
         <a href="index.html" aria-current="page">Docs</a>
-        <a href="../index.html#download">Download</a>
+        <a href="../../index.html#download">Download</a>
       </nav>
 
       <div class="header__actions">
@@ -56,18 +56,18 @@
             <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
           </summary>
           <nav class="nav-drawer__menu" aria-label="Mobile navigation">
-            <a href="../index.html#features">Features</a>
-            <a href="../index.html#hdr">HDR</a>
-            <a href="../index.html#privacy">Privacy</a>
+            <a href="../../index.html#features">Features</a>
+            <a href="../../index.html#hdr">HDR</a>
+            <a href="../../index.html#privacy">Privacy</a>
             <a href="index.html" aria-current="page">Docs</a>
-            <a href="../index.html#download">Download</a>
+            <a href="../../index.html#download">Download</a>
           </nav>
         </details>
         <a class="lang-link" href="../../docs/index.html" lang="zh-CN" hreflang="zh-CN">中文</a>
         <a class="ghost-icon-link" href="https://github.com/ryans233/IrisPick" target="_blank" rel="noopener" aria-label="IrisPick source on GitHub">
           <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
         </a>
-        <a class="btn btn--primary btn--header" href="../index.html#download">Download</a>
+        <a class="btn btn--primary btn--header" href="../../index.html#download">Download</a>
       </div>
     </div>
   </header>
@@ -76,18 +76,20 @@
     <section class="doc-hero">
       <div class="container">
         <div class="doc-breadcrumb">
-          <a href="../index.html">Home</a>
+          <a href="../../index.html">Home</a>
           <span aria-hidden="true">/</span>
           <span>Docs</span>
         </div>
-        <p class="eyebrow eyebrow--dark"><span class="eyebrow__rule" aria-hidden="true"></span>DOCUMENTATION · LINUX / WAYLAND</p>
-        <h1>Linux / Wayland docs</h1>
-        <p class="doc-hero__lead">Automatic compositor detection and per-WM enhancements across Niri, Hyprland, Sway, and KDE Plasma (KWin), step-by-step installation and usage for NixOS (Home Manager) and Arch Linux (AUR / <code>makepkg</code>), and a layered debugging guide for Linux sessions.</p>
+        <p class="eyebrow eyebrow--dark"><span class="eyebrow__rule" aria-hidden="true"></span>DOCUMENTATION · PRODUCT MANUAL</p>
+        <h1>IrisPick Docs</h1>
+        <p class="doc-hero__lead">Organized around the repository <code>docs/</code> chapters: from your first screenshot, overlay tools and annotations, color picking and the HDR curve, OCR and pins, to settings, save policy, Linux support, builds, diagnostics and troubleshooting.</p>
         <div class="doc-hero__pills">
-          <a class="doc-hero__pill" href="#wm"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg>Supported WMs</a>
-          <a class="doc-hero__pill" href="#install"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>NixOS &amp; Arch setup</a>
-          <a class="doc-hero__pill" href="#usage"><svg class="icon" aria-hidden="true"><use href="#i-bolt"></use></svg>Usage &amp; keybindings</a>
-          <a class="doc-hero__pill" href="#debug"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>Debug strategies</a>
+          <a class="doc-hero__pill" href="#quickstart"><svg class="icon" aria-hidden="true"><use href="#i-bolt"></use></svg>Quick start</a>
+          <a class="doc-hero__pill" href="#usage"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg>Usage</a>
+          <a class="doc-hero__pill" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg>Settings &amp; saving</a>
+          <a class="doc-hero__pill" href="#linux"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg>Linux</a>
+          <a class="doc-hero__pill" href="#building"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>Builds &amp; diagnostics</a>
+          <a class="doc-hero__pill" href="#faq"><svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg>FAQ</a>
         </div>
       </div>
     </section>
@@ -98,620 +100,702 @@
           <p class="doc-toc__title">On this page</p>
           <ul class="doc-toc__list">
             <li><a href="#overview">Overview</a></li>
-            <li><a href="#wm">Supported Wayland WMs</a></li>
-            <li class="doc-toc__sub"><a href="#wm-matrix">Support matrix</a></li>
-            <li class="doc-toc__sub"><a href="#wm-details">Per-WM deep dive</a></li>
-            <li class="doc-toc__sub"><a href="#wm-protocols">Shared protocols</a></li>
-            <li><a href="#install">Installation guides</a></li>
-            <li class="doc-toc__sub"><a href="#install-nixos">NixOS / Home Manager</a></li>
-            <li class="doc-toc__sub"><a href="#install-arch">Arch Linux (AUR)</a></li>
-            <li><a href="#usage">Usage, IPC &amp; shortcuts</a></li>
-            <li class="doc-toc__sub"><a href="#usage-ipc">Daemon &amp; IPC commands</a></li>
-            <li class="doc-toc__sub"><a href="#usage-binds">WM keybinding snippets</a></li>
-            <li class="doc-toc__sub"><a href="#usage-keys">Overlay &amp; pin hotkeys</a></li>
-            <li><a href="#debug">Linux debug strategies</a></li>
-            <li class="doc-toc__sub"><a href="#debug-ui">Settings diagnostics card</a></li>
-            <li class="doc-toc__sub"><a href="#debug-probes">CLI probes</a></li>
-            <li class="doc-toc__sub"><a href="#debug-env">Env var isolation</a></li>
-            <li class="doc-toc__sub"><a href="#debug-playbook">Troubleshooting playbook</a></li>
+            <li><a href="#platforms">Platforms</a></li>
+            <li><a href="#quickstart">Quick start</a></li>
+            <li class="doc-toc__sub"><a href="#install">Install &amp; download</a></li>
+            <li><a href="#usage">Usage guide</a></li>
+            <li class="doc-toc__sub"><a href="#usage-select">Selection, copy &amp; save</a></li>
+            <li class="doc-toc__sub"><a href="#usage-tools">Annotation tools</a></li>
+            <li class="doc-toc__sub"><a href="#usage-picker">Magnifier &amp; picker</a></li>
+            <li class="doc-toc__sub"><a href="#usage-hdr">HDR &amp; tone curve</a></li>
+            <li class="doc-toc__sub"><a href="#usage-ocr">OCR &amp; QR codes</a></li>
+            <li class="doc-toc__sub"><a href="#usage-elements">Element detection</a></li>
+            <li class="doc-toc__sub"><a href="#usage-pins">Pins</a></li>
+            <li class="doc-toc__sub"><a href="#usage-shortcuts">Shortcut reference</a></li>
+            <li><a href="#settings">Settings &amp; saving</a></li>
+            <li class="doc-toc__sub"><a href="#settings-paths">Where settings live</a></li>
+            <li class="doc-toc__sub"><a href="#settings-window">Settings window</a></li>
+            <li class="doc-toc__sub"><a href="#settings-updates">Update checks</a></li>
+            <li class="doc-toc__sub"><a href="#settings-save">Save policy &amp; templates</a></li>
+            <li class="doc-toc__sub"><a href="#settings-env">Environment variables</a></li>
+            <li><a href="#linux">Linux</a></li>
+            <li class="doc-toc__sub"><a href="#wm">Window manager support</a></li>
+            <li class="doc-toc__sub"><a href="#linux-capture">Capture, color &amp; permissions</a></li>
+            <li class="doc-toc__sub"><a href="#linux-install">Installation guide</a></li>
+            <li class="doc-toc__sub"><a href="#linux-ipc">Daemon &amp; IPC</a></li>
+            <li class="doc-toc__sub"><a href="#linux-binds">WM keybinding examples</a></li>
+            <li><a href="#building">Building &amp; packaging</a></li>
+            <li><a href="#debug">Diagnostics &amp; troubleshooting</a></li>
+            <li class="doc-toc__sub"><a href="#debug-panel">Diagnostics panel</a></li>
+            <li class="doc-toc__sub"><a href="#debug-cli">CLI probes</a></li>
+            <li><a href="#faq">FAQ</a></li>
             <li><a href="#repo-docs">Repository docs</a></li>
           </ul>
           <div class="doc-toc__foot">
-            <a href="../index.html">← Back to home</a>
-            <a href="https://github.com/ryans233/IrisPick/blob/main/docs/linux.md" target="_blank" rel="noopener">View linux.md on GitHub ↗</a>
+            <a href="../../index.html">← Back to home</a>
+            <a href="https://github.com/ryans233/IrisPick/tree/main/docs" target="_blank" rel="noopener">View docs/ on GitHub ↗</a>
           </div>
         </aside>
 
         <article class="doc-main">
-          <!-- Overview -->
           <section class="doc-section" id="overview">
             <h2>Overview</h2>
-            <p>On Linux, IrisPick runs as a native Wayland client powered by <code>wgpu</code> (Vulkan), multi-tier capture with Vulkan DMA-BUF zero-copy import, a single-instance user-level <code>systemd</code> daemon woken over <code>$XDG_RUNTIME_DIR/irispick.sock</code>, and bundled offline PP-OCRv6 small ONNX models.</p>
+            <p>IrisPick is a local screenshot workbench that lives in the system tray or menu bar. After capture, the frozen frame opens directly in the overlay for selection, annotation, color picking, OCR, QR decoding and pinning. Windows, macOS 26+ and Linux share the same feature set, with no main window.</p>
+            <ul>
+              <li><strong>Live HDR → SDR curve:</strong> tune seven tone controls on an HDR capture and watch the frozen frame re-map immediately; output stays 8-bit sRGB.</li>
+              <li><strong>Annotations and color picking:</strong> rectangle, ellipse, spotlight, arrow, polyline, pen, highlighter, text, number, mosaic, blur and eraser, plus a magnifier with configurable color formats and hex case.</li>
+              <li><strong>Local intelligence:</strong> offline PP-OCRv6 small OCR, QR decoding and window / control element detection all run on-device.</li>
+              <li><strong>Deep configuration:</strong> global and overlay hotkeys, tool defaults, save templates and auto-save, warm caches and pin behavior are all configurable.</li>
+            </ul>
             <div class="doc-callout">
-              <strong>Not tied to any single WM</strong>
-              <p>IrisPick detects the active compositor at runtime and enables native IPC enhancements automatically. On other Wayland desktops (such as GNOME or COSMIC), it falls back cleanly to <code>xdg-desktop-portal</code> and portable Wayland protocols without crashing or requiring custom glue.</p>
+              <strong>Privacy and network boundary</strong>
+              <p>No account, telemetry or upload. Capture, OCR, QR decoding, annotation and export all run locally. The only runtime network request is the GitHub Release update check, which fetches public release metadata and sends no screenshots, text or clipboard content. It can be disabled in settings or with <code>IRISPICK_CHECK_UPDATES_ON_STARTUP=0</code>.</p>
             </div>
-            <p>For Windows 10/11 (<code>irispick.exe</code>, default <kbd>F1</kbd>) and macOS 26+ (<code>IrisPick.app</code>, default <kbd>⌥⇧1</kbd>), grab prebuilt packages from the <a class="doc-inline-link" href="../index.html#download">download section on the home page</a>.</p>
           </section>
 
-          <!-- Supported WMs -->
-          <section class="doc-section" id="wm">
-            <h2>Supported Wayland window managers</h2>
-            <p>During startup and diagnostics, IrisPick identifies the running compositor in the following priority order and reports the detection source in <strong>Settings → Advanced</strong> and <code>irispick --wm-probe</code>:</p>
-            <ol>
-              <li><code>$NIRI_SOCKET</code> (socket exists) → <strong>Niri</strong></li>
-              <li><code>$HYPRLAND_INSTANCE_SIGNATURE</code> (<code>$XDG_RUNTIME_DIR/hypr/&lt;sig&gt;/.socket.sock</code> or <code>/tmp/hypr/&lt;sig&gt;/.socket.sock</code>) → <strong>Hyprland</strong></li>
-              <li><code>$SWAYSOCK</code> (socket exists) → <strong>Sway</strong></li>
-              <li><code>$KDE_FULL_SESSION</code> / <code>$XDG_CURRENT_DESKTOP</code> / <code>$XDG_SESSION_DESKTOP</code> / <code>org.kde.KWin</code> (D-Bus) → <strong>KDE Plasma (KWin)</strong></li>
-              <li>Any other session with <code>$WAYLAND_DISPLAY</code> set → generic Wayland fallback (<code>xdg-desktop-portal</code>)</li>
-            </ol>
-
-            <h3 id="wm-matrix">Support matrix</h3>
+          <section class="doc-section" id="platforms">
+            <h2>Platforms</h2>
             <div class="doc-table-wrap">
               <table class="doc-table">
                 <thead>
-                  <tr>
-                    <th>Compositor / WM</th>
-                    <th>Screen capture</th>
-                    <th>GPU zero-copy</th>
-                    <th>Active monitor &amp; cursor</th>
-                    <th>Element detection</th>
-                    <th>Pin auto-float &amp; placement</th>
-                  </tr>
+                  <tr><th>Platform</th><th>Capture &amp; rendering</th><th>Default capture hotkey</th><th>Permissions / notes</th></tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td><strong>Niri</strong></td>
-                    <td><code>ext-image-copy-capture-v1</code> (fallback <code>wlr-screencopy</code>)</td>
-                    <td><span class="doc-badge doc-badge--ok">Vulkan DMA-BUF</span></td>
-                    <td><span class="doc-badge doc-badge--warn">Focused only</span> <code>FocusedOutput</code> IPC (no global cursor)</td>
-                    <td>Scrolling-layout windows (floating-only fallback on older releases)</td>
-                    <td><code>MoveWindowToFloating</code> + <code>MoveFloatingWindow</code></td>
+                    <td><strong>Windows 10 / 11</strong></td>
+                    <td>Release builds use D3D11; builds with wgpu can select <code>--win-backend wgpu</code></td>
+                    <td><kbd>F1</kbd></td>
+                    <td>No extra permissions for normal capture or element detection</td>
                   </tr>
                   <tr>
-                    <td><strong>Hyprland</strong></td>
-                    <td><code>wlr-screencopy-unstable-v1</code></td>
-                    <td><span class="doc-badge doc-badge--ok">Vulkan DMA-BUF (v3)</span></td>
-                    <td><span class="doc-badge doc-badge--ok">Global cursor</span> <code>j/cursorpos</code> + <code>j/monitors</code></td>
-                    <td><code>j/clients</code> + <code>j/layers</code></td>
-                    <td><code>windowrulev2</code> + <code>movewindowpixel</code></td>
+                    <td><strong>macOS 26+</strong></td>
+                    <td>wgpu / Metal; HDR on displays reporting EDR above 1.0</td>
+                    <td><kbd>⌥⇧1</kbd></td>
+                    <td>Screen Recording for capture; Accessibility for window / control detection</td>
                   </tr>
                   <tr>
-                    <td><strong>Sway</strong></td>
-                    <td><code>ext-image-copy-capture-v1</code> / <code>wlr-screencopy</code></td>
-                    <td><span class="doc-badge doc-badge--ok">Vulkan DMA-BUF</span></td>
-                    <td><span class="doc-badge doc-badge--warn">Focused only</span> <code>GET_OUTPUTS</code> IPC (no global cursor)</td>
-                    <td><code>GET_TREE</code> windows + split containers</td>
-                    <td><code>for_window</code> + <code>move position</code></td>
-                  </tr>
-                  <tr>
-                    <td><strong>KDE Plasma (KWin)</strong></td>
-                    <td><code>org.kde.KWin.ScreenShot2</code> → Portal</td>
-                    <td><span class="doc-badge doc-badge--warn">Portal fallback</span></td>
-                    <td><span class="doc-badge doc-badge--ok">Global cursor</span> KWin Scripting <code>workspace.cursorPos</code></td>
-                    <td>KWin Scripting stacking order</td>
-                    <td><code>keepAbove</code> / <code>skipTaskbar</code> / <code>frameGeometry</code></td>
-                  </tr>
-                  <tr>
-                    <td><strong>Other Wayland</strong></td>
-                    <td><code>xdg-desktop-portal</code> (ScreenCast / Screenshot)</td>
-                    <td><span class="doc-badge doc-badge--muted">CPU fallback</span></td>
-                    <td>Primary <code>wl_output</code></td>
-                    <td>Manual selection</td>
-                    <td>Manual compositor rules</td>
+                    <td><strong>Linux</strong></td>
+                    <td>Wayland prefers native protocols / portal; X11 uses GetImage; wgpu / Vulkan</td>
+                    <td><kbd>Alt+Shift+1</kbd></td>
+                    <td><strong>Experimental support</strong> with limited test coverage; Wayland may ask for screen sharing and global shortcut approval. See <a class="doc-inline-link" href="#linux">Linux guide</a></td>
                   </tr>
                 </tbody>
               </table>
             </div>
-
-            <h3 id="wm-details">Per-WM deep dive</h3>
-            <div class="doc-cards">
-              <div class="doc-card">
-                <div class="doc-card__head">
-                  <strong>Niri</strong>
-                  <span class="doc-badge doc-badge--ok">Native IPC</span>
-                </div>
-                <p>Communicates directly over <code>$NIRI_SOCKET</code> with no manual <code>window-rule</code> needed in <code>config.kdl</code>.</p>
-                <ul>
-                  <li><strong>Capture:</strong> prefers <code>ext-image-copy-capture-v1</code> with Vulkan DMA-BUF import.</li>
-                  <li><strong>Monitor:</strong> queries <code>FocusedOutput</code> for the active display only (no global cursor coordinates; reported as <code>Fallback</code>).</li>
-                  <li><strong>Detection:</strong> maps <code>layout.tile_pos_in_workspace_view</code> for scrolling-layout and floating windows from <code>"Windows"</code> for <kbd>Tab</kbd> hover snapping; on older Niri releases where tiled windows report <code>null</code>, it falls back to floating windows only.</li>
-                  <li><strong>Pins:</strong> automatically sends <code>MoveWindowToFloating</code>, <code>MoveWindowToMonitor</code>, and <code>MoveFloatingWindow</code> for <code>io.github.irispick.IrisPick.pin</code>.</li>
-                </ul>
-              </div>
-
-              <div class="doc-card">
-                <div class="doc-card__head">
-                  <strong>Hyprland</strong>
-                  <span class="doc-badge doc-badge--ok">Native IPC</span>
-                </div>
-                <p>Uses Hyprland's IPC socket to inject session-scoped pin rules and map physical cursor coordinates.</p>
-                <ul>
-                  <li><strong>Capture:</strong> <code>wlr-screencopy-unstable-v1</code> (v3 supports DMA-BUF zero-copy).</li>
-                  <li><strong>Monitor:</strong> combines <code>j/cursorpos</code> and <code>j/monitors</code> scale factors into physical pixels.</li>
-                  <li><strong>Detection:</strong> reads both <code>j/clients</code> and <code>j/layers</code> so panels and overlays are selectable.</li>
-                  <li><strong>Pins:</strong> applies session <code>windowrulev2</code> (<code>float</code>, <code>pin</code>, <code>noborder</code>, <code>noanim</code>) and positions pins via <code>movewindowpixel exact</code>.</li>
-                </ul>
-              </div>
-
-              <div class="doc-card">
-                <div class="doc-card__head">
-                  <strong>Sway</strong>
-                  <span class="doc-badge doc-badge--ok">i3-ipc</span>
-                </div>
-                <p>Speaks the binary <code>i3-ipc</code> protocol over <code>$SWAYSOCK</code>.</p>
-                <ul>
-                  <li><strong>Capture:</strong> prefers <code>ext-image-copy-capture-v1</code> or <code>wlr-screencopy</code> with DMA-BUF zero-copy.</li>
-                  <li><strong>Monitor:</strong> queries <code>GET_OUTPUTS</code> for the focused output only (no global cursor coordinates; reported as <code>Fallback</code>).</li>
-                  <li><strong>Detection:</strong> walks <code>GET_TREE</code> recursively for both leaf windows and split containers.</li>
-                  <li><strong>Pins:</strong> applies <code>for_window [app_id="io.github.irispick.IrisPick.pin"] floating enable, sticky enable, border none</code> at runtime and moves each pin to its target position.</li>
-                </ul>
-              </div>
-
-              <div class="doc-card">
-                <div class="doc-card__head">
-                  <strong>KDE Plasma (KWin)</strong>
-                  <span class="doc-badge doc-badge--warn">D-Bus + Scripting</span>
-                </div>
-                <p>Uses KWin D-Bus interfaces to avoid repeated Portal prompts once the packaged <code>.desktop</code> file is installed.</p>
-                <ul>
-                  <li><strong>Capture:</strong> tries <code>org.kde.KWin.ScreenShot2</code> (requires <code>X-KDE-DBUS-Restricted-Interfaces</code> in the <code>.desktop</code> file), falling back to <code>xdg-desktop-portal</code> (with <code>restore_token</code>).</li>
-                  <li><strong>Monitor:</strong> reads <code>workspace.cursorPos</code> through transient KWin Scripting.</li>
-                  <li><strong>Detection:</strong> inspects KWin's stacking order and scales logical rectangles to physical pixels.</li>
-                  <li><strong>Pins:</strong> sets <code>keepAbove</code>, <code>skipTaskbar</code>, and <code>frameGeometry</code> for accurate floating placement.</li>
-                </ul>
-              </div>
-            </div>
-
-            <h3 id="wm-protocols">Shared Wayland protocols</h3>
-            <ul>
-              <li><strong>HDR display metadata:</strong> queried via <code>wp-color-management-v1</code> when advertised. Only <code>ExtLinear</code> transfer with sRGB (or unspecified) primaries enables FP16 linear scRGB; PQ / HLG (HDR10) and wide-gamut (BT.2020 / Display-P3) outputs degrade safely to compositor-tonemapped 8-bit sRGB.</li>
-              <li><strong>Shortcut inhibition:</strong> <code>zwp_keyboard_shortcuts_inhibit_manager_v1</code> keeps <kbd>Esc</kbd>, <kbd>Tab</kbd>, and modifier chords routed to the overlay while active.</li>
-              <li><strong>Persistent clipboard:</strong> <code>ext-data-control-v1</code> / <code>wlr-data-control-unstable-v1</code> via <code>wl-clipboard-rs</code> (spawning a one-shot helper subprocess when not running as a daemon), with <code>arboard</code> fallback.</li>
-              <li><strong>System tray:</strong> <code>org.kde.StatusNotifierItem</code> + <code>com.canonical.dbusmenu</code>.</li>
-            </ul>
+            <p>Release packages bundle PP-OCRv6 small models and all runtime resources. Source builds fetch the OCR models first; see <a class="doc-inline-link" href="#building">Building &amp; packaging</a>.</p>
           </section>
 
-          <!-- Installation -->
-          <section class="doc-section" id="install">
-            <h2>Installation (NixOS &amp; Arch Linux)</h2>
-            <p>Both packaging options bundle the pinned PP-OCRv6 small models, <code>io.github.irispick.IrisPick.desktop</code>, icons, and the user-level <code>irispick.service</code> unit so no separate model download is required.</p>
+          <section class="doc-section" id="quickstart">
+            <h2>Quick start</h2>
+            <p>IrisPick runs in the tray / menu bar without opening a main window. Press the global hotkey or choose an action from the tray menu to start.</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead>
+                  <tr><th>Action</th><th>Windows</th><th>macOS 26+</th><th>Linux</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>Screenshot</td><td><kbd>F1</kbd></td><td><kbd>⌥⇧1</kbd></td><td><kbd>Alt+Shift+1</kbd> or run <code>irispick</code> again</td></tr>
+                  <tr><td>Pin clipboard</td><td><kbd>Ctrl+2</kbd></td><td><kbd>⌥⇧2</kbd></td><td><kbd>Alt+Shift+2</kbd></td></tr>
+                  <tr><td>Restore last pin</td><td><kbd>Ctrl+3</kbd></td><td><kbd>⌥⇧3</kbd></td><td><kbd>Alt+Shift+3</kbd></td></tr>
+                  <tr><td>Settings / About</td><td>Tray menu</td><td>Status menu</td><td>Tray menu or <code>irispick --settings</code> / <code>--about</code></td></tr>
+                  <tr><td>Close overlay</td><td><kbd>Esc</kbd></td><td><kbd>Esc</kbd></td><td><kbd>Esc</kbd></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ol>
+              <li>Press the capture hotkey; IrisPick opens the overlay on the display under the cursor.</li>
+              <li>Drag a selection. With no selection, element detection previews the window or control under the cursor; click to confirm. The wheel changes parent / child depth.</li>
+              <li>Annotate, pick colors, run OCR or QR recognition, or open the HDR curve. Copy with <kbd>Ctrl+C</kbd> / <kbd>⌘C</kbd>, <kbd>Enter</kbd> or double-click; save manually with <kbd>Ctrl+S</kbd> / <kbd>⌘S</kbd>.</li>
+              <li>Press <kbd>T</kbd> to pin the selection on screen, or <kbd>Esc</kbd> to return to the tray.</li>
+            </ol>
 
-            <h3 id="install-nixos">NixOS (Flake / Home Manager)</h3>
-            <p>Add IrisPick as a flake input:</p>
-            <div class="code-block">
-              <div class="code-block__head">
-                <span class="code-block__lang">flake.nix</span>
-                <button type="button" class="code-copy" data-copy-code>Copy</button>
+            <h3 id="install">Install &amp; download</h3>
+            <div class="doc-cards">
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>Windows / macOS</strong><span class="doc-badge doc-badge--ok">Release builds</span></div>
+                <p>Download the latest build from <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>. Run <code>irispick.exe</code> on Windows, or drag <code>IrisPick.app</code> to Applications on macOS. macOS asks for Screen Recording before the first capture.</p>
               </div>
-              <pre><code>{
-  inputs.irispick.url = "github:ryans233/IrisPick";
-}</code></pre>
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>Linux</strong><span class="doc-badge doc-badge--warn">Experimental</span></div>
+                <p>Release <code>.deb</code>, <code>.rpm</code> and <code>.tar.gz</code> packages plus Flatpak, NixOS Flake / Home Manager and Arch Linux AUR. Linux support is still experimental with limited test coverage; please report issues on <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/issues" target="_blank" rel="noopener">GitHub Issues</a>. See <a class="doc-inline-link" href="#linux-install">Linux installation</a>.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="doc-section" id="usage">
+            <h2>Usage guide</h2>
+            <p>The full reference lives in <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">usage.md</a>. Every overlay shortcut can be changed or cleared in <strong>Settings → Interaction → Hotkeys</strong>.</p>
+
+            <h3 id="usage-select">Selection, copy &amp; save</h3>
+            <ul>
+              <li>With no selection, element detection starts automatically and previews the window or control under the cursor. The wheel steps through parent / child levels and expands to containers, the whole window and the desktop.</li>
+              <li>Drag empty canvas to define a selection. With Select active, dragging inside moves the selection, dragging edge handles resizes it, and dragging outside grows or shrinks from the press point.</li>
+              <li>With a selection and Select active, the wheel expands or contracts the selection by 1 px per step. With an annotation tool active, the wheel adjusts the active tool's width, strength or corner.</li>
+            </ul>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Action</th><th>Default shortcut</th></tr></thead>
+                <tbody>
+                  <tr><td>Copy selection and close</td><td><kbd>Ctrl+C</kbd> / <kbd>⌘C</kbd>, <kbd>Enter</kbd>, or double-click empty canvas with an annotation tool active</td></tr>
+                  <tr><td>Manual save and close</td><td><kbd>Ctrl+S</kbd> / <kbd>⌘S</kbd> (dialog offers all formats)</td></tr>
+                  <tr><td>Quick save and close</td><td><kbd>Ctrl+Shift+S</kbd> / <kbd>⌘⇧S</kbd> (no dialog)</td></tr>
+                  <tr><td>Cancel / exit</td><td><kbd>Esc</kbd>, right-click, or the close button</td></tr>
+                </tbody>
+              </table>
             </div>
 
-            <p><strong>Recommended (Home Manager):</strong> import <code>inputs.irispick.homeManagerModules.default</code> and enable the service. It attaches to <code>graphical-session.target</code> (or <code>config.wayland.systemd.target</code> when defined):</p>
-            <div class="code-block">
-              <div class="code-block__head">
-                <span class="code-block__lang">home.nix</span>
-                <button type="button" class="code-copy" data-copy-code>Copy</button>
+            <h3 id="usage-tools">Annotation tools</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Tool</th><th>Capabilities</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>Select</strong></td><td>Move / resize the selection; magnifier and color picker.</td></tr>
+                  <tr><td><strong>Rectangle / Ellipse / Spotlight</strong></td><td><kbd>2</kbd> cycles; spotlight dims outside the shape and supports stroke-only mode.</td></tr>
+                  <tr><td><strong>Arrow / Polyline</strong></td><td><kbd>3</kbd> cycles; seven arrow head styles, curved arrows, inline label, double-ended arrows; polylines support smooth curves and fill.</td></tr>
+                  <tr><td><strong>Pen / Highlighter</strong></td><td><kbd>4</kbd> cycles; freehand or rectangle highlight, multiply or translucent blending.</td></tr>
+                  <tr><td><strong>Text</strong></td><td><kbd>5</kbd>; bold / italic, outline, background, font and size, pointer arrow, auto-wrap; click existing text to edit again.</td></tr>
+                  <tr><td><strong>Number</strong></td><td><kbd>6</kbd>; five numbering forms and five skins; <kbd>Z</kbd> / <kbd>X</kbd> changes the next counter.</td></tr>
+                  <tr><td><strong>Mosaic / Blur / Solid</strong></td><td><kbd>7</kbd> cycles; rectangle or brush mode; drafts and committed effects use the same GPU pass.</td></tr>
+                  <tr><td><strong>Eraser</strong></td><td><kbd>8</kbd>; brush or rectangle erase for annotations and masks.</td></tr>
+                  <tr><td><strong>OCR</strong></td><td><kbd>O</kbd>; recognize text on the selection and enable the selectable text layer.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li>Undo / redo: <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Shift+Z</kbd> (<kbd>⌘Z</kbd> / <kbd>⌘⇧Z</kbd> on macOS); clear all is unbound by default.</li>
+              <li>Selected annotations can be moved, resized, rotated, restyled or deleted (<kbd>Delete</kbd> / <kbd>Backspace</kbd>). Arrow keys nudge by 2 px; hold <kbd>Alt</kbd> / <kbd>Option</kbd> for 0.5 px. Hold <kbd>Alt</kbd> / <kbd>Option</kbd> while dragging to duplicate.</li>
+              <li>The wheel adjusts the active tool's width, strength or corner; <kbd>Ctrl</kbd> + wheel adjusts annotation or text background opacity.</li>
+            </ul>
+
+            <h3 id="usage-picker">Magnifier &amp; color picker</h3>
+            <p>With no selection, the pixel magnifier is shown automatically. After a selection is made, hold <kbd>Alt</kbd> / <kbd>Option</kbd> to show it (configurable; when off, the magnifier stays limited to the no-selection state). It follows the cursor and shows the sampled pixel, coordinates and color values.</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Input</th><th>Action</th></tr></thead>
+                <tbody>
+                  <tr><td><kbd>W</kbd> / <kbd>A</kbd> / <kbd>S</kbd> / <kbd>D</kbd></td><td>Move the sampling point one physical pixel</td></tr>
+                  <tr><td><kbd>Shift</kbd></td><td>Cycle enabled color formats; defaults to <code>rgb</code> then <code>#hex</code></td></tr>
+                  <tr><td><kbd>C</kbd> (Select tool)</td><td>Copy the sampled color and close the overlay</td></tr>
+                  <tr><td><kbd>C</kbd> (annotation tool)</td><td>Apply the sampled color to the active tool</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>Choose enabled color formats in <strong>Settings → Interaction → Screenshot</strong>: <code>rgb</code>, <code>bgr</code>, <code>hex</code>, <code>#hex</code>, <code>HEX</code>, <code>#HEX</code>, <code>hsv</code> and <code>hsl</code>. Each option previews the copied text. <code>hex</code> and <code>#hex</code> output lowercase digits while <code>HEX</code> and <code>#HEX</code> output uppercase digits; all four are distinct entries. Magnifier zoom, grid, crosshair, center box, selection outline, coordinate readout, operation hints, smooth sampling and guide color are configured on the same page.</p>
+
+            <h3 id="usage-hdr">HDR &amp; tone curve</h3>
+            <p>When capture supplies HDR pixels, IrisPick converts them to SDR for the overlay; copied, saved and pinned images are 8-bit sRGB. Default curve settings leave SDR content unchanged (desktop white stays <code>#FFFFFF</code>). HDR capture is available on Windows, on Macs whose display reports EDR above 1.0, and on compatible Wayland desktops; X11 is SDR only.</p>
+            <p>On an HDR frame, press <kbd>H</kbd> or click the sliders button to open the live <strong>HDR → SDR curve</strong> panel. Every slider re-runs the same tone-map pass on the frozen frame.</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Control</th><th>Overlay range</th><th>Meaning</th></tr></thead>
+                <tbody>
+                  <tr><td>Paper white (nits)</td><td>80–600</td><td>HDR level mapped to SDR white; defaults to the display's SDR white</td></tr>
+                  <tr><td>Peak (nits)</td><td>200–4000</td><td>Ceiling used by the highlight shoulder</td></tr>
+                  <tr><td>Exposure</td><td>0.1–4.0</td><td>Linear gain before mapping; <kbd>[</kbd> / <kbd>]</kbd> adjust by about 1/8 stop</td></tr>
+                  <tr><td>Highlight knee / shoulder softness</td><td>0.3–1.0 / 0.05–2.0</td><td>Where highlight roll-off starts and how soft it is</td></tr>
+                  <tr><td>Shadow toe / contrast</td><td>−0.5–1.0 / −1.0–1.0</td><td>Shadow gamma and S-curve</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>Curve files live under <code>tonemap</code> in the app-data directory (Linux default <code>~/.config/irispick/tonemap</code>). <code>app.json</code> is the default curve; <strong>Save</strong> writes <code>&lt;name&gt;.json</code>, <strong>Load</strong> lists presets and <strong>Reset</strong> restores the app curve. The Settings → HDR page exposes wider ranges, a preview scene and preset management; <code>IRISPICK_FORCE_SDR=1</code> forces SDR capture.</p>
+
+            <h3 id="usage-ocr">OCR &amp; QR codes</h3>
+            <ul>
+              <li><strong>Run OCR:</strong> make a selection, then press <kbd>O</kbd> or click the OCR toolbar button. IrisPick runs PP-OCRv6 small on the annotation-free selection, draws blue boxes and opens the result window.</li>
+              <li><strong>Select text:</strong> drag across boxes to select characters, double-click for a word and triple-click for the current line. Right-click or the result popup copies the selection or all recognized text. OCR boxes and highlights are preview-only and never appear in copied or saved images.</li>
+              <li><strong>Exit OCR:</strong> press <kbd>O</kbd> again, press <kbd>Esc</kbd> without a text selection, or click outside the selection; this clears the screenshot selection and closes the result window.</li>
+              <li><strong>QR codes:</strong> IrisPick scans the selection on a worker thread after it changes. Decoded codes are marked with blue dots; click one to open the result text window and copy the selection or all text.</li>
+            </ul>
+            <div class="doc-callout">
+              <strong>Offline models</strong>
+              <p>Release packages include PP-OCRv6 small models under <code>ocr/ppocrv6-small</code> (or Linux <code>&lt;prefix&gt;/share/irispick/ocr/ppocrv6-small</code>, macOS <code>IrisPick.app/Contents/Resources/ocr/ppocrv6-small</code>). Source builds run <code>python scripts/fetch-ocr-models.py</code>; use <code>IRISPICK_OCR_MODEL_DIR</code> to point at a model directory if needed.</p>
+            </div>
+
+            <h3 id="usage-elements">Element detection</h3>
+            <ul>
+              <li><strong>Windows:</strong> <code>EnumWindows</code> + DWM visual bounds + MSAA <code>IAccessible</code> hit-testing, with browser and popup compatibility fallbacks. UIA refinement is opt-in via <code>IRISPICK_WIN_UIA=1</code> or Settings.</li>
+              <li><strong>macOS:</strong> <code>CGWindowListCopyWindowInfo</code> plus <code>AXUIElement</code> traversal; Accessibility permission is required.</li>
+              <li><strong>Linux:</strong> starts in window-only mode. X11 uses EWMH / QueryTree; Wayland uses Niri, Hyprland, Sway or KWin interfaces, or the optional IrisPick Shell extension on GNOME Wayland. Enable <strong>Settings → Advanced → Element Detection → Use AT-SPI controls</strong> or press <kbd>Shift+Tab</kbd> to inspect controls.</li>
+              <li>With no selection, <kbd>Tab</kbd> toggles detection and <kbd>Shift+Tab</kbd> switches window-only mode. With a selection and Rectangle or Ellipse active, <kbd>Tab</kbd> switches between rectangle and ellipse. Coordinates are physical screen pixels with exclusive right / bottom edges.</li>
+            </ul>
+
+            <h3 id="usage-pins">Pins</h3>
+            <ul>
+              <li>Overlay <kbd>T</kbd> or the Pin button pins the current selection at its original screen position.</li>
+              <li>Tray / menu Pin Clipboard or its global hotkey pins clipboard content: image first, then image files, then text. Menu actions center on the current monitor; hotkey actions center on the cursor.</li>
+              <li>Restore Last Pin reopens the last pin closed during this app run; pins are not persisted across restarts.</li>
+              <li><code>--pin-file</code>, <code>--pin-text</code> and <code>--pin-clipboard</code> start pins from the command line; on Linux they forward to a running resident instance.</li>
+            </ul>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Input</th><th>Pin action</th></tr></thead>
+                <tbody>
+                  <tr><td>Drag / drag edge</td><td>Move / resize the pin</td></tr>
+                  <tr><td>Wheel / <kbd>Alt</kbd> + wheel / middle click</td><td>Zoom 10% / fine 1% / reset to 100%</td></tr>
+                  <tr><td><kbd>Ctrl</kbd> + wheel</td><td>Adjust opacity by 5%</td></tr>
+                  <tr><td><kbd>T</kbd> / <kbd>L</kbd> / <kbd>P</kbd></td><td>Toggle always-on-top / lock / mouse passthrough (click the exit bar or press <kbd>P</kbd> to restore)</td></tr>
+                  <tr><td><kbd>R</kbd> (image) / <kbd>F</kbd> (text)</td><td>Thumbnail mode / ignore formatting (monospace plain text)</td></tr>
+                  <tr><td><kbd>1</kbd>–<kbd>8</kbd>, <kbd>0</kbd> (image)</td><td>Rotate, flip, grayscale, invert, brightness ±10%, restore original</td></tr>
+                  <tr><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+S</kbd> (image)</td><td>Copy / save the current image</td></tr>
+                  <tr><td><kbd>Esc</kbd> / double-click</td><td>Close the pin</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>Image pins open at 100% (one image pixel per physical screen pixel) and resize with zoom. Text pins scale their font with zoom (8–96 pt), wrap at the configured width (<code>0</code> = unlimited) and ask for confirmation before pinning more than 2048 characters (configurable). Right-click opens a native menu where supported, otherwise an in-window fallback.</p>
+
+            <h3 id="usage-shortcuts">Shortcut reference</h3>
+            <p><kbd>Ctrl</kbd> means <kbd>⌘</kbd> on macOS. See <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md#overlay-shortcuts" target="_blank" rel="noopener">settings.md</a> for the full configurable list.</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Tools &amp; actions</th><th>Default</th><th>Selection / picker / navigation</th><th>Default</th></tr></thead>
+                <tbody>
+                  <tr><td>Select tool</td><td><kbd>1</kbd></td><td>Pick color (magnifier active)</td><td><kbd>C</kbd></td></tr>
+                  <tr><td>Geometry cycle</td><td><kbd>2</kbd></td><td>Cycle color format</td><td><kbd>Shift</kbd></td></tr>
+                  <tr><td>Arrow / polyline cycle</td><td><kbd>3</kbd></td><td>Move magnifier</td><td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></td></tr>
+                  <tr><td>Pen / highlighter cycle</td><td><kbd>4</kbd></td><td>Exposure down / up (HDR)</td><td><kbd>[</kbd> / <kbd>]</kbd></td></tr>
+                  <tr><td>Text / Number</td><td><kbd>5</kbd> / <kbd>6</kbd></td><td>Toggle element detection</td><td><kbd>Tab</kbd></td></tr>
+                  <tr><td>Privacy cycle / Eraser</td><td><kbd>7</kbd> / <kbd>8</kbd></td><td>Window-only detection</td><td><kbd>Shift+Tab</kbd></td></tr>
+                  <tr><td>Undo / Redo</td><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Shift+Z</kbd></td><td>Nudge selected annotation</td><td>Arrow keys (<kbd>Alt</kbd> 0.5 px)</td></tr>
+                  <tr><td>HDR curve / OCR / Pin</td><td><kbd>H</kbd> / <kbd>O</kbd> / <kbd>T</kbd></td><td>Delete selected annotation</td><td><kbd>Delete</kbd> / <kbd>Backspace</kbd></td></tr>
+                  <tr><td>Copy / Save / Quick save</td><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+S</kbd> / <kbd>Ctrl+Shift+S</kbd></td><td>Copy</td><td><kbd>Enter</kbd> or <kbd>Ctrl+C</kbd></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="doc-section" id="settings">
+            <h2>Settings &amp; saving</h2>
+            <p>See <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">settings.md</a> for every field, range and note.</p>
+
+            <h3 id="settings-paths">Where settings live</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Item</th><th>Windows</th><th>macOS</th><th>Linux</th></tr></thead>
+                <tbody>
+                  <tr><td>App-data directory</td><td><code>%APPDATA%\IrisPick</code></td><td><code>~/Library/Application Support/IrisPick</code></td><td><code>$XDG_CONFIG_HOME/irispick</code> (default <code>~/.config/irispick</code>)</td></tr>
+                  <tr><td>Portable settings</td><td><code>settings.json</code></td><td><code>settings.json</code></td><td><code>settings.json</code></td></tr>
+                  <tr><td>HDR curve / presets</td><td><code>tonemap\*.json</code></td><td><code>tonemap/*.json</code></td><td><code>tonemap/*.json</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>Settings load in this order: built-in defaults → <code>settings.json</code> → <code>IRISPICK_*</code> environment variables (startup override) → CLI overrides (currently <code>--win-backend</code>). <code>settings.json</code> is a versioned <code>SettingsDocument { version, runtime, hotkeys, tone }</code>; malformed files and unknown values are ignored or logged.</p>
+
+            <h3 id="settings-window">Settings window</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Section</th><th>Pages</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>Interaction</strong></td><td>Hotkeys (global + overlay), Screenshot (color picker, magnifier, shortcut hint card), Annotations (per-tool defaults), Pin (opacity, text width)</td></tr>
+                  <tr><td><strong>Output</strong></td><td>Save (templates, formats, auto-save), HDR (curve, presets, preview scene)</td></tr>
+                  <tr><td><strong>System</strong></td><td>Advanced (language, launch at login, updates, backend, warm cache, element detection), Diagnostics (capabilities and permissions), Manage (JSON import/export, settings file)</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li>Changes are staged until <strong>Apply</strong>, which writes <code>settings.json</code> and the current <code>tonemap/app.json</code>, updates launch-at-login if changed, and applies to the overlay and future pins. Backend and global-hotkey changes take effect after restart.</li>
+              <li>Closing with unapplied changes asks whether to keep editing, discard or apply. The Manage page's <strong>Save to file</strong> writes the current form immediately without applying it to the running app.</li>
+              <li>Every page except Manage and Diagnostics has <strong>Restore Defaults</strong> with one-click undo before Apply. Inline validation rejects invalid templates, an empty color-format selection and duplicate shortcuts.</li>
+            </ul>
+
+            <h3 id="settings-updates">Update checks</h3>
+            <ul>
+              <li>The <strong>About</strong> window shows the update state inline on the version row: <strong>Check for updates</strong> by default, then checking, then <strong>New version available</strong> or <strong>Up to date</strong>. Successful results no longer expose another check action; a failed check remains clickable to retry.</li>
+              <li>When <strong>Settings → Advanced → Updates → Check for updates on startup</strong> is enabled (default), the resident app checks once after startup and reports a newer release through the OS notification (Windows tray balloon, macOS Notification Center, Linux D-Bus notification).</li>
+              <li>This is the only runtime network request. It queries the latest Release JSON at <code>api.github.com</code> with a standard <code>IrisPick/&lt;version&gt;</code> User-Agent and sends no screenshots, OCR text, clipboard content or telemetry.</li>
+            </ul>
+
+            <h3 id="settings-save">Save policy &amp; templates</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Setting</th><th>Env</th><th>Default</th><th>Notes</th></tr></thead>
+                <tbody>
+                  <tr><td><code>format</code></td><td><code>IRISPICK_SAVE_FORMAT</code></td><td><code>png</code></td><td><code>png</code> / <code>jpg</code> / <code>webp</code> / <code>bmp</code> / <code>gif</code></td></tr>
+                  <tr><td><code>quality</code></td><td><code>IRISPICK_SAVE_QUALITY</code></td><td><code>100</code></td><td>JPEG only, 0–100</td></tr>
+                  <tr><td><code>manual_template</code></td><td><code>IRISPICK_SAVE_NAME_TEMPLATE</code></td><td><code>IrisPick_$yyyy-MM-dd_HH-mm-ss$.png</code></td><td>Default file name in the manual save dialog</td></tr>
+                  <tr><td><code>quick_path</code></td><td><code>IRISPICK_SAVE_QUICK_PATH</code></td><td><code>%IRISPICK_PICTURES%/IrisPick_$yyyy-MM-dd_HH-mm-ss$.png</code></td><td>Full path template for quick save, no dialog</td></tr>
+                  <tr><td><code>on_conflict</code></td><td><code>IRISPICK_SAVE_ON_CONFLICT</code></td><td><code>suffix</code></td><td><code>suffix</code> (auto-number) or <code>overwrite</code></td></tr>
+                  <tr><td><code>after</code></td><td><code>IRISPICK_SAVE_AFTER</code></td><td><code>none</code></td><td>Copy file or path after saving: <code>file</code> / <code>path</code></td></tr>
+                  <tr><td><code>auto_save</code></td><td><code>IRISPICK_SAVE_AUTO</code></td><td>off</td><td>Keep an independent backup on copy, pin, save or OCR</td></tr>
+                  <tr><td><code>auto_path</code> / <code>auto_triggers</code> / <code>auto_cleanup_days</code></td><td><code>IRISPICK_SAVE_AUTO_*</code></td><td><code>%IRISPICK_PICTURES%/AutoSave/...</code> / <code>all</code> / off</td><td>Backup path, trigger subset (<code>copy,pin,save,ocr</code>) and 1–365 day cleanup</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li>Manual save opens a system dialog and offers every format; the chosen extension overrides the configured format for that file. Quick save writes the configured path directly. Auto save fires at most once per screenshot flow.</li>
+              <li><code>$...$</code> in templates is local time (use <code>$yyyyUtc-MMUtc-ddUtc_HHUtc-mmUtc-ssUtc$</code> for UTC); <code>%...%</code> variables include <code>%title%</code>, <code>%process%</code>, <code>%width%</code>, <code>%height%</code>, <code>%os%</code>, <code>%uuid%</code>, <code>%timestampMS%</code> and <code>%IRISPICK_PICTURES%</code>; <code>$$</code> / <code>%%</code> produce literals.</li>
+              <li>Modifiers: <code>%title#10%</code> truncates to 10 characters, <code>%process!%</code> drops the extension, and <code>%process!#12%</code> combines them. Illegal file-name characters become <code>-</code>.</li>
+              <li>Every template must end with the selected format extension (<code>.png</code> / <code>.jpg</code> / <code>.webp</code> / <code>.bmp</code> / <code>.gif</code>); changing format retargets literal template extensions automatically.</li>
+            </ul>
+
+            <h3 id="settings-env">Environment variables</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Variable</th><th>Default</th><th>Effect</th></tr></thead>
+                <tbody>
+                  <tr><td><code>IRISPICK_CONFIG_DIR</code></td><td>Platform app-data dir</td><td>Move settings and tonemap storage</td></tr>
+                  <tr><td><code>IRISPICK_LANGUAGE</code></td><td><code>system</code></td><td><code>system</code> / <code>en</code> / <code>zh-CN</code>; locale tags with region are accepted</td></tr>
+                  <tr><td><code>IRISPICK_CHECK_UPDATES_ON_STARTUP</code></td><td>on</td><td>Set false to skip the startup check; About can still check manually</td></tr>
+                  <tr><td><code>IRISPICK_COLOR_FORMATS</code></td><td><code>rgb,#hex</code></td><td>Comma-separated color formats and cycle order</td></tr>
+                  <tr><td><code>IRISPICK_COLOR_PICKER_ON_ALT</code></td><td>on</td><td>Hold Alt / Option to show the magnifier after a selection exists</td></tr>
+                  <tr><td><code>IRISPICK_WIN_BACKEND</code></td><td><code>auto</code></td><td><code>auto</code> / <code>d3d11</code> / <code>wgpu</code>; restart required</td></tr>
+                  <tr><td><code>IRISPICK_PARK_SECS</code> / <code>IRISPICK_WGPU_KEEP_GPU</code> / <code>IRISPICK_D3D11_KEEP_GPU</code></td><td><code>30</code> / on / on</td><td>Control the warm window and GPU device retention</td></tr>
+                  <tr><td><code>IRISPICK_ZERO_COPY</code></td><td>on</td><td>Prefer shared-texture capture instead of CPU readback</td></tr>
+                  <tr><td><code>IRISPICK_FORCE_SDR</code></td><td>unset</td><td>Force 8-bit SDR capture on an HDR display</td></tr>
+                  <tr><td><code>IRISPICK_OCR_MODEL_DIR</code> / <code>IRISPICK_OCR_THREADS</code> / <code>IRISPICK_OCR_IDLE_SECS</code></td><td>auto-discovered / half CPUs max 4 / <code>60</code></td><td>OCR model directory, thread count and idle unload time</td></tr>
+                  <tr><td><code>IRISPICK_SAVE_PATH</code></td><td>unset</td><td>Manual save writes directly to this path and skips the dialog</td></tr>
+                  <tr><td><code>IRISPICK_LINUX_CAPTURE</code></td><td><code>auto</code></td><td>Wayland capture backend: <code>auto</code> / <code>ext</code> / <code>wlr</code> / <code>portal</code></td></tr>
+                  <tr><td><code>IRISPICK_DISABLE_GLOBAL_SHORTCUTS</code></td><td>unset</td><td>Any value disables global shortcut registration</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>Boolean variables follow one truthy rule: <code>""</code>, <code>0</code>, <code>false</code>, <code>no</code> and <code>off</code> (case-insensitive) are false; any other value is true. See <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">settings.md</a> for the full performance, pin, annotation and hotkey variables.</p>
+          </section>
+
+          <section class="doc-section" id="linux">
+            <h2>Linux</h2>
+            <div class="doc-callout doc-callout--warn">
+              <strong>Linux support is still experimental</strong>
+              <p>Wayland / X11 capture, element detection, pins and desktop integration are still being refined. Automated and manual test coverage is limited, and behavior can vary between compositors and desktop environments. If you hit an issue or want to share compatibility feedback, please open an issue on <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/issues" target="_blank" rel="noopener">GitHub Issues</a> and include the output of <code>irispick --diagnostics-probe</code>.</p>
+            </div>
+            <p>IrisPick uses Wayland when <code>WAYLAND_DISPLAY</code> or <code>WAYLAND_SOCKET</code> is set, and native X11 when only <code>DISPLAY</code> is set. Both sessions use wgpu rendering and require a working Vulkan driver. Run <code>irispick</code> to start the resident app, then press <kbd>Alt+Shift+1</kbd> to capture.</p>
+
+            <h3 id="wm">Window manager support</h3>
+            <p>Check <strong>Settings → System → Diagnostics</strong> for the active session, compositor and capabilities. Capture paths are typical routes in automatic mode and depend on advertised protocols, drivers and negotiated frame formats.</p>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Session</th><th>Usual capture path</th><th>HDR capture</th><th>Vulkan zero-copy</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>GNOME Wayland</strong></td><td>ScreenCast / PipeWire, then Screenshot</td><td>Tagged 10-bit PQ on compatible outputs; capture works without the extension</td><td>Compatible PipeWire DMA-BUF</td></tr>
+                  <tr><td><strong>KDE Plasma Wayland</strong></td><td>ScreenCast / ScreenShot2</td><td>SDR only</td><td>PipeWire DMA-BUF, including non-linear layouts</td></tr>
+                  <tr><td><strong>Niri / Sway</strong></td><td>ext-image-copy-capture, wlr-screencopy or portal</td><td>Direct FP16 scRGB or PQ via portal</td><td>ext, wlr v3 or PipeWire DMA-BUF</td></tr>
+                  <tr><td><strong>Hyprland</strong></td><td>Usually wlr-screencopy; also ext or portal</td><td>Same as Niri / Sway</td><td>ext, wlr v3 or PipeWire DMA-BUF</td></tr>
+                  <tr><td><strong>Other Wayland</strong></td><td>Available direct protocols, then portal</td><td>Depends on protocol and frame format</td><td>Compatible direct or DMA-BUF</td></tr>
+                  <tr><td><strong>X11</strong></td><td>X server GetImage</td><td>SDR only</td><td>CPU upload</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Session</th><th>Pointer / display targeting</th><th>Automatic selection</th><th>Pin placement</th><th>Toggle always-on-top</th></tr></thead>
+                <tbody>
+                  <tr><td>GNOME + IrisPick extension</td><td>Display under pointer, global coordinates</td><td>Shell window list</td><td>Extension positions each pin</td><td>Yes</td></tr>
+                  <tr><td>GNOME without extension</td><td>First output or portal choice</td><td>Manual only</td><td>Desktop decides</td><td>No</td></tr>
+                  <tr><td>KDE Plasma</td><td>KWin script reads pointer coordinates</td><td>Frontmost window on current desktop / activity</td><td>KWin sets position and saves it</td><td>Yes</td></tr>
+                  <tr><td>Hyprland</td><td>Global pointer <code>j/cursorpos</code></td><td>Active workspace windows and layers</td><td>Float and move to coordinates</td><td>No</td></tr>
+                  <tr><td>Niri</td><td>Focused output only</td><td>Scrolling and floating windows (older releases floating only)</td><td>Float and move to output-local position</td><td>No</td></tr>
+                  <tr><td>Sway</td><td>Focused output only</td><td>Windows and split containers</td><td>Float, sticky and move to logical position</td><td>No</td></tr>
+                  <tr><td>X11</td><td>RandR and pointer query</td><td>EWMH stacking order, then QueryTree</td><td>Window manager handles position requests</td><td>Window manager decides</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3 id="linux-capture">Capture, color &amp; permissions</h3>
+            <ul>
+              <li>Automatic Wayland capture prefers direct protocols (<code>ext-image-copy-capture</code> / <code>wlr-screencopy</code>), then ScreenCast portal or KWin. Direct capture applies the output transform and discards XRGB padding; compatible DMA-BUFs import into Vulkan without a CPU copy, with one CPU fallback retry if import fails.</li>
+              <li>The ScreenCast portal may ask you to choose a display; check <strong>Remember this selection</strong> to reuse the grant. Layout changes or expired grants may require a new choice.</li>
+              <li>Wayland HDR needs <code>wp_color_manager_v1</code> output metadata and a compatible frame: direct capture requires an extended-linear output with sRGB primaries and an FP16 scRGB DMA-BUF; native PipeWire accepts 10-bit <code>xBGR_210LE</code> DMA-BUFs tagged PQ + BT.2020. <code>IRISPICK_FORCE_SDR=1</code> explicitly requests SDR.</li>
+              <li>Wayland global shortcuts use the <code>GlobalShortcuts</code> portal and require approval. GNOME may keep previous bindings, so IrisPick synchronizes its saved shortcuts before binding. If the portal is unavailable at login it retries; cancelling or denying stops registration until restart. X11 registers keys directly with the X server.</li>
+              <li>Control detection needs the target app to expose controls on the accessibility bus. On at-spi2-core 2.61+, IrisPick can activate toolkit accessibility for the first control query. Qt apps may need <code>QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1</code>; Chrome may need <code>--force-renderer-accessibility</code>.</li>
+              <li>The optional IrisPick Shell extension on GNOME Wayland supplies window geometry, pointer position, pin placement and native pin menus. Screenshots and manual selection work without it. Log out and back in when asked to load the extension.</li>
+              <li>Persistent clipboard support uses <code>ext-data-control-v1</code> or <code>wlr-data-control-unstable-v1</code>, falling back to XWayland or X11. Pure Wayland sessions without data-control can still save image files.</li>
+            </ul>
+
+            <h3 id="linux-install">Installation guide</h3>
+            <div class="doc-callout">
+              <strong>Prebuilt packages: download from GitHub Releases</strong>
+              <p>Download the <code>.deb</code>, <code>.rpm</code> or <code>.tar.gz</code> for your architecture (<code>x86_64</code> / <code>aarch64</code>) from <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>. Every release package bundles the PP-OCRv6 small models; install <code>.deb</code> / <code>.rpm</code> with your package manager, or extract <code>.tar.gz</code> and run <code>./install-linux.sh</code> for a user installation.</p>
+            </div>
+            <p>The options below cover NixOS, Arch source packages, Flatpak and local source builds. Runtime dependency lists live in <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/tree/main/packaging" target="_blank" rel="noopener">packaging/</a>.</p>
+            <div class="doc-cards">
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>NixOS / Home Manager</strong><code>flake.nix</code></div>
+                <p>Add IrisPick as a flake input and import <code>homeManagerModules.default</code>. The module provides <code>services.irispick</code>, desktop entry, icons, OCR models and the user systemd unit.</p>
               </div>
-              <pre><code>{ inputs, ... }:
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>Arch Linux</strong><code>PKGBUILD</code></div>
+                <p>Use the stable <code>packaging/aur/irispick</code> PKGBUILD or the VCS <code>packaging/aur/irispick-git</code> package to install the app, user service, desktop entry and icons.</p>
+              </div>
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>Flatpak</strong><span class="doc-badge doc-badge--warn">Local build</span></div>
+                <p>The manifest is <code>packaging/flatpak/io.github.irispick.IrisPick.yml</code> and is not yet published on Flathub. Build with <code>flatpak-builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.irispick.IrisPick.yml</code>.</p>
+              </div>
+              <div class="doc-card">
+                <div class="doc-card__head"><strong>Local source install</strong><code>scripts/install-linux.sh</code></div>
+                <p>Run <code>python3 scripts/fetch-ocr-models.py</code>, then <code>scripts/install-linux.sh</code> to build and install the binary, desktop entry, icons, licenses and models into XDG user directories.</p>
+              </div>
+            </div>
+            <div class="code-block">
+              <div class="code-block__head"><span class="code-block__lang">Home Manager</span><button type="button" class="code-copy" data-copy-code>Copy</button></div>
+              <pre><code>{# flake.nix
+  inputs.irispick.url = "github:ryans233/IrisPick";
+}
+
+# home.nix
 {
   imports = [ inputs.irispick.homeManagerModules.default ];
-
   services.irispick = {
     enable = true;
-    # Optional overrides:
-    # systemdTarget = "graphical-session.target";
     # extraArgs = [ ];
-    # environment = {
-    #   IRISPICK_LINUX_CAPTURE = "ext";
-    # };
+    # environment.IRISPICK_LINUX_CAPTURE = "ext";
   };
 }</code></pre>
             </div>
-
-            <div class="doc-table-wrap">
-              <table class="doc-table">
-                <thead>
-                  <tr>
-                    <th>Option</th>
-                    <th>Default</th>
-                    <th>Description</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><code>services.irispick.enable</code></td>
-                    <td><code>false</code></td>
-                    <td>Installs the package and enables the user <code>irispick.service</code>.</td>
-                  </tr>
-                  <tr>
-                    <td><code>services.irispick.package</code></td>
-                    <td><code>packages.&lt;system&gt;.irispick</code></td>
-                    <td>Package providing the binary, bundled models, <code>.desktop</code>, and icons.</td>
-                  </tr>
-                  <tr>
-                    <td><code>services.irispick.systemdTarget</code></td>
-                    <td><code>config.wayland.systemd.target</code> or <code>graphical-session.target</code></td>
-                    <td>Systemd user target that starts and stops the daemon.</td>
-                  </tr>
-                  <tr>
-                    <td><code>services.irispick.extraArgs</code></td>
-                    <td><code>[ ]</code></td>
-                    <td>Extra command-line flags appended to <code>ExecStart</code>.</td>
-                  </tr>
-                  <tr>
-                    <td><code>services.irispick.environment</code></td>
-                    <td><code>{ }</code></td>
-                    <td>Environment variables passed to the user service.</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <p><strong>NixOS without Home Manager:</strong> add <code>inputs.irispick.packages.${pkgs.stdenv.hostPlatform.system}.default</code> to <code>environment.systemPackages</code> and <code>systemd.packages</code>, then run <code>systemctl --user enable --now irispick.service</code>. The Nix derivation patches ELF <code>DT_RUNPATH</code> directly, so no <code>LD_LIBRARY_PATH</code> wrapper is needed.</p>
-            <p><code>irispick.service</code> runs <code>irispick --daemon</code>, which exits quietly with status <code>0</code> if another instance already holds the lock so it does not pop an overlay at login alongside XDG Autostart (which sets <code>X-systemd-skip=true</code>). When <code>irispick.service</code> is installed, the Settings "Launch at login" toggle coordinates directly with <code>systemctl --user</code>.</p>
-
-            <h3 id="install-arch">Arch Linux (AUR / <code>makepkg</code>)</h3>
-            <p>A VCS <code>PKGBUILD</code> (<code>irispick-git</code>, <code>x86_64</code> and <code>aarch64</code>) lives at <code>packaging/aur/PKGBUILD</code>.</p>
-            <ul>
-              <li><strong>Runtime dependencies (<code>depends</code>):</strong> <code>gcc-libs</code>, <code>glibc</code>, <code>wayland</code>, <code>libxkbcommon</code>, <code>vulkan-icd-loader</code>, <code>libglvnd</code>, <code>libx11</code>, <code>libxcursor</code>, <code>libxi</code>, <code>libxrandr</code>, <code>fontconfig</code>, <code>hicolor-icon-theme</code></li>
-              <li><strong>Build dependencies (<code>makedepends</code>):</strong> <code>git</code>, <code>cargo</code>, <code>python</code></li>
-              <li><strong>Optional dependencies (<code>optdepends</code>):</strong> <code>xdg-desktop-portal</code> (portal capture and global shortcuts), <code>gst-plugin-pipewire</code> / <code>gst-plugins-base</code> / <code>gst-plugins-good</code> (PipeWire ScreenCast fallback), <code>noto-fonts-cjk</code> (CJK font rendering)</li>
-            </ul>
             <div class="code-block">
-              <div class="code-block__head">
-                <span class="code-block__lang">sh</span>
-                <button type="button" class="code-copy" data-copy-code>Copy</button>
-              </div>
-              <pre><code>git clone https://github.com/ryans233/IrisPick.git
-cd IrisPick/packaging/aur
+              <div class="code-block__head"><span class="code-block__lang">Arch Linux</span><button type="button" class="code-copy" data-copy-code>Copy</button></div>
+              <pre><code>cd packaging/aur/irispick
 makepkg -si
 systemctl --user enable --now irispick.service</code></pre>
             </div>
-            <p>The <code>PKGBUILD</code> pins the PP-OCRv6 ONNX models and prebuilt <code>ort-sys</code> static archives (<code>x86_64</code> / <code>aarch64</code>) in <code>source=()</code> with SHA-256 checksums. <code>source=()</code> and <code>prepare()</code> (<code>cargo fetch --locked</code>) fetch sources and Cargo dependencies; <code>build()</code> and <code>check()</code> then run offline with <code>cargo --frozen</code> and <code>ORT_CACHE_DIR</code> (without exporting <code>CARGO_NET_OFFLINE=true</code>, which would make <code>ort-sys</code> skip linking). It installs the release binary, <code>/usr/lib/systemd/user/irispick.service</code> (<code>ExecStart=... --daemon</code>), <code>.desktop</code> entry, icons, models, and licenses under <code>/usr</code>.</p>
-          </section>
+            <p>To enable the user service at login, run <code>systemctl --user daemon-reload &amp;&amp; systemctl --user enable --now irispick.service</code>. Standalone window managers may need to import session variables such as <code>WAYLAND_DISPLAY</code>, <code>WAYLAND_SOCKET</code> (the unit clears it), <code>DISPLAY</code>, <code>NIRI_SOCKET</code> and <code>HYPRLAND_INSTANCE_SIGNATURE</code> into the systemd user environment.</p>
 
-          <!-- Usage -->
-          <section class="doc-section" id="usage">
-            <h2>Usage, daemon IPC &amp; keybindings</h2>
-            <p>When <code>irispick.service</code> is running, IrisPick holds a single-instance lock at <code>$XDG_RUNTIME_DIR/irispick.lock</code> and listens on <code>$XDG_RUNTIME_DIR/irispick.sock</code>. On Wayland, <code>supports_window_parking()</code> is <code>false</code>, so the overlay window closes immediately; <code>park_secs</code> (default 30 seconds; set to <code>0</code> to release immediately) keeps warm GPU state and the capture worker alive between screenshots (hidden window parking applies to Windows and macOS). On standalone compositors, run <code>dbus-update-activation-environment --systemd --all</code> from your startup config so the user systemd unit inherits session variables.</p>
-
-            <h3 id="usage-ipc">Daemon &amp; Unix socket IPC commands</h3>
-            <p>Running <code>irispick</code> wakes the existing daemon with <code>screenshot</code>; you can also send commands directly with <code>nc -U</code>:</p>
+            <h3 id="linux-ipc">Daemon &amp; IPC</h3>
+            <p>The resident app accepts commands over a Unix socket; run <code>irispick --ipc-path</code> to print the socket path for the current display session. Scripts using the old shared <code>irispick.sock</code> path must switch to this output. Send one UTF-8 line per connection up to 4 MiB including the newline; the reply <code>ok</code> means the daemon accepted the action.</p>
             <div class="code-block">
-              <div class="code-block__head">
-                <span class="code-block__lang">sh</span>
-                <button type="button" class="code-copy" data-copy-code>Copy</button>
-              </div>
-              <pre><code>printf 'screenshot\n' | nc -U "$XDG_RUNTIME_DIR/irispick.sock"</code></pre>
+              <div class="code-block__head"><span class="code-block__lang">Shell</span><button type="button" class="code-copy" data-copy-code>Copy</button></div>
+              <pre><code>irispick
+irispick --settings
+irispick --about
+irispick --pin-clipboard
+irispick --pin-text 'Review this selection'
+irispick --pin-file ./first.png --pin-file ./second.png
+printf 'settings\n' | nc -N -U "$(irispick --ipc-path)"</code></pre>
             </div>
             <div class="doc-table-wrap">
               <table class="doc-table">
-                <thead>
-                  <tr>
-                    <th>Command</th>
-                    <th>Aliases</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
+                <thead><tr><th>Command</th><th>Action</th></tr></thead>
                 <tbody>
-                  <tr>
-                    <td><code>screenshot</code></td>
-                    <td>Running <code>irispick</code></td>
-                    <td>Capture the active/cursor monitor and open the overlay</td>
-                  </tr>
-                  <tr>
-                    <td><code>pin-clipboard</code></td>
-                    <td><code>pin_clipboard</code> / <code>pin</code></td>
-                    <td>Turn clipboard image or text into a floating pin</td>
-                  </tr>
-                  <tr>
-                    <td><code>restore-pin</code></td>
-                    <td><code>restore_pin</code> / <code>restore</code></td>
-                    <td>Restore the most recently closed pin</td>
-                  </tr>
-                  <tr>
-                    <td><code>toggle-pins</code></td>
-                    <td><code>toggle_pins</code></td>
-                    <td>Hide or show all active pins</td>
-                  </tr>
-                  <tr>
-                    <td><code>settings</code></td>
-                    <td>—</td>
-                    <td>Open the settings window</td>
-                  </tr>
-                  <tr>
-                    <td><code>about</code></td>
-                    <td>—</td>
-                    <td>Open the about window</td>
-                  </tr>
-                  <tr>
-                    <td><code>quit</code></td>
-                    <td>—</td>
-                    <td>Stop the resident daemon</td>
-                  </tr>
+                  <tr><td><code>screenshot</code></td><td>Start a capture</td></tr>
+                  <tr><td><code>diagnostics</code></td><td>Return observed resident capabilities as a JSON array</td></tr>
+                  <tr><td><code>pin-clipboard</code> / <code>tray-pin-clipboard</code></td><td>Pin clipboard content at the cursor / monitor center</td></tr>
+                  <tr><td><code>restore-pin</code> / <code>toggle-pins</code></td><td>Restore the last closed pin / hide or show all pins</td></tr>
+                  <tr><td><code>settings</code> / <code>about</code> / <code>quit</code></td><td>Open a window or stop the daemon</td></tr>
+                  <tr><td><code>pin-text "Line 1\nLine 2"</code></td><td>Pin text encoded as a JSON string</td></tr>
+                  <tr><td><code>pin-files [[47,116,109,112,47,97,46,112,110,103]]</code></td><td>Pin absolute paths encoded as byte arrays (supports non-UTF-8 file names)</td></tr>
                 </tbody>
               </table>
             </div>
 
-            <h3 id="usage-binds">WM keybinding snippets</h3>
+            <h3 id="linux-binds">WM keybinding examples</h3>
+            <p>Start the resident app at login before using these bindings. If the compositor already owns these combinations, set <code>IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1</code> in the daemon environment.</p>
             <div class="doc-cards">
               <div class="doc-card">
                 <div class="doc-card__head"><strong>Niri</strong><code>~/.config/niri/config.kdl</code></div>
                 <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">kdl</span>
-                    <button type="button" class="code-copy" data-copy-code>Copy</button>
-                  </div>
+                  <div class="code-block__head"><span class="code-block__lang">KDL</span><button type="button" class="code-copy" data-copy-code>Copy</button></div>
                   <pre><code>binds {
     Alt+Shift+1 { spawn "irispick"; }
-    Alt+Shift+2 { spawn "sh" "-c" "printf 'pin-clipboard\n' | nc -U \"$XDG_RUNTIME_DIR/irispick.sock\""; }
-    Alt+Shift+3 { spawn "sh" "-c" "printf 'restore-pin\n' | nc -U \"$XDG_RUNTIME_DIR/irispick.sock\""; }
+    Alt+Shift+2 { spawn "sh" "-c" "printf 'pin-clipboard\n' | nc -N -U \"$(irispick --ipc-path)\""; }
+    Alt+Shift+3 { spawn "sh" "-c" "printf 'restore-pin\n' | nc -N -U \"$(irispick --ipc-path)\""; }
 }</code></pre>
                 </div>
               </div>
-
               <div class="doc-card">
                 <div class="doc-card__head"><strong>Hyprland</strong><code>~/.config/hypr/hyprland.conf</code></div>
                 <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">ini</span>
-                    <button type="button" class="code-copy" data-copy-code>Copy</button>
-                  </div>
+                  <div class="code-block__head"><span class="code-block__lang">Conf</span><button type="button" class="code-copy" data-copy-code>Copy</button></div>
                   <pre><code>bind = ALT SHIFT, 1, exec, irispick
-bind = ALT SHIFT, 2, exec, sh -c 'printf "pin-clipboard\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
-bind = ALT SHIFT, 3, exec, sh -c 'printf "restore-pin\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'</code></pre>
+bind = ALT SHIFT, 2, exec, sh -c 'printf "pin-clipboard\n" | nc -N -U "$(irispick --ipc-path)"'
+bind = ALT SHIFT, 3, exec, sh -c 'printf "restore-pin\n" | nc -N -U "$(irispick --ipc-path)"'</code></pre>
                 </div>
               </div>
-
               <div class="doc-card">
                 <div class="doc-card__head"><strong>Sway</strong><code>~/.config/sway/config</code></div>
                 <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">sway</span>
-                    <button type="button" class="code-copy" data-copy-code>Copy</button>
-                  </div>
+                  <div class="code-block__head"><span class="code-block__lang">Config</span><button type="button" class="code-copy" data-copy-code>Copy</button></div>
                   <pre><code>bindsym Mod1+Shift+1 exec irispick
-bindsym Mod1+Shift+2 exec sh -c 'printf "pin-clipboard\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'
-bindsym Mod1+Shift+3 exec sh -c 'printf "restore-pin\n" | nc -U "$XDG_RUNTIME_DIR/irispick.sock"'</code></pre>
+bindsym Mod1+Shift+2 exec sh -c 'printf "pin-clipboard\n" | nc -N -U "$(irispick --ipc-path)"'
+bindsym Mod1+Shift+3 exec sh -c 'printf "restore-pin\n" | nc -N -U "$(irispick --ipc-path)"'</code></pre>
                 </div>
               </div>
-
               <div class="doc-card">
-                <div class="doc-card__head"><strong>KDE Plasma (KWin)</strong><code>GlobalShortcuts</code></div>
-                <p>With <code>io.github.irispick.IrisPick.desktop</code> installed, IrisPick registers with <code>org.freedesktop.portal.GlobalShortcuts</code> automatically, and KDE Custom Shortcuts running <code>irispick</code> also work out of the box.</p>
-                <p>The packaged <code>.desktop</code> file declares <code>X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2</code> so KWin allows direct capture without prompting every time.</p>
+                <div class="doc-card__head"><strong>KDE Plasma (KWin)</strong><span class="doc-badge doc-badge--ok">Portal</span></div>
+                <p>With the packaged <code>io.github.irispick.IrisPick.desktop</code> installed, IrisPick registers automatically with <code>org.freedesktop.portal.GlobalShortcuts</code>; KDE Custom Shortcuts can also point at <code>irispick</code>. CPU SDR direct capture requires <code>X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2</code> in the desktop entry.</p>
               </div>
-            </div>
-
-            <h3 id="usage-keys">Overlay &amp; pin hotkey quick reference</h3>
-            <div class="doc-table-wrap">
-              <table class="doc-table">
-                <thead>
-                  <tr>
-                    <th>Shortcut</th>
-                    <th>Action</th>
-                    <th>Shortcut</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td>
-                    <td>Toggle element detection / window-only mode (no selection)</td>
-                    <td><kbd>1</kbd>–<kbd>8</kbd></td>
-                    <td>Select &amp; annotation tools (press again to cycle group)</td>
-                  </tr>
-                  <tr>
-                    <td><kbd>O</kbd></td>
-                    <td>Start / exit local OCR</td>
-                    <td><kbd>H</kbd></td>
-                    <td>Toggle live HDR → SDR curve panel</td>
-                  </tr>
-                  <tr>
-                    <td><kbd>T</kbd></td>
-                    <td>Pin selection (or toggle always-on-top inside a pin)</td>
-                    <td><kbd>P</kbd> / <kbd>L</kbd></td>
-                    <td>Mouse passthrough / lock pin position</td>
-                  </tr>
-                  <tr>
-                    <td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+S</kbd></td>
-                    <td>Copy / save and exit</td>
-                    <td><kbd>Ctrl+Shift+S</kbd> / <kbd>Esc</kbd></td>
-                    <td>Quick save / cancel or return to tray</td>
-                  </tr>
-                </tbody>
-              </table>
             </div>
           </section>
 
-          <!-- Debug Strategies -->
-          <section class="doc-section" id="debug">
-            <h2>Linux debugging strategies</h2>
-            <p>Wayland issues usually sit in one link of the chain: <em>session env vars → compositor protocols → DMA-BUF import → window rules/permissions</em>. Isolate the failing layer in three steps:</p>
-
-            <div class="debug-steps">
-              <div class="debug-step">
-                <span class="debug-step__num">01</span>
-                <strong>Inspect detection</strong>
-                <p>Open <strong>Settings → Advanced</strong> or run <code>irispick --wm-probe</code> to verify the session protocol, detected WM, detection source, and all 9 capability states.</p>
-              </div>
-              <div class="debug-step">
-                <span class="debug-step__num">02</span>
-                <strong>Run layered probes</strong>
-                <p>Execute capture, zero-copy, HDR, and element probes to tell whether a bug lives in compositor protocols, Vulkan DMA-BUF import, or UI logic.</p>
-              </div>
-              <div class="debug-step">
-                <span class="debug-step__num">03</span>
-                <strong>Bisect with env vars</strong>
-                <p>Override with <code>IRISPICK_LINUX_CAPTURE=ext|wlr|portal</code>, <code>IRISPICK_FORCE_SDR=1</code>, and <code>RUST_LOG=debug</code> to narrow down the exact path.</p>
-              </div>
-            </div>
-
-            <h3 id="debug-ui">Strategy 1: Settings diagnostics card</h3>
-            <p>Open <strong>Settings → Advanced</strong> to inspect a snapshot captured when Settings opened, showing <code>session_protocol</code>, <code>compositor</code>, <code>detection_source</code>, and status badges for all 9 capabilities (not live-polling):</p>
+          <section class="doc-section" id="building">
+            <h2>Building &amp; packaging</h2>
+            <p>See <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">building.md</a> for full details.</p>
+            <h3 id="building-reqs">Requirements</h3>
             <ul>
-              <li><span class="doc-badge doc-badge--ok">Enabled</span> (Chinese UI <code>已启用</code>, CLI <code>[active]</code>): native protocol or WM-specific enhancement is active.</li>
-              <li><span class="doc-badge doc-badge--warn">Fallback</span> (Chinese UI <code>降级回退</code>, CLI <code>[fallback]</code>): running through a portable fallback path (e.g. portal capture, CPU upload, focused-monitor only, or Unix socket IPC only).</li>
-              <li><span class="doc-badge doc-badge--muted">Unavailable</span> (Chinese UI <code>未启用</code>, CLI <code>[unavailable]</code>): protocol not advertised by the compositor, no Wayland connection, or feature disabled at build time (e.g. without <code>wgpu-backend</code>).</li>
+              <li>Rust <strong>1.92+</strong> (the workspace uses edition 2024; <code>rust-toolchain.toml</code> selects stable).</li>
+              <li>Windows 10/11 to build the Windows backend; macOS 26+ to build the macOS backend.</li>
+              <li>Linux builds need <code>libpipewire-0.3</code> development headers and <code>libclang</code> (Debian/Ubuntu: <code>libpipewire-0.3-dev</code> + <code>libclang-dev</code>; Fedora: <code>pipewire-devel</code> + <code>clang</code>; Arch: <code>pipewire</code> + <code>clang</code>).</li>
+              <li>Install <code>zenity</code> for GNOME setup and long-text pin confirmations; native Linux packages declare it as a runtime dependency.</li>
             </ul>
-            <p>The bottom action row provides <strong>Refresh detection</strong> (re-sample) and <strong>Copy debug info</strong> (plain-text report) for bug reports.</p>
-
-            <h3 id="debug-probes">Strategy 2: Layered CLI probes</h3>
+            <h3 id="building-build">Fetch models, build and test</h3>
             <div class="code-block">
-              <div class="code-block__head">
-                <span class="code-block__lang">sh</span>
-                <button type="button" class="code-copy" data-copy-code>Copy</button>
-              </div>
-              <pre><code># 1. Print detected compositor, source, and all 9 capability statuses
-irispick --wm-probe
+              <div class="code-block__head"><span class="code-block__lang">Shell</span><button type="button" class="code-copy" data-copy-code>Copy</button></div>
+              <pre><code>python scripts/fetch-ocr-models.py
+python scripts/fetch-ocr-models.py --check
 
-# 2. Capture 3 frames via CPU readback (format, stride, center pixel, tone curve)
+cargo build --workspace
+cargo test --workspace
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings</code></pre>
+            </div>
+            <p>Model files are not committed to Git. The fetch script validates byte counts and SHA-256 entries from <code>crates/iris-ocr/models.lock.json</code> and writes to <code>target/ocr-models/ppocrv6-small</code> for development. The OCR integration test needs models: <code>cargo test -p iris-ocr --test service -- --ignored --nocapture</code>.</p>
+
+            <h3>Release packages</h3>
+            <div class="doc-table-wrap">
+              <table class="doc-table">
+                <thead><tr><th>Platform</th><th>Artifact / command</th><th>Notes</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>Windows</strong></td><td><code>cargo build --release -p irispick --no-default-features</code></td><td>D3D11-only release configuration bundles <code>ocr/ppocrv6-small</code>, licenses and icons. The default <code>wgpu-backend</code> feature keeps wgpu and its probes.</td></tr>
+                  <tr><td><strong>macOS</strong></td><td><code>scripts/bundle-macos.sh</code> or <code>scripts/rebuild-macos.sh</code></td><td>Builds <code>IrisPick.app</code>, signing with the first valid keychain identity by default to keep TCC grants stable; set <code>CODESIGN_IDENTITY=-</code> for ad-hoc signing. The bundle includes OCR models and licenses.</td></tr>
+                  <tr><td><strong>Linux</strong></td><td><code>scripts/package-linux.sh v1.0.0</code></td><td>Produces x86_64 / aarch64 <code>.tar.gz</code>, <code>.deb</code> and <code>.rpm</code>; <code>scripts/test-linux-packages.sh</code> and <code>test-linux-install.sh</code> validate packages and installs.</td></tr>
+                  <tr><td><strong>Flatpak</strong></td><td><code>scripts/test-flatpak.sh</code></td><td>Builds and smoke-tests <code>packaging/flatpak/io.github.irispick.IrisPick.yml</code> with <code>cargo-sources.json</code>.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="doc-callout doc-callout--warn">
+              <strong>macOS permissions and stale grants</strong>
+              <p>Screen Recording and Accessibility grants are tied to the app's code signature. If an older ad-hoc-signed build left a stale grant, run <code>tccutil reset ScreenCapture com.ryans233.irispick</code>, then relaunch and allow access again. Do not run the raw <code>target/debug/irispick</code> binary for menu-bar integration checks; it lacks bundle metadata and resources.</p>
+            </div>
+          </section>
+
+          <section class="doc-section" id="debug">
+            <h2>Diagnostics &amp; troubleshooting</h2>
+            <p>See <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/diagnostics.md" target="_blank" rel="noopener">diagnostics.md</a> for the full probe list and output interpretation, and <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/linux-verification.md" target="_blank" rel="noopener">linux-verification.md</a> for the Linux verification matrix.</p>
+
+            <h3 id="debug-panel">Diagnostics panel</h3>
+            <p>Open <strong>Settings → System → Diagnostics</strong> to refresh and copy a report for bug reports. It includes version, platform and session summary plus capability states for screen capture, HDR, zero-copy, element detection, hotkeys, tray, launch at login, IPC and permissions.</p>
+            <ul>
+              <li><span class="doc-badge doc-badge--ok">Enabled</span> / CLI <code>[active]</code>: native protocol or enhancement path is active.</li>
+              <li><span class="doc-badge doc-badge--warn">Fallback</span> / CLI <code>[fallback]</code>: using a portable fallback path such as portal capture, CPU upload or focused-output-only limits.</li>
+              <li><span class="doc-badge doc-badge--muted">Unavailable</span> / CLI <code>[unavailable]</code>: the compositor does not advertise the protocol, there is no Wayland connection, or the build lacks the feature.</li>
+              <li>On macOS with missing Accessibility access, the Diagnostics page shows a numbered permission guide and an <strong>Open Permission Settings</strong> button; on macOS 27.3+ add <code>/Applications/IrisPick.app</code> with <code>+</code> and choose <strong>Override System Protections</strong>.</li>
+            </ul>
+
+            <h3 id="debug-cli">CLI probes</h3>
+            <p>All probes are self-contained entry points that exit without opening the resident app; on Linux <code>--about</code> and <code>--settings</code> forward to a running resident instance when present.</p>
+            <div class="code-block">
+              <div class="code-block__head"><span class="code-block__lang">Shell</span><button type="button" class="code-copy" data-copy-code>Copy</button></div>
+              <pre><code># Platform, session, compositor and active capabilities
+irispick --diagnostics-probe
+
+# Capture the cursor display and print format, stride, center pixel and curve
+irispick --capture-probe
 irispick --capture-probe --repeat 3
 
-# 3. Test DMA-BUF shared-texture import into wgpu (black/corrupted frames)
+# Shared-texture zero-copy import check (Screen Recording on macOS)
 irispick --zero-copy-probe
 
-# 4. Inspect Vulkan adapters, surface formats, and wp-color-management-v1 metadata
-irispick --hdr-probe
-
-# 5. Query window/element detection rect under the cursor
+# Detect the window or control under the cursor / explicit physical pixel
 irispick --ui-element-probe
+irispick --ui-element-probe --at-x 600 --at-y 401
+IRISPICK_LINUX_ATSPI=1 irispick --ui-element-probe
 
-# 6. Open a synthetic demo overlay without touching screen capture
-irispick --overlay --synthetic-frame --demo</code></pre>
+# Effective tone-map settings and app.json
+irispick --tonemap
+irispick --save-tonemap
+
+# Force SDR / OCR probe
+IRISPICK_FORCE_SDR=1 irispick --capture-probe --repeat 3
+irispick --ocr-probe --ocr-file PATH --ocr-json
+
+# PNG header / chunk facts (bit depth, cICP, sRGB, pHYs)
+irispick --inspect PATH</code></pre>
             </div>
-
-            <h3 id="debug-env">Strategy 3: Environment variable overrides</h3>
-            <div class="doc-table-wrap">
-              <table class="doc-table">
-                <thead>
-                  <tr>
-                    <th>Variable</th>
-                    <th>Values</th>
-                    <th>Debugging use</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><code>IRISPICK_LINUX_CAPTURE</code></td>
-                    <td><code>auto</code> (default) / <code>ext</code> / <code>wlr</code> / <code>portal</code></td>
-                    <td>Pin one capture backend to compare <code>ext-image-copy-capture</code>, <code>wlr-screencopy</code>, and Portal behavior.</td>
-                  </tr>
-                  <tr>
-                    <td><code>IRISPICK_FORCE_SDR</code></td>
-                    <td><code>1</code></td>
-                    <td>Force the 8-bit SDR path to isolate HDR metadata or tone-mapping issues.</td>
-                  </tr>
-                  <tr>
-                    <td><code>IRISPICK_DISABLE_GLOBAL_SHORTCUTS</code></td>
-                    <td>any value (including empty; checked by presence)</td>
-                    <td>Skip binding <code>org.freedesktop.portal.GlobalShortcuts</code> when debugging portal hangs or prompts.</td>
-                  </tr>
-                  <tr>
-                    <td><code>RUST_LOG</code></td>
-                    <td><code>info</code> / <code>debug</code></td>
-                    <td>Print lifecycle logs, <code>screenshot end-to-end</code> timings, WM detection details, and IPC events.</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <h3 id="debug-playbook">Strategy 4: Common troubleshooting playbook</h3>
-            <div class="faq">
-              <details open>
-                <summary>1. <code>irispick.service</code> fails to start or reports <code>Unknown</code> WM</summary>
-                <p>The user systemd unit may be missing <code>WAYLAND_DISPLAY</code>, <code>NIRI_SOCKET</code>, <code>HYPRLAND_INSTANCE_SIGNATURE</code>, or <code>SWAYSOCK</code>. Inspect the service log and exported environment:</p>
-                <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">sh</span>
-                    <button type="button" class="code-copy" data-copy-code>Copy</button>
-                  </div>
-                  <pre><code>systemctl --user status irispick.service
-journalctl --user -u irispick.service -e
-systemctl --user show-environment | grep -E 'WAYLAND_DISPLAY|XDG_CURRENT_DESKTOP|NIRI_SOCKET|HYPRLAND|SWAYSOCK'</code></pre>
-                </div>
-                <p>If variables are missing, run <code>dbus-update-activation-environment --systemd --all</code> from your compositor startup config and restart <code>irispick.service</code>.</p>
-              </details>
-
-              <details>
-                <summary>2. Black/garbled screenshots or DMA-BUF import failures</summary>
-                <p>Compare <code>irispick --zero-copy-probe</code> against <code>irispick --capture-probe</code>. When only zero-copy fails while CPU readback succeeds, the driver likely hit a DMA-BUF modifier or Vulkan extension mismatch. Disable zero-copy in Settings, or test <code>IRISPICK_LINUX_CAPTURE=wlr</code> / <code>portal</code> to isolate the backend:</p>
-                <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">sh</span>
-                    <button type="button" class="code-copy" data-copy-code>Copy</button>
-                  </div>
-                  <pre><code>RUST_LOG=debug IRISPICK_LINUX_CAPTURE=wlr irispick --capture-probe
-RUST_LOG=debug IRISPICK_LINUX_CAPTURE=portal irispick --capture-probe</code></pre>
-                </div>
-              </details>
-
-              <details>
-                <summary>3. KDE Plasma (KWin) prompts for Portal permission on every screenshot</summary>
-                <p>Check <strong>Global shortcuts &amp; IPC</strong> in <code>irispick --wm-probe</code> to verify that <code>.desktop installed</code> is reported. KWin's <code>org.kde.KWin.ScreenShot2</code> requires <code>io.github.irispick.IrisPick.desktop</code> (containing <code>X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2</code>) under an XDG <code>applications</code> directory. Running a raw binary without installing the desktop entry falls back to Portal. For Portal fallback, ensure <code>xdg-desktop-portal-kde</code> and <code>gst-plugin-pipewire</code> are installed.</p>
-              </details>
-
-              <details>
-                <summary>4. Hotkey does not wake the overlay, or pin windows get tiled</summary>
-                <p>Verify that the Unix socket accepts commands and that <strong>Pin auto-float &amp; placement</strong> prints <code>[active]</code> in <code>irispick --wm-probe</code>:</p>
-                <div class="code-block">
-                  <div class="code-block__head">
-                    <span class="code-block__lang">sh</span>
-                    <button type="button" class="code-copy" data-copy-code>Copy</button>
-                  </div>
-                  <pre><code>ls -l "$XDG_RUNTIME_DIR"/irispick.{lock,sock}
-printf 'screenshot\n' | nc -U "$XDG_RUNTIME_DIR/irispick.sock"
-# Trigger a pin from the running daemon (uses current clipboard contents)
-printf 'pin-clipboard\n' | nc -U "$XDG_RUNTIME_DIR/irispick.sock"
-# Standalone pin probe (skips single-instance lock/tray; stop irispick.service first to test full daemon startup)
-irispick --pin-text "pin debug" --pin-auto-exit 3</code></pre>
-                </div>
-                <p>On compositors without built-in enhancements, add floating, borderless, and sticky window rules for <code>app_id</code> <code>io.github.irispick.IrisPick.pin</code>.</p>
-              </details>
-
-              <details>
-                <summary>5. Clipboard contents disappear after closing the overlay</summary>
-                <p>Check <strong>Persistent clipboard</strong> in <code>irispick --wm-probe</code>. When <code>ext-data-control-v1</code> or <code>wlr-data-control-unstable-v1</code> is advertised, <code>wl-clipboard-rs</code> keeps offers alive. On fallback (<code>arboard seat clipboard</code>), keep <code>irispick.service</code> running so the selection owner stays alive after copying.</p>
-              </details>
-            </div>
+            <p>Set <code>RUST_LOG=info</code> for lifecycle logs; the resident logs <code>screenshot end-to-end: X ms</code> at the first presented overlay frame, covering dispatch, capture, GPU initialization and upload. Windows builds with both backends can compare D3D11 and wgpu output with <code>--renderer-diff</code> and <code>--annotation-probe</code>.</p>
           </section>
 
-          <!-- Repo Docs -->
+          <section class="doc-section" id="faq">
+            <h2>FAQ</h2>
+            <div class="faq">
+              <details open>
+                <summary>Is IrisPick free? Does it upload my screenshots or text?</summary>
+                <p>Yes, IrisPick is free and open source under the MIT License. Capture, annotation, OCR, QR decoding and export all run on-device with no account, telemetry or upload. The only runtime network request is the GitHub Release update check, which fetches public release metadata only; fetching OCR models during source builds is a build-time network step.</p>
+              </details>
+              <details>
+                <summary>Where are OCR models stored, and why does OCR fail?</summary>
+                <p>Release packages include PP-OCRv6 small under <code>ocr/ppocrv6-small</code> (or Linux <code>&lt;prefix&gt;/share/irispick/ocr/ppocrv6-small</code>, macOS <code>IrisPick.app/Contents/Resources/ocr/ppocrv6-small</code>). Source builds run <code>python scripts/fetch-ocr-models.py</code>, or set <code>IRISPICK_OCR_MODEL_DIR</code> to a directory containing <code>det.onnx</code>, <code>rec.onnx</code> and <code>dict.txt</code>.</p>
+              </details>
+              <details>
+                <summary>Why is the first screenshot slower?</summary>
+                <p>The first capture pays for device and pipeline creation plus capture-session startup. After closing the overlay, resources stay warm for 30 seconds (<code>park_secs</code>) and the GPU device can be retained for up to five minutes. To trade speed for lower memory, set <code>park_secs</code> to 0 and disable <code>d3d11_keep_gpu</code> / <code>wgpu_keep_gpu</code>; the next screenshot recreates what was released.</p>
+              </details>
+              <details>
+                <summary>Why are HDR screenshots saved as sRGB? Why is the HDR curve missing?</summary>
+                <p>HDR is used during capture and compositing; overlay, annotations, clipboard and exports are 8-bit sRGB so they display consistently elsewhere. Defaults leave SDR content unchanged; press <kbd>H</kbd> or open Settings → HDR to tune the curve. If the desktop shares an SDR image with screenshot apps, Diagnostics <strong>Last capture</strong> shows <code>Bgra8Srgb (SDR)</code> and the toolbar hides the curve and exposure shortcuts. Compare <strong>Display mode</strong> with <strong>Last capture</strong> to confirm.</p>
+              </details>
+              <details>
+                <summary>Which renderer does IrisPick use? How do I switch?</summary>
+                <p>Linux uses wgpu / Vulkan, macOS uses wgpu / Metal, and Windows release builds use D3D11; Windows builds with wgpu support can select <code>--win-backend wgpu</code> for wgpu / DX12. Precedence is <code>--win-backend</code> → <code>IRISPICK_WIN_BACKEND</code> → Settings → Advanced → Backend. Restart after changing it.</p>
+              </details>
+              <details>
+                <summary>macOS asks for permissions or cannot capture. What should I do?</summary>
+                <p>Screen Recording is required for capture and Accessibility for window / control detection; both bind to the app signature, so updates may require re-granting. If a toggle looks enabled but capture still fails, run <code>tccutil reset ScreenCapture com.ryans233.irispick</code>, relaunch and allow access again.</p>
+              </details>
+              <details>
+                <summary>Why did the window or UI element preview not appear?</summary>
+                <p>On macOS grant Accessibility. On Windows detection uses <code>EnumWindows</code>, DWM bounds and MSAA by default; optional UIA refinement is <code>IRISPICK_WIN_UIA=1</code>. On Linux check Settings → Advanced → Element Detection; GNOME Wayland needs the IrisPick Shell extension and X11 reads the X server window list. <kbd>Tab</kbd> toggles detection; <kbd>Shift+Tab</kbd> switches window-only / controls mode.</p>
+              </details>
+              <details>
+                <summary>A global hotkey does nothing.</summary>
+                <p>Another app may own the combination. Change it in <strong>Settings → Hotkeys</strong>, apply and restart; invalid or conflicting bindings are rejected. On Linux X11 registers shortcuts with the X server, while Wayland requires portal approval or the compositor keybinding examples above.</p>
+              </details>
+              <details>
+                <summary>How do I reset settings or exit mouse passthrough?</summary>
+                <p>Use JSON import/export on <strong>Settings → Manage</strong>, or <strong>Restore Defaults</strong> on individual pages; to reset everything, close IrisPick and delete <code>settings.json</code> from the app-data directory. With mouse passthrough active, press <kbd>P</kbd> again or click the small control bar that remains visible.</p>
+              </details>
+            </div>
+            <p>See <a class="doc-inline-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/faq.md" target="_blank" rel="noopener">docs/faq.md</a> for more questions.</p>
+          </section>
+
           <section class="doc-section" id="repo-docs">
-            <h2>Repository documentation</h2>
-            <p>For architecture details, the full settings schema, and build scripts, see the Markdown docs in the repository:</p>
+            <h2>Repository docs</h2>
+            <p>This site is organized around the repository <code>docs/</code> chapters. For full environment tables, architecture details, verification matrices and packaging scripts, read the Markdown sources:</p>
             <div class="doc-links">
-              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/linux.md" target="_blank" rel="noopener">
-                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
-                <div><strong>linux.md</strong><span>WM matrix, NixOS / Arch setup &amp; env vars</span></div>
-                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-              </a>
-              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/packaging/aur/PKGBUILD" target="_blank" rel="noopener">
-                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
-                <div><strong>packaging/aur/PKGBUILD</strong><span>Arch Linux AUR VCS build script</span></div>
-                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-              </a>
               <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">
                 <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-doc"></use></svg></span>
-                <div><strong>usage.md</strong><span>Hotkeys, tools, OCR, curves &amp; pins</span></div>
+                <div><strong>usage.md</strong><span>Overlay, annotations, picker, HDR, OCR, pins and shortcuts</span></div>
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
               </a>
               <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">
                 <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg></span>
-                <div><strong>settings.md</strong><span>All settings, save templates &amp; env vars</span></div>
+                <div><strong>settings.md</strong><span>Every setting, save template, hotkey and env var</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/linux.md" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
+                <div><strong>linux.md</strong><span>Wayland / X11 matrix, install, IPC and troubleshooting</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg></span>
+                <div><strong>building.md</strong><span>Dependencies, source builds, packages, Flatpak / AUR</span></div>
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
               </a>
               <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/diagnostics.md" target="_blank" rel="noopener">
                 <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-bolt"></use></svg></span>
-                <div><strong>diagnostics.md</strong><span>CLI probes, logs &amp; backend checks</span></div>
+                <div><strong>diagnostics.md</strong><span>All CLI probes, logs and performance measurements</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/faq.md" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg></span>
+                <div><strong>faq.md</strong><span>Permissions, HDR, OCR, renderers and troubleshooting</span></div>
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
               </a>
               <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/architecture.md" target="_blank" rel="noopener">
                 <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span>
-                <div><strong>architecture.md</strong><span>Module boundaries, renderers &amp; HDR</span></div>
+                <div><strong>architecture.md</strong><span>Module boundaries, renderers, capture lifecycle and OCR</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/linux-verification.md" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
+                <div><strong>linux-verification.md</strong><span>Automated coverage and desktop / hardware verification</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/packaging/aur/irispick/PKGBUILD" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
+                <div><strong>packaging/</strong><span>Arch Linux, RPM / DEB and Flatpak packaging files</span></div>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/CREDIT.md" target="_blank" rel="noopener">
+                <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg></span>
+                <div><strong>CREDIT.md</strong><span>Third-party components, design references and licenses</span></div>
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
               </a>
             </div>
@@ -724,26 +808,26 @@ irispick --pin-text "pin debug" --pin-auto-exit 3</code></pre>
   <footer class="site-footer">
     <div class="container footer__grid">
       <div class="footer__brand">
-        <a class="brand" href="../index.html" aria-label="IrisPick home">
+        <a class="brand" href="../../index.html" aria-label="IrisPick home">
           <img src="../../assets/img/irispick-icon-64.png" alt="" width="34" height="34">
           <span>IrisPick</span>
         </a>
-        <p>A local screenshot workbench with a live HDR→SDR curve.<br>Windows · macOS 26+ · Linux (Wayland).</p>
+        <p>A local screenshot workbench with a live HDR→SDR curve.<br>Supports Windows, macOS 26+ and Linux.</p>
       </div>
       <nav class="footer__col" aria-label="Product">
         <h3>Product</h3>
-        <a href="../index.html#features">Features</a>
-        <a href="../index.html#hdr">HDR</a>
-        <a href="../index.html#privacy">Privacy</a>
-        <a href="../index.html#download">Download</a>
+        <a href="../../index.html#features">Features</a>
+        <a href="../../index.html#hdr">HDR</a>
+        <a href="../../index.html#privacy">Privacy</a>
+        <a href="../../index.html#download">Download</a>
       </nav>
       <nav class="footer__col" aria-label="Docs">
         <h3>Docs</h3>
-        <a href="index.html">Linux / Wayland docs</a>
-        <a href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">Usage</a>
-        <a href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">Settings</a>
-        <a href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">Building</a>
-        <a href="https://github.com/ryans233/IrisPick/blob/main/docs/faq.md" target="_blank" rel="noopener">FAQ</a>
+        <a href="#usage">Usage</a>
+        <a href="#settings">Settings</a>
+        <a href="#linux">Linux</a>
+        <a href="#building">Building</a>
+        <a href="#faq">FAQ</a>
       </nav>
       <nav class="footer__col" aria-label="Project">
         <h3>Project</h3>
@@ -756,7 +840,7 @@ irispick --pin-text "pin debug" --pin-auto-exit 3</code></pre>
     </div>
     <div class="container footer__bottom">
       <span>© <span data-year>2026</span> IrisPick · MIT License</span>
-      <span>Local-first · No account · No telemetry</span>
+      <span>Local · No account · No telemetry</span>
     </div>
   </footer>
 </body>

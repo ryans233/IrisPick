@@ -71,6 +71,7 @@
     <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M4 4l16 16"/><path d="M8.5 6.6A5 5 0 0 1 17 10a3.5 3.5 0 0 1 2.5 5.6M17 18H7a4 4 0 0 1-.8-7.9"/></symbol>
     <symbol id="i-windows" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 5.5l7-1v7H3v-6zM11 4.3l10-1.4v8.6H11V4.3zM3 12.5h7v7l-7-1v-6zM11 12.5h10v8.6l-10-1.4v-7.2z"/></symbol>
     <symbol id="i-apple" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M16.4 1.4c0 1.1-.5 2.3-1.2 3.1-.7.9-2 1.6-3 1.5-.1-1.1.4-2.3 1-3 .8-1 2.1-1.6 3.2-1.6zM20.5 17.1c-.5 1.2-.7 1.7-1.4 2.7-.9 1.4-2.2 3.2-3.7 3.2-1.4 0-1.8-.9-3.7-.9-1.9 0-2.3.9-3.7.9-1.6 0-2.8-1.6-3.7-3.1-2.5-4-2.8-8.7-1.2-11.2 1.1-1.8 2.8-2.8 4.5-2.8 1.7 0 2.7.9 4.1.9 1.3 0 2.1-.9 4.1-.9 1.5 0 3 .8 4.1 2.2-3.6 2-3 7.1.6 8z"/></symbol>
+    <symbol id="i-linux" viewBox="0 0 24 24"><path d="M12 2.6c-2.2 0-3.6 1.5-3.6 3.7 0 .6.1 1.1.3 1.6-1.4.8-2.8 2.7-3.8 5-.8 1.8-1.1 3.1-1.1 4.1 0 1.7 1.1 2.9 2.6 2.9 1 0 1.9-.4 2.6-1.1.9.3 1.9.5 3 .5s2.1-.2 3-.5c.7.7 1.6 1.1 2.6 1.1 1.5 0 2.6-1.2 2.6-2.9 0-1-.3-2.3-1.1-4.1-1-2.3-2.4-4.2-3.8-5 .2-.5.3-1 .3-1.6 0-2.2-1.4-3.7-3.6-3.7z"/><circle cx="10.5" cy="6.3" r=".65" fill="currentColor" stroke="none"/><circle cx="13.5" cy="6.3" r=".65" fill="currentColor" stroke="none"/><path d="M10.6 8.1l1.4.9 1.4-.9"/><path d="M9.5 13.2c.4 2.9 1.2 4.3 2.5 4.3s2.1-1.4 2.5-4.3"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></symbol>
     <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="15" rx="2"/><path d="M3 9h18"/></symbol>
     <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l4.5-1 10-10a2.12 2.12 0 0 0-3-3l-10 10L4 20z"/><path d="M13.5 7.5l3 3M4 20l4-4"/></symbol>
@@ -113,7 +114,7 @@
         <a href="#features">功能</a>
         <a href="#hdr">HDR</a>
         <a href="#privacy">隐私</a>
-        <a href="docs/index.html">文档</a>
+        <a href="#docs">文档</a>
         <a href="#download">下载</a>
       </nav>
 
@@ -126,7 +127,7 @@
             <a href="#features">功能</a>
             <a href="#hdr">HDR</a>
             <a href="#privacy">隐私</a>
-            <a href="docs/index.html">文档</a>
+            <a href="#docs">文档</a>
             <a href="#download">下载</a>
           </nav>
         </details>
@@ -147,7 +148,7 @@
           <div class="hero__copy">
             <p class="hero__eyebrow">
               <span class="pulse-dot" aria-hidden="true"></span>
-              <span>Windows · macOS 26+ · Linux (Wayland)</span>
+              <span>Windows · macOS 26+ · Linux (实验性)</span>
               <span class="sep" aria-hidden="true"></span>
               <span>HDR→SDR 实时可调</span>
               <span class="sep" aria-hidden="true"></span>
@@ -156,7 +157,7 @@
             <h1>HDR 进来，<br><span class="hero__accent">实时调好再截。</span></h1>
             <p class="hero__lead">IrisPick 是以 HDR→SDR 实时曲线为核心的本地截图工作台：在冻结画面上边拖边看，7 项影调参数即时重映射。设置细到快捷键、工具样式、保存与性能策略，响应速度和资源占用由你权衡；本地 OCR、二维码识别、标注与悬浮贴图也在同一个覆盖层里。</p>
             <div class="hero__actions">
-              <a class="btn btn--primary btn--lg" data-os-download data-linux-href="docs/index.html#install" href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">
+              <a class="btn btn--primary btn--lg" data-os-download href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">
                 <svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>
                 <span data-os-label>下载最新版</span>
               </a>
@@ -578,7 +579,6 @@
             <li><strong>0 个账号</strong> 不需要登录，也不需要联网激活。</li>
             <li><strong>MIT 开源</strong> 每一行代码都可以在 GitHub 上检查、构建和修改。</li>
           </ul>
-          <p class="privacy__fine">仓库唯一的网络访问，是源码构建时下载 OCR 模型的脚本。</p>
         </div>
 
         <div class="boundary reveal" aria-label="本地数据边界示意">
@@ -637,71 +637,49 @@
 
     <section class="section section--light docs" id="docs">
       <div class="container">
-        <div class="docs-banner reveal">
-          <div class="docs-banner__body">
-            <p class="eyebrow eyebrow--dark"><span class="eyebrow__rule" aria-hidden="true"></span>NEW · DOCUMENTATION HUB</p>
-            <p class="docs-banner__title">Linux / Wayland 文档专栏</p>
-            <p class="docs-banner__desc">涵盖 Niri、Hyprland、Sway 与 KDE KWin 的自动检测与原生增强矩阵，NixOS（Home Manager）与 Arch Linux（AUR / <code>makepkg</code>）安装教程，守护进程 IPC 与快捷键配置，以及分层 Debug 排障策略。</p>
-            <div class="docs-banner__chips">
-              <a class="docs-banner__chip" href="docs/index.html#wm">WM 适配矩阵</a>
-              <a class="docs-banner__chip" href="docs/index.html#install">NixOS &amp; Arch 安装</a>
-              <a class="docs-banner__chip" href="docs/index.html#usage">守护进程与快捷键</a>
-              <a class="docs-banner__chip" href="docs/index.html#debug">Linux Debug 策略</a>
+        <div class="docs-hub reveal">
+          <div class="docs-hub__head">
+            <p class="eyebrow"><span class="eyebrow__rule" aria-hidden="true"></span>DOCUMENTATION</p>
+            <h2>需要细节时，<br>文档就在旁边。</h2>
+            <p class="docs-hub__lead">按仓库 <code>docs/</code> 章节整理的完整说明：从第一次截图到设置、Linux、构建与排障，都能在这里找到入口。</p>
+            <div class="docs-hub__actions">
+              <a class="btn btn--dark btn--lg" href="docs/index.html">
+                打开文档中心
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+              </a>
+              <a class="btn btn--outline-dark" href="docs/index.html#quickstart">快速开始</a>
             </div>
           </div>
-          <div class="docs-banner__cta">
-            <a class="btn btn--primary btn--lg" href="docs/index.html">
-              进入文档专栏
+          <div class="docs-hub__cards">
+            <a class="docs-feature" href="docs/index.html#usage">
+              <span class="docs-feature__icon"><svg class="icon" aria-hidden="true"><use href="#i-doc"></use></svg></span>
+              <div class="docs-feature__body"><span class="docs-feature__eyebrow">USAGE</span><h3>使用指南</h3><p>选区、标注、取色器、HDR 曲线、OCR、二维码与悬浮贴图。</p></div>
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+            </a>
+            <a class="docs-feature" href="docs/index.html#settings">
+              <span class="docs-feature__icon"><svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg></span>
+              <div class="docs-feature__body"><span class="docs-feature__eyebrow">SETTINGS</span><h3>设置与保存</h3><p>热键、保存模板、更新检查、环境变量与性能策略。</p></div>
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+            </a>
+            <a class="docs-feature" href="docs/index.html#linux">
+              <span class="docs-feature__icon"><svg class="icon" aria-hidden="true"><use href="#i-linux"></use></svg></span>
+              <div class="docs-feature__body"><span class="docs-feature__eyebrow">LINUX</span><h3>Linux 指南</h3><p>X11 与 Wayland 抓屏、安装、IPC、权限与诊断。</p></div>
               <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
             </a>
           </div>
         </div>
 
-        <div class="docs__grid">
-          <div class="docs__intro reveal">
-            <p class="eyebrow"><span class="eyebrow__rule" aria-hidden="true"></span>DOCS &amp; FAQ</p>
-            <h2>需要细节时，<br>文档就在旁边。</h2>
-            <p>热键、保存模板、OCR 模型、构建与渲染器——都写在仓库文档里。</p>
-          </div>
-          <div class="doc-links reveal">
-            <a class="doc-link" href="docs/index.html">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-window"></use></svg></span>
-              <div><strong>Linux 与 Wayland</strong><span>4 个 WM 适配、NixOS / Arch 安装与 Debug</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-doc"></use></svg></span>
-              <div><strong>使用说明</strong><span>热键、覆盖层工具、OCR、二维码、曲线与贴图</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg></span>
-              <div><strong>设置</strong><span>全部设置项、保存模板与环境变量</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
-              <div><strong>构建与打包</strong><span>源码构建、发布包与 macOS 权限</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/faq.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg></span>
-              <div><strong>常见问题</strong><span>权限、HDR、渲染器与故障排除</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/docs/architecture.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span>
-              <div><strong>架构</strong><span>模块边界、渲染器与 HDR 管线</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-            <a class="doc-link" href="https://github.com/ryans233/IrisPick/blob/main/CREDIT.md" target="_blank" rel="noopener">
-              <span class="doc-link__icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
-              <div><strong>致谢与许可</strong><span>第三方组件与 MIT 许可证</span></div>
-              <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-            </a>
-          </div>
+        <div class="docs-hub__secondary reveal">
+          <a class="docs-mini" href="docs/index.html#linux-install"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg><span><strong>Linux 安装</strong><small>NixOS / Arch / Flatpak / 用户安装</small></span></a>
+          <a class="docs-mini" href="docs/index.html#building"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg><span><strong>构建与打包</strong><small>源码构建、发布包与权限</small></span></a>
+          <a class="docs-mini" href="docs/index.html#debug"><svg class="icon" aria-hidden="true"><use href="#i-bolt"></use></svg><span><strong>诊断与排障</strong><small>诊断面板、CLI 探针与日志</small></span></a>
+          <a class="docs-mini" href="docs/index.html#repo-docs"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg><span><strong>仓库文档</strong><small>完整 Markdown 文档索引</small></span></a>
         </div>
 
+        <div class="docs-faq__head reveal">
+          <p class="eyebrow"><span class="eyebrow__rule" aria-hidden="true"></span>FAQ</p>
+          <h3>常见问题</h3>
+        </div>
         <div class="faq reveal">
           <details open>
             <summary>IrisPick 免费吗？</summary>
@@ -709,7 +687,7 @@
           </details>
           <details>
             <summary>会把我截的图上传吗？</summary>
-            <p>不会。捕获、标注、OCR、二维码解码和导出都在本机完成；没有账号、遥测或网络上传。唯一的联网行为是源码构建时运行脚本下载 OCR 模型。</p>
+            <p>不会。捕获、标注、OCR、二维码解码和导出都在本机完成；没有账号、遥测或网络上传。唯一的运行时联网行为是检查 GitHub Release 更新（只获取公开版本元数据），源码构建时下载 OCR 模型也只在构建阶段联网。</p>
           </details>
           <details>
             <summary>HDR 曲线调整是实时的吗？</summary>
@@ -780,18 +758,18 @@
 
           <article class="dl-card reveal" data-platform="linux">
             <div class="dl-card__top">
-              <span class="dl-os"><svg class="icon" aria-hidden="true"><use href="#i-terminal"></use></svg></span>
-              <span class="tag">Wayland</span>
+              <span class="dl-os"><svg class="icon" aria-hidden="true"><use href="#i-linux"></use></svg></span>
+              <span class="tag tag--current">实验性</span>
             </div>
-            <h3>Linux (Wayland)</h3>
-            <p>原生适配 Niri、Hyprland、Sway 与 KDE KWin。通过 NixOS Flake / Home Manager 或 Arch Linux AUR（<code>makepkg</code>）构建安装。</p>
-            <a class="btn btn--primary btn--full" href="docs/index.html#install">
-              查看 Linux 安装指南
+            <h3>Linux</h3>
+            <p>支持 X11 与 Niri、Hyprland、Sway、KDE KWin 等 Wayland 合成器。Linux 支持目前仍处于实验阶段，测试覆盖有限，欢迎在 <a href="https://github.com/ryans233/IrisPick/issues" target="_blank" rel="noopener">GitHub Issues</a> 反馈问题，更多方式见 <a href="docs/index.html#linux-install">Linux 安装指南</a>。</p>
+            <a class="btn btn--primary btn--full" href="https://github.com/ryans233/IrisPick/releases/latest" target="_blank" rel="noopener">
+              下载 Linux 预编译包
               <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
             </a>
             <ul class="dl-notes">
-              <li>NixOS Flake &amp; Home Manager 模块</li>
-              <li>Arch Linux PKGBUILD (x86_64 / aarch64)</li>
+              <li><code>.deb</code> / <code>.rpm</code> / <code>.tar.gz</code>（x86_64 / aarch64）</li>
+              <li>NixOS Flake &amp; Home Manager / Arch Linux AUR</li>
               <li>内置 PP-OCRv6 small 模型与 systemd 用户服务</li>
             </ul>
           </article>
@@ -829,7 +807,7 @@
       </nav>
       <nav class="footer__col" aria-label="文档">
         <h3>文档</h3>
-        <a href="docs/index.html">文档专栏（Linux / Wayland）</a>
+        <a href="docs/index.html">文档中心</a>
         <a href="https://github.com/ryans233/IrisPick/blob/main/docs/usage.md" target="_blank" rel="noopener">使用说明</a>
         <a href="https://github.com/ryans233/IrisPick/blob/main/docs/settings.md" target="_blank" rel="noopener">设置</a>
         <a href="https://github.com/ryans233/IrisPick/blob/main/docs/building.md" target="_blank" rel="noopener">构建</a>

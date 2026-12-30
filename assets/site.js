@@ -587,8 +587,8 @@
   root.dataset.os = os;
 
   const OS_DOWNLOAD = {
-    zh: { windows: "下载 Windows 版", macos: "下载 macOS 版", linux: "查看 Linux 安装指南", other: "下载最新版" },
-    en: { windows: "Download for Windows", macos: "Download for macOS", linux: "Linux install guide", other: "Download latest" },
+    zh: { windows: "下载 Windows 版", macos: "下载 macOS 版", linux: "下载 Linux 版", other: "下载最新版" },
+    en: { windows: "Download for Windows", macos: "Download for macOS", linux: "Download for Linux", other: "Download latest" },
   }[lang];
   const CURRENT_OS_LABEL = lang === "zh" ? "当前系统" : "Your system";
 
@@ -597,11 +597,6 @@
     const text = OS_DOWNLOAD[os] || OS_DOWNLOAD.other;
     if (label) label.textContent = text;
     link.setAttribute("aria-label", text);
-    if (os === "linux" && link.dataset.linuxHref) {
-      link.setAttribute("href", link.dataset.linuxHref);
-      link.removeAttribute("target");
-      link.removeAttribute("rel");
-    }
   });
 
   const currentCard = document.querySelector(`[data-platform="${os}"]`);
