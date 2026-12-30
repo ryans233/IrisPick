@@ -2,6 +2,7 @@
 //! curve panel, toolbar and the inline text/comment editors.
 
 use super::*;
+use iris_core::export::SaveFormat;
 
 pub(super) struct TextEditor {
     pub target: Option<usize>,
@@ -74,6 +75,7 @@ pub(super) struct ToolbarResponse {
     pub pin: bool,
     pub copy: bool,
     pub save: bool,
+    pub save_format: Option<SaveFormat>,
     pub quick_save: bool,
     pub label_request: bool,
     pub pointer_toggle: bool,
@@ -2206,13 +2208,39 @@ pub(super) fn toolbar(
                         {
                             response.copy = true;
                         }
-                        if icon_button(ui, iris_fonts::icons::Icon::DeviceFloppy, false)
-                            .on_hover_text(with_shortcut(
-                                iris_i18n::t("Save and exit"),
-                                shortcuts.get(ShotShortcutId::Save),
-                            ))
-                            .clicked()
-                        {
+                        let save_response =
+                            tool_menu_button(ui, iris_fonts::icons::Icon::DeviceFloppy, false, true)
+                                .on_hover_text(with_shortcut(
+                                    iris_i18n::t("Save and exit"),
+                                    shortcuts.get(ShotShortcutId::Save),
+                                ));
+                        let save_corner_clicked = save_response.clicked()
+                            && save_response.interact_pointer_pos().is_some_and(|pos| {
+                                tool_menu_corner_rect(save_response.rect).contains(pos)
+                            });
+                        let save_menu_open =
+                            if save_corner_clicked || save_response.secondary_clicked() {
+                                Some(egui::SetOpenCommand::Toggle)
+                            } else if save_response.clicked() {
+                                Some(egui::SetOpenCommand::Bool(false))
+                            } else {
+                                None
+                            };
+                        egui::Popup::menu(&save_response)
+                            .open_memory(save_menu_open)
+                            .show(|ui| {
+                                response.menu_rect = Some(ui.min_rect());
+                                for format in SaveFormat::ALL {
+                                    if ui
+                                        .button(crate::save_dialog::format_menu_label(format))
+                                        .clicked()
+                                    {
+                                        response.save_format = Some(format);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        if save_response.clicked() && !save_corner_clicked {
                             response.save = true;
                         }
                         if icon_button(ui, iris_fonts::icons::Icon::Bolt, false)

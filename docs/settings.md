@@ -227,7 +227,7 @@ alpha.
 
 | Method | Trigger | Destination | Notes |
 | --- | --- | --- | --- |
-| Manual | `Ctrl+S` / `⌘S`, toolbar **Save**, pin `Ctrl+S` | System dialog | All format filters; chosen file type/extension overrides `format` for that file; cancel writes nothing |
+| Manual | `Ctrl+S` / `⌘S`, toolbar **Save**, pin `Ctrl+S` / `⌘S` | System dialog | Uses the configured `format` directly; the toolbar Save corner menu (or a pin's Save as submenu) chooses a temporary format and retargets the filename suffix; a typed supported extension overrides the chosen format for that file; cancel writes nothing |
 | Quick | `Ctrl+Shift+S` / `⌘⇧S`, toolbar **Quick save** | Configured quick path | No dialog; conflict policy applies |
 | Auto | copy, pin, save or OCR | Configured auto path | Fires at most once per screenshot flow even if several triggers fire; conflict policy applies |
 | Copy | `Ctrl+C` / `⌘C`, `Enter`, double-click, toolbar **Copy** | Clipboard | Always PNG with alpha; triggers auto save when `copy` is enabled |

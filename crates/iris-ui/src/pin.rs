@@ -156,6 +156,8 @@ pub struct PinUi {
     passthrough: bool,
     close_requested: bool,
     menu_open: bool,
+    /// `Some(original)` while the in-window fallback menu lists formats.
+    save_format_menu: Option<bool>,
     menu_pos: Pos2,
     menu_rect: Option<Rect>,
     bar_grip: Option<Rect>,
@@ -229,6 +231,7 @@ impl PinUi {
             passthrough: false,
             close_requested: false,
             menu_open: false,
+            save_format_menu: None,
             menu_pos: pos2(12.0, 12.0),
             menu_rect: None,
             bar_grip: None,
@@ -258,6 +261,11 @@ impl PinUi {
     /// The original source, used by the app to restore the last pin.
     pub fn source(&self) -> &PinSource {
         &self.source
+    }
+
+    /// Refresh the save policy after the settings window applies changes.
+    pub fn set_save_settings(&mut self, save: SaveSettings) {
+        self.save = save;
     }
 
     fn original_image(&self) -> Option<&PinImage> {
@@ -437,6 +445,10 @@ impl PinUi {
     }
 
     fn save_image(&self, original: bool) -> Result<bool, String> {
+        self.save_image_as(original, self.save.format)
+    }
+
+    fn save_image_as(&self, original: bool, format: SaveFormat) -> Result<bool, String> {
         let image = if original {
             self.original_image()
         } else {
@@ -454,39 +466,20 @@ impl PinUi {
             ..SaveContext::default()
         };
         let name = expand(&self.save.manual_template, &ctx)?;
-        let mut dialog = rfd::FileDialog::new().set_file_name(name);
-        for format in std::iter::once(self.save.format).chain(
-            SaveFormat::ALL
-                .into_iter()
-                .filter(|format| *format != self.save.format),
-        ) {
-            dialog = dialog.add_filter(format.extension().to_uppercase(), &[format.extension()]);
-        }
-        if let Some(dir) = self
+        let name = crate::save_dialog::with_format_extension(&name, format);
+        let dir = self
             .platform
             .window
             .pictures_dir()
-            .or_else(iris_config::paths::pictures_dir)
-        {
-            let _ = std::fs::create_dir_all(&dir);
-            dialog = dialog.set_directory(dir);
-        }
+            .or_else(iris_config::paths::pictures_dir);
+        let dialog = crate::save_dialog::dialog_for(&name, format, dir);
         let Some(path) = dialog.save_file() else {
             return Ok(false);
         };
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let format = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .and_then(SaveFormat::parse)
-            .unwrap_or(self.save.format);
-        let path = if path.extension().is_none() {
-            path.with_extension(format.extension())
-        } else {
-            path
-        };
+        let (path, format) = crate::save_dialog::resolve_path(path, format);
         let encoded = encode_image(
             format,
             self.save.quality,
@@ -736,6 +729,7 @@ impl PinUi {
                 return;
             }
             self.menu_open = false;
+            self.save_format_menu = None;
             window.request_redraw();
             return;
         }
@@ -795,12 +789,13 @@ impl PinUi {
             let position = PhysicalPosition::new(origin.x + cursor.x, origin.y + cursor.y);
             match self.platform.window.show_pin_menu(window, position, &items) {
                 PinMenuResult::Selected(action) => {
-                    self.apply_menu_action(window, action);
+                    self.apply_menu_action(window, action, position);
                     window.request_redraw();
                 }
                 PinMenuResult::Unsupported => {
                     // macOS / other backends keep the in-window egui menu.
                     self.menu_open = !self.menu_open;
+                    self.save_format_menu = None;
                     self.menu_pos = end;
                 }
                 PinMenuResult::Cancelled => {}
@@ -929,6 +924,7 @@ impl PinUi {
             items.extend([
                 A::CopyImage,
                 A::SaveImage,
+                A::SaveImageAs,
                 A::CopyOriginal,
                 A::SaveOriginal,
                 A::Thumbnail,
@@ -951,28 +947,63 @@ impl PinUi {
         items
     }
 
+    fn finish_save_format(&mut self, original: bool, format: SaveFormat) {
+        match self.save_image_as(original, format) {
+            Ok(true) => self.flash(if original {
+                iris_i18n::t("Saved original image")
+            } else {
+                iris_i18n::t("Saved image")
+            }),
+            Ok(false) => {}
+            Err(err) => self.flash(iris_i18n::tf("Save failed: {err}", &[("err", &err)])),
+        }
+    }
+
+    fn choose_save_format_native(
+        &mut self,
+        window: &Window,
+        position: PhysicalPosition<i32>,
+        original: bool,
+    ) {
+        let items: Vec<PinMenuAction> = SaveFormat::ALL
+            .into_iter()
+            .map(PinMenuAction::SaveImageFormat)
+            .collect();
+        match self.platform.window.show_pin_menu(window, position, &items) {
+            PinMenuResult::Selected(PinMenuAction::SaveImageFormat(format)) => {
+                self.finish_save_format(original, format);
+            }
+            PinMenuResult::Unsupported => {
+                self.menu_open = true;
+                self.menu_pos = self.cursor;
+                self.save_format_menu = Some(original);
+            }
+            PinMenuResult::Cancelled => {}
+            PinMenuResult::Selected(_) => {}
+        }
+    }
+
     /// Shared by the native popup (Windows/macOS) and the in-window fallback.
-    fn apply_menu_action(&mut self, window: &Window, action: PinMenuAction) {
+    fn apply_menu_action(
+        &mut self,
+        window: &Window,
+        action: PinMenuAction,
+        position: PhysicalPosition<i32>,
+    ) {
         use PinMenuAction as A;
         match action {
             A::CopyImage => match self.copy_image(false) {
                 Ok(()) => self.flash(iris_i18n::t("Copied image")),
                 Err(err) => self.flash(iris_i18n::tf("Copy failed: {err}", &[("err", &err)])),
             },
-            A::SaveImage => match self.save_image(false) {
-                Ok(true) => self.flash(iris_i18n::t("Saved image")),
-                Ok(false) => {}
-                Err(err) => self.flash(iris_i18n::tf("Save failed: {err}", &[("err", &err)])),
-            },
+            A::SaveImage => self.finish_save_format(false, self.save.format),
+            A::SaveImageAs => self.choose_save_format_native(window, position, false),
             A::CopyOriginal => match self.copy_image(true) {
                 Ok(()) => self.flash(iris_i18n::t("Copied original image")),
                 Err(err) => self.flash(iris_i18n::tf("Copy failed: {err}", &[("err", &err)])),
             },
-            A::SaveOriginal => match self.save_image(true) {
-                Ok(true) => self.flash(iris_i18n::t("Saved original image")),
-                Ok(false) => {}
-                Err(err) => self.flash(iris_i18n::tf("Save failed: {err}", &[("err", &err)])),
-            },
+            A::SaveOriginal => self.choose_save_format_native(window, position, true),
+            A::SaveImageFormat(format) => self.finish_save_format(false, format),
             A::Thumbnail => self.toggle_thumbnail(),
             A::Brighten => self.process(ImageOp::Brighten, iris_i18n::t("Brightness +10%")),
             A::Darken => self.process(ImageOp::Darken, iris_i18n::t("Brightness -10%")),
@@ -1001,7 +1032,59 @@ impl PinUi {
         }
     }
 
+    fn draw_format_menu(&mut self, ctx: &Context, original: bool) {
+        let mut rect = None;
+        let screen = ctx.content_rect();
+        let menu_pos = pos2(
+            self.menu_pos
+                .x
+                .clamp(screen.left(), (screen.right() - 190.0).max(screen.left())),
+            self.menu_pos
+                .y
+                .clamp(screen.top(), (screen.bottom() - 240.0).max(screen.top())),
+        );
+        let menu = egui::Area::new(egui::Id::unique(("pin-save-format-menu", self.id_salt)))
+            .fixed_pos(menu_pos)
+            .order(egui::Order::Foreground);
+        menu.show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(Color32::from_rgba_premultiplied(28, 28, 30, 245))
+                .stroke(Stroke::new(1.0, Color32::from_gray(70)))
+                .corner_radius(6.0)
+                .inner_margin(Margin::same(6))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
+                    ui.label(
+                        RichText::new(iris_i18n::t("Save as"))
+                            .size(11.0)
+                            .color(Color32::from_gray(150)),
+                    );
+                    for format in SaveFormat::ALL {
+                        let label = crate::save_dialog::format_menu_label(format);
+                        if ui.button(label).clicked() {
+                            self.save_format_menu = None;
+                            self.menu_open = false;
+                            self.finish_save_format(original, format);
+                            ctx.request_repaint();
+                        }
+                    }
+                    ui.separator();
+                    if ui.button(iris_i18n::t("Cancel")).clicked() {
+                        self.save_format_menu = None;
+                        self.menu_open = false;
+                        ctx.request_repaint();
+                    }
+                });
+            rect = Some(ui.min_rect());
+        });
+        self.menu_rect = rect;
+    }
+
     fn draw_menu(&mut self, ctx: &Context) {
+        if let Some(original) = self.save_format_menu {
+            self.draw_format_menu(ctx, original);
+            return;
+        }
         let mut rect = None;
         let screen = ctx.content_rect();
         let menu_pos = pos2(
@@ -1033,13 +1116,12 @@ impl PinUi {
                             self.menu_open = false;
                         }
                         if ui.button(iris_i18n::t("Save image (Ctrl+S)")).clicked() {
-                            match self.save_image(false) {
-                                Ok(true) => self.flash(iris_i18n::t("Saved image")),
-                                Ok(false) => {}
-                                Err(err) => self
-                                    .flash(iris_i18n::tf("Save failed: {err}", &[("err", &err)])),
-                            }
                             self.menu_open = false;
+                            self.finish_save_format(false, self.save.format);
+                        }
+                        if ui.button(iris_i18n::t("Save image as…")).clicked() {
+                            self.save_format_menu = Some(false);
+                            ctx.request_repaint();
                         }
                         if ui.button(iris_i18n::t("Copy original image")).clicked() {
                             match self.copy_image(true) {
@@ -1050,13 +1132,8 @@ impl PinUi {
                             self.menu_open = false;
                         }
                         if ui.button(iris_i18n::t("Save original image as")).clicked() {
-                            match self.save_image(true) {
-                                Ok(true) => self.flash(iris_i18n::t("Saved original image")),
-                                Ok(false) => {}
-                                Err(err) => self
-                                    .flash(iris_i18n::tf("Save failed: {err}", &[("err", &err)])),
-                            }
-                            self.menu_open = false;
+                            self.save_format_menu = Some(true);
+                            ctx.request_repaint();
                         }
                         ui.separator();
                         let label = if self.thumbnail {
@@ -1284,6 +1361,7 @@ impl SimpleUi for PinUi {
         self.base_ready = false;
         self.opacity_dirty = true;
         self.menu_open = false;
+        self.save_format_menu = None;
         self.menu_rect = None;
         self.bar_grip = None;
         self.bar_region = None;
@@ -1407,6 +1485,7 @@ impl SimpleUi for PinUi {
             }
             WindowEvent::Focused(false) => {
                 self.menu_open = false;
+                self.save_format_menu = None;
                 self.region_drag = None;
                 self.right_start = None;
             }

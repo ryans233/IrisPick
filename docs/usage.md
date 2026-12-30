@@ -55,11 +55,13 @@ controls how the window appears in the task switcher. Press `Esc` to close it.
 | Copy, close, or return to tray | `Esc` / right click / `✕` when no selection is active |
 
 Double-clicking drops a stray dot or number placed by the first click and
-copies the selection. Manual save opens a dialog pre-filled from the save
-template and offers all formats; the chosen file type/extension overrides the
-configured format for that file. Quick save uses the configured quick path and
-format with no dialog. Auto save can keep an independent backup on copy, pin,
-save or OCR; see [Settings](settings.md#save-policy).
+copies the selection. Manual save opens the system dialog directly with the
+configured format and a filename pre-filled from the save template; the Save
+button's corner menu (or a pin's Save as submenu) chooses a temporary format
+and retargets the suffix first. A supported extension typed in the dialog still
+overrides the chosen format for that file. Quick save uses the configured quick
+path and format with no dialog. Auto save can keep an independent backup on
+copy, pin, save or OCR; see [Settings](settings.md#save-policy).
 
 ## Tools and annotations
 

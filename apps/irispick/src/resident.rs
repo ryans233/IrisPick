@@ -570,6 +570,14 @@ impl ApplicationHandler<UserEvent> for Resident {
                     );
                     session.window().request_redraw();
                 }
+                for pin in &mut self.pins {
+                    pin.ui
+                        .borrow_mut()
+                        .set_save_settings(self.settings.save.clone());
+                    if let Some(window) = pin.window.as_ref() {
+                        window.window().request_redraw();
+                    }
+                }
             }
             UserEvent::Quit => event_loop.exit(),
             UserEvent::PinClipboard(anchor) => self.pin_from_clipboard(event_loop, anchor),
