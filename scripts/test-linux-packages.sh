@@ -3,7 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-name="IrisPick-v${1#v}-linux-x86_64"
+arch=${2:-$(uname -m)}
+case $arch in
+    x86_64|amd64) arch=x86_64 deb_arch=amd64 ;;
+    aarch64|arm64) arch=aarch64 deb_arch=arm64 ;;
+    *)
+        echo "unsupported architecture: $arch" >&2
+        exit 1
+        ;;
+esac
+name="IrisPick-v${1#v}-linux-$arch"
 pkg="$root/target/linux-dist/$name"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -15,6 +24,8 @@ mkdir -m700 "$XDG_RUNTIME_DIR"
 cd "$work"
 tar -xzf "$pkg.tar.gz"
 dpkg-deb --extract "$pkg.deb" deb
+test "$(dpkg-deb -f "$pkg.deb" Architecture)" = "$deb_arch"
+test "$(rpm -qp --qf '%{ARCH}' "$pkg.rpm")" = "$arch"
 rpm -qp --requires "$pkg.rpm"
 (cd rpm && rpm2cpio "$pkg.rpm" | cpio -id --quiet --no-absolute-filenames)
 "./$name/install-linux.sh"

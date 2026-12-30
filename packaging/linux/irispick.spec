@@ -4,7 +4,8 @@ Release: 1
 Summary: Wayland and X11 screenshot, annotation and offline OCR tool
 License: MIT AND Apache-2.0
 URL: https://github.com/ryans233/IrisPick
-ExclusiveArch: x86_64
+%{!?iris_arch:%global iris_arch %{_target_cpu}}
+ExclusiveArch: %{iris_arch}
 Requires: libvulkan.so.1()(64bit), libxkbcommon.so.0()(64bit), libwayland-client.so.0()(64bit)
 Requires: libX11.so.6()(64bit), libX11-xcb.so.1()(64bit), libXcursor.so.1()(64bit)
 Requires: libXi.so.6()(64bit), libXrandr.so.2()(64bit), libxkbcommon-x11.so.0()(64bit)

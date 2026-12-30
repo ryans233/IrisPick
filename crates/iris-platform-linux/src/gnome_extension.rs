@@ -118,10 +118,8 @@ pub fn is_gnome_session() -> bool {
 
 fn extension_base_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        dirs.push(PathBuf::from(data_home));
-    } else if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        dirs.push(PathBuf::from(home).join(".local/share"));
+    if let Some(data_home) = user_data_home() {
+        dirs.push(data_home);
     }
     if let Some(data_dirs) = std::env::var_os("XDG_DATA_DIRS").filter(|v| !v.is_empty()) {
         dirs.extend(std::env::split_paths(&data_dirs));
@@ -600,6 +598,14 @@ fn write_staging_dir() -> Result<PathBuf, String> {
 
 /// User data root (`$XDG_DATA_HOME` or `~/.local/share`) for user extensions.
 fn user_data_home() -> Option<PathBuf> {
+    if crate::sandbox::flatpak_app_id().is_some() {
+        // Flatpak remaps the user data directory into the sandbox; GNOME
+        // Shell only loads extensions from the host path exposed by the
+        // manifest's xdg-data/gnome-shell/extensions permission.
+        return std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|home| PathBuf::from(home).join(".local/share"));
+    }
     if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(data_home));
     }
@@ -618,6 +624,12 @@ fn install_extension_to_user_dir() -> Result<(), String> {
 }
 
 fn install_extension_with_pkexec() -> Result<(), String> {
+    if crate::sandbox::flatpak_app_id().is_some() {
+        return Err(
+            "Flatpak cannot install the GNOME extension system-wide; allow the user extension directory"
+                .to_owned(),
+        );
+    }
     let staging = write_staging_dir()?;
     let target = Path::new("/usr/share/gnome-shell/extensions").join(GNOME_EXTENSION_UUID);
     let script = r#"

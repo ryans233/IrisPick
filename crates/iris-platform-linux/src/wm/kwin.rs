@@ -1,6 +1,5 @@
 //! KWin (KDE Plasma) D-Bus scripting bridge: state queries and pin scripts.
 
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -52,10 +51,10 @@ pub(super) fn run_kwin_script(script_body: &str) -> Option<String> {
     let seq = KWIN_SCRIPT_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let plugin_name = format!("irispick_helper_{pid}_{seq}");
-    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    let runtime_dir = crate::sandbox::runtime_dir().unwrap_or_else(std::env::temp_dir);
+    if std::fs::create_dir_all(&runtime_dir).is_err() {
+        return None;
+    }
     let script_path = runtime_dir.join(format!("{plugin_name}.js"));
 
     let (tx, rx) = std::sync::mpsc::sync_channel::<String>(1);

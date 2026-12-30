@@ -19,13 +19,17 @@ DMA-BUF import.
 | Window detection | KWin uses visible stacking order. Window regions are clipped per output. AT-SPI uses the full client or buffer origin for window coordinates and the pointer's output for screen coordinates. | [KWin snapshots](../crates/iris-platform-linux/src/wm/kwin.rs), [mixed-scale windows](../crates/iris-platform-linux/src/ui_detect.rs) and [control projection](../crates/iris-platform-linux/src/atspi_tree.rs) |
 | Session lifecycle | Locks, IPC and diagnostics use the display identity. Startup errors reach the caller. Transient shortcut registration failures retry, explicit refusal stops registration, and tray shutdown can interrupt a blocked operation. | [Service module](../crates/iris-platform-linux/src/service/mod.rs), [IPC](../crates/iris-platform-linux/src/service/ipc.rs), [shortcuts](../crates/iris-platform-linux/src/service/shortcuts.rs) and [two X11 displays](../scripts/test-linux-x11.sh) |
 | Settings and login | Only an explicit refusal disables GNOME integration. Automatic preference updates preserve other stored settings. The login unit uses named displays and XDG autostart works without an installed user unit. | [Element setup flow](../crates/iris-platform-linux/src/element_setup.rs), [resident tests](../apps/irispick/src/resident.rs), [settings tests](../crates/iris-config/src/settings_file.rs) and [autostart tests](../crates/iris-platform-linux/src/startup.rs) |
-| Pins and packaging | X11 maps the popup before grabbing input and sends opacity changes to the compositor. Installer checks cover special paths, desktop launch, offline OCR and native package removal. | [Xvfb](../scripts/test-linux-x11.sh), [Sway](../scripts/test-linux-wayland.sh), [archive](../scripts/test-linux-packages.sh) and [native installation](../scripts/test-linux-install.sh) |
+| Pins and packaging | X11 maps the popup before grabbing input and sends opacity changes to the compositor. Installer checks cover special paths, desktop launch, offline OCR and native package removal. Release artifacts and install containers cover `x86_64` and `aarch64`. | [Xvfb](../scripts/test-linux-x11.sh), [Sway](../scripts/test-linux-wayland.sh), [archive](../scripts/test-linux-packages.sh) and [native installation](../scripts/test-linux-install.sh) |
+| Flatpak | Sandboxed startup uses host autostart and user GNOME extension paths, shared app runtime IPC, and the manifest's D-Bus and filesystem permissions. | [Flatpak smoke test](../scripts/test-flatpak.sh) |
 
 The Ubuntu workflow runs formatting, clippy, workspace tests, the
 `--no-default-features` check, the ignored X11 clipboard test, OCR model
 verification, package smoke tests and native install/remove checks in clean
-containers. The GPU parity tests in `gpu/tests.rs` need a Vulkan device with
-DMA-BUF import and export support and are marked `#[ignore]`.
+containers; the release workflow repeats the package checks on `x86_64` and
+`aarch64`. A separate Flatpak workflow job builds the manifest and runs the
+sandboxed OCR and diagnostics probes. The GPU parity tests in `gpu/tests.rs`
+need a Vulkan device with DMA-BUF import and export support and are marked
+`#[ignore]`.
 
 ## Hardware and desktop checks
 
@@ -96,6 +100,9 @@ XDG_RUNTIME_DIR="$runtime" IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1 \
   modifier offer. Check SDR and linear scRGB on suitable hardware. Force import
   failure on a second GPU and verify one CPU retry in `--overlay` and the
   resident app.
-- Verify opacity on a composited X11 desktop. Test AUR builds in a clean chroot
-  and Nix builds with a fresh profile. Check fonts, Zenity, the app and icon
-  licenses and offline OCR after installation.
+- Verify opacity on a composited X11 desktop. Test AUR builds in a clean chroot,
+  Nix builds with a fresh profile, and the Flatpak on real GNOME and Plasma
+  sessions. Check fonts, Zenity, the app and icon licenses and offline OCR
+  after installation. For Flatpak, check portal ScreenCast and GlobalShortcuts
+  approvals, GNOME user-extension install and enable, KWin window detection,
+  AT-SPI controls, tray registration, launch-at-login and quick-save paths.

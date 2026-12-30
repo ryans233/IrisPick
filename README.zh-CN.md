@@ -36,7 +36,7 @@ OCR 完全在你的设备上运行，使用本地 PP-OCRv6 模型。无需账号
 
 - **Windows：** 下载 `IrisPick-<version>-windows-x64.zip`，解压后运行 `irispick.exe`。IrisPick 常驻系统托盘。按 `F1` 截取光标所在显示器。
 - **macOS 26+：** 下载 `IrisPick-<version>-macos-*.dmg`，打开后把 `IrisPick.app` 拖入应用程序文件夹。首次截图时 macOS 会请求屏幕录制权限；窗口检测还会请求辅助功能权限。菜单栏项会显示 IrisPick；按 `⌥⇧1` 截取光标所在显示器。发布版本使用临时签名，macOS 可能会要求确认打开应用。
-- **Linux** 支持 Wayland 和 X11。可安装 x86_64 的 `.deb` 或 `.rpm` 包，也可解压 `.tar.gz` 后运行 `./install-linux.sh`。启动 `irispick` 后按 `Alt+Shift+1` 截图。桌面权限、手动绑定快捷键、NixOS 与 Arch Linux 安装方式见 [Linux 指南](docs/linux.md)。
+- **Linux** 支持 Wayland 和 X11（x86_64、aarch64）。可安装对应架构的 `.deb` 或 `.rpm` 包，也可解压 `.tar.gz` 后运行 `./install-linux.sh`；仓库同时提供 Flatpak 清单。启动 `irispick` 后按 `Alt+Shift+1` 截图。桌面权限、手动绑定快捷键、Flatpak、NixOS 与 Arch Linux 安装方式见 [Linux 指南](docs/linux.md)。
 
 `Esc` 关闭覆盖层并使 IrisPick 返回托盘。OCR 模型随发布包提供，无需单独下载或配置。
 

@@ -121,11 +121,14 @@ shows logs.
 
 ## Linux packages
 
-The Linux x86_64 release job runs on Ubuntu 24.04 and produces a `.tar.gz`,
-`.deb` and `.rpm`. Each contains the default wgpu build, pinned OCR models,
-license files, desktop entry, icons and a systemd user unit. The host provides
-PipeWire, Vulkan drivers, Zenity, fonts and a Wayland or X11 desktop session. The
-archive uses the same system libraries as the native packages.
+The Linux release jobs run on Ubuntu 24.04 and Ubuntu 24.04 arm and produce
+`x86_64` and `aarch64` `.tar.gz`, `.deb` and `.rpm` packages. Each contains the
+default wgpu build, pinned OCR models, license files, desktop entry, icons and
+a systemd user unit. The host provides PipeWire, Vulkan drivers, Zenity, fonts
+and a Wayland or X11 desktop session. The archive uses the same system
+libraries as the native packages. `scripts/package-linux.sh` detects the
+executable architecture; the test scripts take an optional second argument
+(`x86_64` or `aarch64`) and default to `uname -m`.
 
 For a user install, extract the archive and run `./install-linux.sh` in the
 extracted directory. The installer copies resources to the user's XDG paths
@@ -133,17 +136,17 @@ and installs `~/.local/bin/irispick`. No Rust toolchain or model download is
 needed. On systems using systemd, run `systemctl --user daemon-reload` and
 `systemctl --user enable --now irispick.service` to start it at login.
 
-Reproduce the release checks on an Ubuntu x86_64 builder with the dependencies
-listed in [scripts/ci-linux-deps.sh](../scripts/ci-linux-deps.sh). Run as a
-regular user. Replace the example version with the release tag.
+Reproduce the release checks on an x86_64 or aarch64 Ubuntu builder with the
+dependencies listed in [scripts/ci-linux-deps.sh](../scripts/ci-linux-deps.sh).
+Run as a regular user. Replace the example version with the release tag.
 
 ```sh
 cargo build --locked --release -p irispick
 python3 scripts/fetch-ocr-models.py
 cargo test --locked -p iris-ocr --test service -- --ignored --nocapture
 scripts/package-linux.sh v1.0.0
-scripts/test-linux-packages.sh v1.0.0
-scripts/test-linux-install.sh v1.0.0
+scripts/test-linux-packages.sh v1.0.0 "$(uname -m)"
+scripts/test-linux-install.sh v1.0.0 "$(uname -m)"
 ```
 
 The packages land in `target/linux-dist/`. Verification extracts all three
@@ -167,14 +170,47 @@ login, portal permissions, mixed-DPI displays and HDR require desktop tests.
 The [Linux verification matrix](linux-verification.md) lists automated coverage
 and the remaining desktop, hardware and packaging checks.
 
+### Flatpak
+
+The manifest is `packaging/flatpak/io.github.irispick.IrisPick.yml`. It builds
+PipeWire and the application against `org.freedesktop.Platform//26.08` with the
+`rust-stable` and `llvm22` SDK extensions; the app links against the bundled
+PipeWire client and bundles the pinned OCR models. `cargo-sources.json` in the
+same directory vendors the workspace crates for offline builds. Regenerate it
+after changing `Cargo.lock` with
+[`flatpak-cargo-generator.py`](https://github.com/flatpak/flatpak-builder-tools/tree/master/cargo):
+
+```sh
+python3 flatpak-cargo-generator.py Cargo.lock \
+    -o packaging/flatpak/cargo-sources.json
+```
+
+Build and smoke-test the sandboxed app on Ubuntu with `flatpak` and
+`flatpak-builder` (the workflow installs the matching runtime and SDK):
+
+```sh
+scripts/test-flatpak.sh
+```
+
+The script builds and installs the Flatpak, checks the exported desktop entry,
+metainfo and OCR files, runs the offline OCR probe and runs the headless
+diagnostics probe inside the sandbox. The manifest uses a local `dir` source;
+for a Flathub submission replace it with a git source pinned to the release
+commit.
+
 ### Additional Linux install options
 
 - **NixOS / Home Manager**: `flake.nix` provides `packages.<system>.irispick`
   (and `default`), `overlays.default`, and `homeManagerModules.default`
   (`services.irispick`). See [docs/linux.md](linux.md).
-- **Arch Linux**: `packaging/aur/PKGBUILD` builds the release binary with
-  bundled PP-OCRv6 models, `.desktop` metadata, full-color hicolor icons, and a
-  user systemd unit. See [docs/linux.md](linux.md).
+- **Flatpak**: `packaging/flatpak/io.github.irispick.IrisPick.yml` builds the
+  sandboxed app with bundled PP-OCRv6 models, `.desktop` metadata, AppStream
+  metainfo, full-color hicolor icons, and Flatpak-aware login startup, IPC and
+  GNOME extension paths. See [docs/linux.md](linux.md#flatpak).
+- **Arch Linux**: `packaging/aur/irispick/PKGBUILD` builds a tagged release
+  and `packaging/aur/irispick-git/PKGBUILD` builds the current checkout, both
+  with bundled PP-OCRv6 models, `.desktop` metadata, full-color hicolor icons,
+  and a user systemd unit. See [docs/linux.md](linux.md).
 - **Local user install**: `scripts/install-linux.sh` builds the release binary
   and installs it with the `.desktop` entry, `io.github.irispick.IrisPick`
   hicolor icons, user systemd unit, and fetched OCR models (when present)

@@ -9,13 +9,30 @@ if [[ ! $version =~ ^[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.+-]+)?$ ]]; then
     echo "usage: scripts/package-linux.sh VERSION [BINARY]" >&2
     exit 1
 fi
-if [[ ! -x $binary ]] || ! LC_ALL=C file "$binary" | grep 'ELF 64-bit .*x86-64' >/dev/null; then
-    echo "expected an x86_64 Linux executable at $binary" >&2
+if [[ ! -x $binary ]]; then
+    echo "expected a Linux executable at $binary" >&2
     exit 1
 fi
+file_info=$(LC_ALL=C file -b "$binary" 2>/dev/null || true)
+case $file_info in
+    'ELF 64-bit'*x86-64*)
+        arch=x86_64
+        deb_arch=amd64
+        rpm_arch=x86_64
+        ;;
+    'ELF 64-bit'*aarch64*|'ELF 64-bit'*AArch64*)
+        arch=aarch64
+        deb_arch=arm64
+        rpm_arch=aarch64
+        ;;
+    *)
+        echo "expected an x86_64 or aarch64 Linux executable at $binary (found: $file_info)" >&2
+        exit 1
+        ;;
+esac
 python3 scripts/fetch-ocr-models.py --check
 dist="$PWD/target/linux-dist"
-name="IrisPick-v$version-linux-x86_64"
+name="IrisPick-v$version-linux-$arch"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 prefix="$work/$name/usr"
@@ -48,13 +65,13 @@ cat > "$work/debian/control" <<CONTROL
 Source: irispick
 
 Package: irispick
-Architecture: amd64
+Architecture: $deb_arch
 CONTROL
 deps=$(cd "$work" && dpkg-shlibdeps -O -edeb/usr/bin/irispick)
 cat > "$work/deb/DEBIAN/control" <<CONTROL
 Package: irispick
 Version: $pkg_version-1
-Architecture: amd64
+Architecture: $deb_arch
 Maintainer: IrisPick contributors <noreply@github.com>
 Homepage: https://github.com/ryans233/IrisPick
 Depends: ${deps#shlibs:Depends=}, libvulkan1, libxkbcommon0, libwayland-client0, fontconfig, hicolor-icon-theme,
@@ -65,6 +82,7 @@ CONTROL
 dpkg-deb --root-owner-group --build "$work/deb" "$dist/$name.deb"
 
 rpmbuild -bb --define "_topdir $work/rpmbuild" --define "iris_prefix $prefix" \
-    --define "iris_version $pkg_version" packaging/linux/irispick.spec
-cp "$work/rpmbuild/RPMS/x86_64/irispick-$pkg_version-1.x86_64.rpm" "$dist/$name.rpm"
+    --define "iris_version $pkg_version" --define "iris_arch $rpm_arch" \
+    --target "$rpm_arch" packaging/linux/irispick.spec
+cp "$work/rpmbuild/RPMS/$rpm_arch/irispick-$pkg_version-1.$rpm_arch.rpm" "$dist/$name.rpm"
 echo "Linux packages written to $dist"

@@ -75,10 +75,11 @@ The easiest way to install IrisPick is to download a build from
   permission. The menu bar item shows IrisPick; press `⌥⇧1` to capture the
   monitor under the cursor. Release builds are ad-hoc signed, so macOS may ask
   you to confirm opening the app.
-- **Linux** supports Wayland and X11. Install the x86_64 `.deb` or `.rpm`, or
-  extract the `.tar.gz` and run `./install-linux.sh`. Launch `irispick` and
-  press `Alt+Shift+1` to capture. See the [Linux guide](docs/linux.md) for
-  desktop permissions, manual shortcuts, NixOS and Arch Linux.
+- **Linux** supports Wayland and X11 on x86_64 and aarch64. Install the `.deb`
+  or `.rpm` for your architecture, or extract the `.tar.gz` and run
+  `./install-linux.sh`; a Flatpak manifest is also included. Launch `irispick`
+  and press `Alt+Shift+1` to capture. See the [Linux guide](docs/linux.md) for
+  desktop permissions, manual shortcuts, Flatpak, NixOS and Arch Linux.
 
 `Esc` closes the overlay and returns IrisPick to the tray. OCR models ship with
 the release packages, so there is no separate download or setup step.

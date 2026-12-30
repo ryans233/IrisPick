@@ -1,0 +1,201 @@
+app-id: io.github.irispick.IrisPick
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
+command: irispick
+
+finish-args:
+  # Wayland/X11 capture, Vulkan rendering and portal dialogs.
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --talk-name=org.freedesktop.portal.Desktop
+  # Desktop integration: KWin capture/window bridge, tray and GNOME helper.
+  - --talk-name=org.kde.KWin
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.StatusNotifierItem-2-1
+  - --talk-name=org.gnome.Shell
+  - --talk-name=org.gnome.Shell.Extensions
+  - --talk-name=io.github.irispick.IrisPick.GnomeWindowList
+  # AT-SPI control detection uses the accessibility bus.
+  - --talk-name=org.a11y.Bus
+  - --filesystem=xdg-run/at-spi
+  # The GNOME extension installer writes host dconf and user extensions.
+  - --talk-name=ca.desrt.dconf
+  - --filesystem=xdg-run/dconf
+  - --filesystem=~/.config/dconf:ro
+  - --env=DCONF_USER_CONFIG_DIR=.config/dconf
+  - --filesystem=xdg-data/gnome-shell/extensions:create
+  # Launch at login writes the host autostart entry.
+  - --filesystem=xdg-config/autostart:create
+  # Default quick-save destination and its ~/Pictures fallback.
+  - --filesystem=xdg-pictures/IrisPick:create
+  - --filesystem=~/Pictures/IrisPick:create
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/doc
+  - /share/man
+
+modules:
+  # The app consumes the portal PipeWire remote directly, so it needs the
+  # client library and its headers at build time. The freedesktop runtime/sdk
+  # does not ship them.
+  - name: pipewire
+    buildsystem: meson
+    builddir: true
+    config-opts:
+      - -Ddocs=disabled
+      - -Dman=disabled
+      - -Dexamples=disabled
+      - -Dtests=disabled
+      - -Dinstalled_tests=disabled
+      - -Dsession-managers=[]
+      - -Dgstreamer=disabled
+      - -Dgstreamer-device-provider=disabled
+      - -Dlibsystemd=disabled
+      - -Dlogind=disabled
+      - -Dsystemd-user-service=disabled
+      - -Dpipewire-alsa=disabled
+      - -Dpipewire-jack=disabled
+      - -Dpipewire-v4l2=disabled
+      - -Dalsa=disabled
+      - -Dbluez5=disabled
+      - -Dudev=disabled
+      - -Ddbus=disabled
+      - -Dffmpeg=disabled
+      - -Djack=disabled
+      - -Dv4l2=disabled
+      - -Dlibcamera=disabled
+      - -Dvulkan=disabled
+      - -Dpw-cat=disabled
+      - -Dsdl2=disabled
+      - -Dlibpulse=disabled
+      - -Droc=disabled
+      - -Davahi=disabled
+      - -Decho-cancel-webrtc=disabled
+      - -Dlibusb=disabled
+      - -Dx11=disabled
+      - -Dlibcanberra=disabled
+      - -Dlv2=disabled
+      - -Dlibmysofa=disabled
+      - -Dreadline=disabled
+      - -Dflatpak=disabled
+      - -Dgsettings=disabled
+    sources:
+      - type: archive
+        url: https://github.com/PipeWire/pipewire/archive/refs/tags/1.6.12.tar.gz
+        sha256: 73dd5d5c7e67993d33de0930df5189bd5cb8883d8e3c81ab7866b1370f029eb3
+
+  - name: irispick
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+      env:
+        CARGO_HOME: /run/build/irispick/cargo
+        LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+        PKG_CONFIG_PATH: /app/lib/pkgconfig:/app/share/pkgconfig
+    build-commands:
+      - |
+        set -eu
+        case "$(uname -m)" in
+          x86_64)
+            target=x86_64-unknown-linux-gnu
+            ort=ort/ort-x86_64.tar.lzma2
+            hash=02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678
+            ;;
+          aarch64)
+            target=aarch64-unknown-linux-gnu
+            ort=ort/ort-aarch64.tar.lzma2
+            hash=380c1b63eedf5671e7b39e4aa0f6c377ecc351c3a7b01ae708a707e73fb54709
+            ;;
+          *)
+            echo "unsupported architecture: $(uname -m)" >&2
+            exit 1
+            ;;
+        esac
+        python3 - "$ort" "ort-cache/dfbin/$target/$hash" <<'PY'
+        import io
+        import lzma
+        import os
+        import sys
+        import tarfile
+
+        archive_path, out_dir = sys.argv[1], sys.argv[2]
+        with open(archive_path, "rb") as fh:
+            raw = fh.read()
+        dec = lzma.LZMADecompressor(
+            format=lzma.FORMAT_RAW,
+            filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 1 << 26}],
+        )
+        tar_bytes = dec.decompress(raw)
+        os.makedirs(out_dir, exist_ok=True)
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                name = os.path.normpath(member.name)
+                if os.path.isabs(name) or name.startswith(".."):
+                    raise RuntimeError(f"unsafe archive entry: {member.name}")
+                dest = os.path.join(out_dir, name)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with tf.extractfile(member) as src, open(dest, "wb") as dst:
+                    dst.write(src.read())
+        PY
+      - |
+        export ORT_CACHE_DIR="$PWD/ort-cache"
+        export XDG_CACHE_HOME="$PWD/ort-cache"
+        cargo build --release --locked --offline -p irispick
+      - install -Dm755 target/release/irispick /app/bin/irispick
+      - |
+        desktop_id=io.github.irispick.IrisPick
+        assets="crates/iris-platform-linux/assets"
+        install -Dm644 "$assets/$desktop_id.desktop" "/app/share/applications/$desktop_id.desktop"
+        install -Dm644 "packaging/flatpak/$desktop_id.metainfo.xml" "/app/share/metainfo/$desktop_id.metainfo.xml"
+        for size in 16 24 32 48 64 128 256 512; do
+            icon="icons/hicolor/${size}x${size}/apps/$desktop_id.png"
+            install -Dm644 "$assets/$icon" "/app/share/$icon"
+        done
+        install -Dm644 "$assets/icons/hicolor/256x256/apps/$desktop_id.png" "/app/share/pixmaps/$desktop_id.png"
+      - |
+        ocr_dir=/app/share/irispick/ocr/ppocrv6-small
+        install -Dm644 ocr-models/det.onnx "$ocr_dir/det.onnx"
+        install -Dm644 ocr-models/rec.onnx "$ocr_dir/rec.onnx"
+        install -Dm644 crates/iris-ocr/assets/ppocrv6_small_dict.txt "$ocr_dir/dict.txt"
+        install -Dm644 crates/iris-ocr/assets/PaddleOCR-LICENSE.txt "$ocr_dir/PaddleOCR-LICENSE.txt"
+        install -Dm644 LICENSE CREDIT.md crates/iris-fonts/assets/LICENSE-tabler-icons.txt \
+            /app/share/licenses/irispick/
+    sources:
+      - cargo-sources.json
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - target
+      - type: file
+        url: https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx
+        sha256: d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e
+        dest: ocr-models
+        dest-filename: det.onnx
+      - type: file
+        url: https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx
+        sha256: 5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634
+        dest: ocr-models
+        dest-filename: rec.onnx
+      - type: file
+        url: https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/x86_64-unknown-linux-gnu.tar.lzma2
+        sha256: 02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678
+        dest: ort
+        dest-filename: ort-x86_64.tar.lzma2
+        only-arch: x86_64
+      - type: file
+        url: https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/aarch64-unknown-linux-gnu.tar.lzma2
+        sha256: 380c1b63eedf5671e7b39e4aa0f6c377ecc351c3a7b01ae708a707e73fb54709
+        dest: ort
+        dest-filename: ort-aarch64.tar.lzma2
+        only-arch: aarch64

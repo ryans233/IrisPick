@@ -7,7 +7,14 @@ use std::process::Command;
 
 const SERVICE_NAME: &str = "irispick.service";
 
-fn autostart_path() -> Option<PathBuf> {
+fn autostart_dir(flatpak: bool) -> Option<PathBuf> {
+    if flatpak {
+        // Flatpak overrides XDG_CONFIG_HOME into the sandbox. The manifest
+        // exposes the host autostart directory at its real path instead.
+        return std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(|home| PathBuf::from(home).join(".config").join("autostart"));
+    }
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -16,10 +23,18 @@ fn autostart_path() -> Option<PathBuf> {
                 .filter(|value| !value.is_empty())
                 .map(|home| PathBuf::from(home).join(".config"))
         })?;
-    Some(config.join("autostart").join("irispick.desktop"))
+    Some(config.join("autostart"))
+}
+
+fn autostart_path() -> Option<PathBuf> {
+    autostart_dir(crate::sandbox::flatpak_app_id().is_some())
+        .map(|dir| dir.join("irispick.desktop"))
 }
 
 fn systemd_user_unit_installed() -> bool {
+    if crate::sandbox::flatpak_app_id().is_some() {
+        return false;
+    }
     // A unit file on disk does not imply a running user manager.
     if !Command::new("systemctl")
         .args(["--user", "show-environment"])
@@ -58,6 +73,19 @@ fn escape_desktop_exec_arg(raw: &str) -> String {
     quoted
 }
 
+fn flatpak_desktop_entry(app_id: &str) -> Result<String, String> {
+    if app_id.is_empty()
+        || !app_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err("invalid Flatpak application id".to_owned());
+    }
+    Ok(format!(
+        "[Desktop Entry]\nType=Application\nName=IrisPick\nIcon=io.github.irispick.IrisPick\nExec=flatpak run {app_id} --daemon\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    ))
+}
+
 fn desktop_entry(exec: &Path) -> Result<String, String> {
     let path = exec.to_str().ok_or("autostart path is not UTF-8")?;
     if !exec.is_absolute() || path.chars().any(char::is_control) {
@@ -81,9 +109,8 @@ fn desktop_entry(exec: &Path) -> Result<String, String> {
     ))
 }
 
-fn set_enabled_at(path: &Path, exec: &Path, enabled: bool) -> Result<(), String> {
-    if enabled {
-        let entry = desktop_entry(exec)?;
+fn set_entry_at(path: &Path, entry: Option<&str>) -> Result<(), String> {
+    if let Some(entry) = entry {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
@@ -94,7 +121,19 @@ fn set_enabled_at(path: &Path, exec: &Path, enabled: bool) -> Result<(), String>
     Ok(())
 }
 
+fn set_enabled_at(path: &Path, exec: &Path, enabled: bool) -> Result<(), String> {
+    let entry = if enabled {
+        Some(desktop_entry(exec)?)
+    } else {
+        None
+    };
+    set_entry_at(path, entry.as_deref())
+}
+
 pub fn launch_at_login_enabled() -> Result<bool, String> {
+    if crate::sandbox::flatpak_app_id().is_some() {
+        return Ok(autostart_path().is_some_and(|path| path.is_file()));
+    }
     if systemd_user_unit_installed()
         && let Ok(output) = Command::new("systemctl")
             .args(["--user", "is-enabled", SERVICE_NAME])
@@ -113,6 +152,16 @@ pub fn launch_at_login_enabled() -> Result<bool, String> {
 }
 
 pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
+    if let Some(app_id) = crate::sandbox::flatpak_app_id() {
+        let path =
+            autostart_path().ok_or_else(|| "cannot resolve XDG autostart path".to_string())?;
+        let entry = if enabled {
+            Some(flatpak_desktop_entry(&app_id)?)
+        } else {
+            None
+        };
+        return set_entry_at(&path, entry.as_deref());
+    }
     if systemd_user_unit_installed() {
         let args: &[&str] = if enabled {
             &["--user", "enable", "--now", SERVICE_NAME]
@@ -144,6 +193,16 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flatpak_entry_runs_the_installed_app() {
+        let entry = flatpak_desktop_entry("io.github.irispick.IrisPick").unwrap();
+        assert!(entry.contains("Exec=flatpak run io.github.irispick.IrisPick --daemon"));
+        assert!(entry.contains("Icon=io.github.irispick.IrisPick"));
+        assert!(flatpak_desktop_entry("").is_err());
+        assert!(flatpak_desktop_entry("io.github.irispick.IrisPick\nExec=other").is_err());
+        assert!(flatpak_desktop_entry("org.example/other").is_err());
+    }
 
     #[test]
     fn fallback_entry_escapes_special_chars_and_allows_systemd_xdg_generator() {

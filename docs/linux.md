@@ -260,13 +260,45 @@ case the probe reports incompatible frames. Check **Last capture** and
 
 ### Release packages
 
-Download `IrisPick-v<version>-linux-x86_64` from
+Download `IrisPick-v<version>-linux-x86_64` or
+`IrisPick-v<version>-linux-aarch64` from
 [GitHub Releases](https://github.com/ryans233/IrisPick/releases/latest).
-Use the `.deb` or `.rpm` supported by your distribution, or extract the
-`.tar.gz` and run `./install-linux.sh` from its top-level directory for a
+Use the `.deb` or `.rpm` for your architecture and distribution, or extract
+the `.tar.gz` and run `./install-linux.sh` from its top-level directory for a
 user installation. All three include the OCR models. The archive uses the
 system libraries listed in [Building](building.md#linux-packages). For a user
 installation, include `~/.local/bin` in your shell's `PATH`.
+
+### Flatpak
+
+The repository includes a Flatpak manifest at
+`packaging/flatpak/io.github.irispick.IrisPick.yml`. It is not yet published
+on Flathub; build and install it locally with `flatpak-builder`:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub \
+    https://flathub.org/repo/flathub.flatpakrepo
+flatpak install --user -y flathub \
+    org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 \
+    org.freedesktop.Sdk.Extension.rust-stable//26.08 \
+    org.freedesktop.Sdk.Extension.llvm22//26.08
+flatpak-builder --user --install --force-clean build-flatpak \
+    packaging/flatpak/io.github.irispick.IrisPick.yml
+flatpak run io.github.irispick.IrisPick
+```
+
+The sandbox keeps its settings under
+`~/.var/app/io.github.irispick.IrisPick/` and saves quick screenshots to
+`$XDG_PICTURES_DIR/IrisPick` (falling back to `~/Pictures/IrisPick`). Launch
+at login writes `~/.config/autostart/irispick.desktop`; the manifest grants
+access to the autostart and user GNOME extension directories. Inside Flatpak
+the GNOME extension is installed only for the current user (the `pkexec`
+fallback is unavailable), and KWin/AT-SPI/tray integration depends on the
+D-Bus names allowed by the manifest. The tray name is fixed to
+`org.kde.StatusNotifierItem-2-1`; another Flatpak tray app using the same
+sandbox PID can conflict with it, while resident commands and IPC keep
+working. Desktop, portal, tray and GNOME-extension checks still follow the
+[verification matrix](linux-verification.md).
 
 ### Start at login
 
@@ -331,10 +363,19 @@ to `environment.systemPackages` / `systemd.packages`.
 
 ### Arch Linux (AUR / `makepkg`)
 
-Build the [VCS package](../packaging/aur/PKGBUILD) from the checkout.
+Build the stable package from a release tag tarball:
 
 ```sh
-cd packaging/aur
+cd packaging/aur/irispick
+makepkg -si
+systemctl --user enable --now irispick.service
+```
+
+Or build the [VCS package](../packaging/aur/irispick-git/PKGBUILD) from the
+checkout:
+
+```sh
+cd packaging/aur/irispick-git
 makepkg -si
 systemctl --user enable --now irispick.service
 ```
@@ -342,6 +383,8 @@ systemctl --user enable --now irispick.service
 `makepkg` fetches sources, Cargo dependencies, the pinned OCR models and the
 prebuilt ONNX Runtime archive. It runs the build and tests offline, then
 installs the app, user service, desktop entry, icons and licenses under `/usr`.
+The stable `PKGBUILD` points at the `v${pkgver}` tag; update `pkgver` and its
+source checksum together for each release.
 
 ### Local user install from a checkout
 

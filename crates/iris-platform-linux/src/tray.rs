@@ -443,7 +443,12 @@ pub(crate) async fn run_tray(
     hotkeys: HotkeySettings,
     cmd_rx: async_channel::Receiver<TrayCommand>,
 ) {
-    let service_name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
+    let pid = if crate::sandbox::flatpak_app_id().is_some() {
+        2
+    } else {
+        std::process::id()
+    };
+    let service_name = format!("org.kde.StatusNotifierItem-{pid}-1");
     let revision = Arc::new(AtomicU32::new(1));
     let item = StatusNotifierItem {
         callback: callback.clone(),

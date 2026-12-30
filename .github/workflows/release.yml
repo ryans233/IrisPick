@@ -89,7 +89,15 @@ jobs:
           if-no-files-found: error
 
   linux:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - run: scripts/ci-linux-deps.sh
@@ -103,12 +111,12 @@ jobs:
       - name: Verify packages, offline OCR, Wayland and X11
         run: |
           scripts/package-linux.sh "$GITHUB_REF_NAME"
-          scripts/test-linux-packages.sh "$GITHUB_REF_NAME"
+          scripts/test-linux-packages.sh "$GITHUB_REF_NAME" "${{ matrix.arch }}"
       - name: Install and remove native Linux packages in clean containers
-        run: scripts/test-linux-install.sh "$GITHUB_REF_NAME"
+        run: scripts/test-linux-install.sh "$GITHUB_REF_NAME" "${{ matrix.arch }}"
       - uses: actions/upload-artifact@v7
         with:
-          name: IrisPick-${{ github.ref_name }}-linux-x86_64
+          name: IrisPick-${{ github.ref_name }}-linux-${{ matrix.arch }}
           path: target/linux-dist/IrisPick-*
           if-no-files-found: error
 

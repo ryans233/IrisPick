@@ -114,10 +114,15 @@ pub(super) fn runtime_ipc_paths_from(
 }
 
 pub(super) fn runtime_ipc_paths() -> Result<(PathBuf, PathBuf), String> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|val| !val.is_empty())
-        .map(PathBuf::from);
+    let runtime = crate::sandbox::runtime_dir();
     let uid = unsafe { libc::getuid() };
+    if crate::sandbox::flatpak_app_id().is_some()
+        && let Some(app_runtime) = runtime.as_deref()
+    {
+        // Other instances of the same Flatpak share this host directory even
+        // though each invocation has a private XDG_RUNTIME_DIR.
+        ensure_private_ipc_dir(app_runtime, uid)?;
+    }
     // Pin commands can contain private text or local file paths. An invalid
     // XDG_RUNTIME_DIR must not expose the socket in a shared directory.
     let private = runtime.as_deref().filter(|path| {

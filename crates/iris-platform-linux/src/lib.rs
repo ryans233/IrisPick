@@ -16,6 +16,7 @@ mod gpu;
 mod pin_menu;
 mod pipewire_capture;
 mod portal;
+mod sandbox;
 mod service;
 mod startup;
 mod tray;

@@ -2,7 +2,16 @@
 # BuildKit gives the package manager a disposable root and the probes no network.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-name="target/linux-dist/IrisPick-v${1#v}-linux-x86_64"
+arch=${2:-$(uname -m)}
+case $arch in
+    x86_64|amd64) arch=x86_64 docker_arch=amd64 ;;
+    aarch64|arm64) arch=aarch64 docker_arch=arm64 ;;
+    *)
+        echo "unsupported architecture: $arch" >&2
+        exit 1
+        ;;
+esac
+name="target/linux-dist/IrisPick-v${1#v}-linux-$arch"
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT
 cp crates/iris-ocr/tests/data/synthetic_ui.png scripts/test-linux-desktop.sh "$context"
@@ -20,7 +29,7 @@ for format in deb rpm; do
         rpm) base=fedora:44 ;;
     esac
     cp "$name.$format" "$context/irispick.$format"
-    DOCKER_BUILDKIT=1 docker build --no-cache --progress=plain --platform=linux/amd64 \
+    DOCKER_BUILDKIT=1 docker build --no-cache --progress=plain --platform="linux/$docker_arch" \
         --build-arg BASE="$base" --build-arg FORMAT="$format" "$context"
     rm "$context/irispick.$format"
 done
