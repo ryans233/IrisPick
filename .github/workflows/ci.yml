@@ -106,7 +106,15 @@ jobs:
         run: scripts/test-flatpak.sh
 
   ubuntu:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - run: scripts/ci-linux-deps.sh
@@ -131,11 +139,24 @@ jobs:
       - name: Package and test Linux installers on headless Wayland and X11
         run: |
           scripts/package-linux.sh 0.0.0-ci target/debug/irispick
-          scripts/test-linux-packages.sh 0.0.0-ci
+          scripts/test-linux-packages.sh 0.0.0-ci "${{ matrix.arch }}"
       - name: Install and remove native Linux packages in clean containers
-        run: scripts/test-linux-install.sh 0.0.0-ci
-      - uses: actions/upload-artifact@v7
+        run: scripts/test-linux-install.sh 0.0.0-ci "${{ matrix.arch }}"
+      - name: Upload Linux tarball
+        uses: actions/upload-artifact@v7
         with:
-          name: irispick-Linux-x86_64-debug
-          path: target/linux-dist/IrisPick-*
+          name: irispick-Linux-${{ matrix.arch }}-debug-tar-gz
+          path: target/linux-dist/IrisPick-*-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+      - name: Upload Linux deb package
+        uses: actions/upload-artifact@v7
+        with:
+          name: irispick-Linux-${{ matrix.arch }}-debug-deb
+          path: target/linux-dist/IrisPick-*-linux-${{ matrix.arch }}.deb
+          if-no-files-found: error
+      - name: Upload Linux rpm package
+        uses: actions/upload-artifact@v7
+        with:
+          name: irispick-Linux-${{ matrix.arch }}-debug-rpm
+          path: target/linux-dist/IrisPick-*-linux-${{ matrix.arch }}.rpm
           if-no-files-found: error
