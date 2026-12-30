@@ -18,8 +18,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
@@ -128,6 +128,26 @@ impl iris_platform::AppService for PlatformService {
                     LPARAM(0),
                 );
             }
+        }
+    }
+
+    fn notify(&self, title: &str, body: &str) {
+        let hwnd = *self.hwnd.lock().unwrap_or_else(|e| e.into_inner());
+        if hwnd == 0 {
+            return;
+        }
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: HWND(hwnd as *mut core::ffi::c_void),
+            uID: 1,
+            uFlags: NIF_INFO,
+            dwInfoFlags: NIIF_INFO,
+            ..Default::default()
+        };
+        copy_wide(&mut nid.szInfoTitle, title);
+        copy_wide(&mut nid.szInfo, body);
+        if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) }.as_bool() {
+            log::warn!("Shell_NotifyIconW(NIM_MODIFY, NIF_INFO) failed");
         }
     }
 }
@@ -537,6 +557,20 @@ fn update_tray_tip(hwnd: HWND) {
 
 fn to_wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Copy a UTF-16 string into a fixed `NOTIFYICONDATAW` buffer, keeping a NUL
+/// terminator and truncating on a code-unit boundary if it does not fit.
+fn copy_wide(dst: &mut [u16], text: &str) {
+    let Some(last) = dst.len().checked_sub(1) else {
+        return;
+    };
+    let mut len = 0;
+    for unit in text.encode_utf16().take(last) {
+        dst[len] = unit;
+        len += 1;
+    }
+    dst[len] = 0;
 }
 
 /// Create the single-instance mutex. Returns `false` for a secondary launch.

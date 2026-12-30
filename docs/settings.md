@@ -40,7 +40,7 @@ The window groups pages into three sections.
 | --- | --- |
 | Interaction | **Hotkeys** (global + overlay shortcuts), **Screenshot** (color picker, magnifier, shortcut hint card), **Annotations** (per-tool starting styles), **Pin** (opacity, text width) |
 | Output | **Save** (templates, formats, auto save), **HDR** (curve, presets, preview scene) |
-| System | **Advanced** (language, launch at login, render backend, keep-warm cache, element detection), **Diagnostics** (capabilities and permissions), **Manage** (JSON document import/export, settings file) |
+| System | **Advanced** (language, launch at login, updates, render backend, keep-warm cache, element detection), **Diagnostics** (capabilities and permissions), **Manage** (JSON document import/export, settings file) |
 
 Behavior:
 
@@ -65,6 +65,25 @@ Behavior:
 - **Manage** exports the current fields to JSON text or a file and imports
   them back into the form. Importing loads values but does not apply them;
   review the pages and click **Apply**.
+
+### Updates
+
+The **About** window has a **Check for updates** action that checks GitHub
+Releases when clicked. When a newer version exists, a **New version available**
+link appears next to the version number and opens the release page on GitHub.
+With **Settings → Advanced → Updates → Check for updates on startup** enabled
+(the default), the resident app also checks once after startup and reports a
+newer release through the OS notification (tray balloon on Windows,
+Notification Center on macOS, notification daemon over D-Bus on Linux).
+Disabling the setting skips only the startup check; the About window still
+checks when you click **Check for updates**.
+
+This release check is the application's only runtime network request. It asks
+`api.github.com` for the public latest-release JSON with a standard
+`IrisPick/<version>` User-Agent and sends no screenshots, OCR text, clipboard
+content or telemetry. Set `IRISPICK_CHECK_UPDATES_ON_STARTUP=0` to skip the
+automatic startup request; clicking **Check for updates** in About still
+performs a check.
 
 ### HDR page
 
@@ -93,6 +112,7 @@ Boolean variables use the same `truthy` rule: `""`, `0`, `false`, `no` and
 | `win_backend` | `IRISPICK_WIN_BACKEND` | `auto` | `auto` / `d3d11` / `wgpu`; CLI `--win-backend` wins; restart required |
 | `language` | `IRISPICK_LANGUAGE` | `system` | `system` / `en` / `zh-CN` (locale tags such as `en-US`, `zh-Hans` and aliases like `中文` are accepted) |
 | `launch_at_login` | `IRISPICK_LAUNCH_AT_LOGIN` | off | Written to the OS startup integration only when Apply is clicked |
+| `check_updates_on_startup` | `IRISPICK_CHECK_UPDATES_ON_STARTUP` | on | Check the latest GitHub release after startup and notify when a newer version exists |
 | `color_formats` | `IRISPICK_COLOR_FORMATS` | `rgb,#hex` | Comma list of up to eight of `rgb,bgr,hex,#hex,HEX,#HEX,hsv,hsl`, in cycle order; first slot must be valid; lowercase and uppercase hex forms are separate entries preserved across settings edits |
 | `color_picker_on_alt` | `IRISPICK_COLOR_PICKER_ON_ALT` | on | Hold Alt/Option to show the pixel magnifier after a selection exists; with no selection the magnifier is shown automatically. When off, the magnifier is limited to the no-selection state |
 | `magnifier_zoom` | `IRISPICK_MAGNIFIER_ZOOM` | `11` | 1–100× |

@@ -2042,6 +2042,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-screen-capture-kit",
+ "objc2-user-notifications 0.3.2",
  "thiserror 2.0.21",
  "wgpu",
  "winit",
@@ -2084,6 +2085,7 @@ dependencies = [
  "iris-config",
  "iris-core",
  "iris-i18n",
+ "iris-update",
  "log",
  "winit",
 ]
@@ -2126,6 +2128,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "iris-update"
+version = "1.0.0"
+dependencies = [
+ "iris-i18n",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "irispick"
 version = "1.0.0"
 dependencies = [
@@ -2142,9 +2153,11 @@ dependencies = [
  "iris-platform",
  "iris-render",
  "iris-ui",
+ "iris-update",
  "log",
  "rfd",
  "serde_json",
+ "ureq",
  "winit",
 ]
 
@@ -3136,7 +3149,7 @@ dependencies = [
  "objc2-quartz-core 0.2.2",
  "objc2-symbols",
  "objc2-uniform-type-identifiers 0.2.2",
- "objc2-user-notifications",
+ "objc2-user-notifications 0.2.2",
 ]
 
 [[package]]
@@ -3183,6 +3196,18 @@ dependencies = [
  "objc2 0.5.3",
  "objc2-core-location",
  "objc2-foundation 0.2.2",
+]
+
+[[package]]
+name = "objc2-user-notifications"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
@@ -4584,6 +4609,7 @@ dependencies = [
  "ureq-proto",
  "utf8-zero",
  "webpki-roots",
+ "winreg",
 ]
 
 [[package]]

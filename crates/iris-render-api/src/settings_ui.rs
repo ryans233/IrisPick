@@ -111,7 +111,9 @@ impl Tab {
             Tab::Pin => iris_i18n::t("Default appearance and text layout for pin windows."),
             Tab::Save => iris_i18n::t("File name templates, image formats and auto-save."),
             Tab::Hdr => iris_i18n::t("HDR to SDR mapping curve and preview."),
-            Tab::Advanced => iris_i18n::t("Render backend, keep-warm cache and element detection."),
+            Tab::Advanced => iris_i18n::t(
+                "Language, updates, render backend, keep-warm cache and element detection.",
+            ),
             Tab::Diagnostics => {
                 iris_i18n::t("Detected platform capabilities, permissions and runtime features.")
             }
@@ -497,6 +499,7 @@ impl SettingsUi {
                 r.linux_elements = defaults.linux_elements;
                 r.linux_atspi = defaults.linux_atspi;
                 r.launch_at_login = defaults.launch_at_login;
+                r.check_updates_on_startup = defaults.check_updates_on_startup;
             }
             Tab::Pin => {
                 let defaults = RuntimeSettings::default();
@@ -1591,6 +1594,25 @@ impl SettingsUi {
                     ui,
                     iris_i18n::t(
                         "Applied through system startup items. On macOS, allow IrisPick in Login Items if prompted.",
+                    ),
+                );
+            },
+        );
+
+        card(
+            ui,
+            iris_i18n::t("Updates"),
+            Some(iris_i18n::t("Check GitHub releases for a newer version.")),
+            |ui| {
+                toggle(
+                    ui,
+                    iris_i18n::t("Check for updates on startup"),
+                    &mut self.runtime.check_updates_on_startup,
+                );
+                hint(
+                    ui,
+                    iris_i18n::t(
+                        "When enabled, IrisPick checks GitHub after startup and notifies you when a newer version is available. Use Check for updates in About to check on demand and open the GitHub release.",
                     ),
                 );
             },

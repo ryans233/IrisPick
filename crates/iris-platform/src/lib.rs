@@ -160,6 +160,11 @@ pub trait AppService {
     /// Refresh language-dependent native chrome (tray menu/tooltip) after the
     /// interface language changes at runtime. Default is a no-op.
     fn refresh_language(&self) {}
+
+    /// Show a transient OS notification (tray balloon on Windows, Notification
+    /// Center on macOS, notification daemon on Linux). Default is a no-op for
+    /// backends without one.
+    fn notify(&self, _title: &str, _body: &str) {}
 }
 
 /// Screen capture backend. Implementations own their capture thread/session

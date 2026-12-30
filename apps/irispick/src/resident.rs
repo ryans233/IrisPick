@@ -13,11 +13,12 @@ use iris_core::frame::{CapturedFrame, MonitorInfo};
 use iris_core::pin::{PinImage, decode_image_bytes, pin_image_padding_px};
 use iris_platform::{AppEvent, AppService, CaptureError, Platform};
 use iris_render::{
-    AboutUi, RendererHost, RendererInit, RendererKind, SettingsUi, SimpleUi, SimpleWindow,
-    SimpleWindowHost, SimpleWindowOptions,
+    AboutUi, AboutUpdate, RendererHost, RendererInit, RendererKind, SettingsUi, SimpleUi,
+    SimpleWindow, SimpleWindowHost, SimpleWindowOptions,
 };
 use iris_ui::overlay::{OverlayAction, OverlaySession};
 use iris_ui::pin::{PinSource, PinUi};
+use iris_update::{UpdateStatus, UpdateStore};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
@@ -81,6 +82,12 @@ enum UserEvent {
     ApplySettings {
         runtime: Box<RuntimeSettings>,
         hotkeys: iris_config::HotkeySettings,
+    },
+    /// The background GitHub release check finished. `notify` is true for the
+    /// startup check, which reports a newer version through the platform.
+    UpdateChecked {
+        status: UpdateStatus,
+        notify: bool,
     },
     Quit,
     /// Benchmark-only: park the current overlay so the next cycle is measured.
@@ -224,6 +231,8 @@ pub(super) fn run_resident(
         window_host: iris_render::window_host(kind),
         synthetic_frame,
         settings,
+        update_store: UpdateStore::new(),
+        startup_update_checked: false,
         warm_deadline: None,
         fx_prewarm_deadline: None,
         anchor: None,
@@ -374,6 +383,10 @@ struct Resident {
     synthetic_frame: bool,
     settings: RuntimeSettings,
     hotkeys: iris_config::HotkeySettings,
+    /// Shared result of the latest GitHub release check.
+    update_store: UpdateStore,
+    /// The startup release check runs once even if `resumed` fires again.
+    startup_update_checked: bool,
     /// Parked overlay is kept for fast follow-up screenshots, then released.
     park_deadline: Option<Instant>,
     /// After this deadline the parked overlay drops swapchain/egui allocations
@@ -400,6 +413,14 @@ impl ApplicationHandler<UserEvent> for Resident {
         self.ensure_platform(event_loop);
         if self.startup_error.is_some() {
             return;
+        }
+        if self.settings.check_updates_on_startup
+            && !self.startup_update_checked
+            && self.bench.is_none()
+            && self.pin_auto_exit.is_none()
+        {
+            self.startup_update_checked = true;
+            self.start_update_check(true);
         }
         let can_hide_windows = self
             .backend
@@ -569,6 +590,25 @@ impl ApplicationHandler<UserEvent> for Resident {
                         iris_native::element_preferences(&self.settings),
                     );
                     session.window().request_redraw();
+                }
+            }
+            UserEvent::UpdateChecked { status, notify } => {
+                if notify
+                    && let UpdateStatus::Available {
+                        current, version, ..
+                    } = &status
+                    && let Some(service) = self.platform.as_ref()
+                {
+                    service.notify(
+                        iris_i18n::t("IrisPick update available"),
+                        &iris_i18n::tf(
+                            "Version {version} is available (you have {current}). Open About to view the release.",
+                            &[("version", version), ("current", current)],
+                        ),
+                    );
+                }
+                if let Some(about) = &self.about {
+                    about.window().request_redraw();
                 }
             }
             UserEvent::Quit => event_loop.exit(),
@@ -1255,15 +1295,38 @@ impl Resident {
         }
     }
 
+    fn start_update_check(&self, notify: bool) {
+        let store = self.update_store.clone();
+        let proxy = self.proxy.clone();
+        crate::update::spawn_check(store, move |status| {
+            let _ = proxy.send_event(UserEvent::UpdateChecked { status, notify });
+        });
+    }
+
     fn open_about(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(about) = &self.about {
             about.window().focus_window();
             return;
         }
+        let check_store = self.update_store.clone();
+        let proxy = self.proxy.clone();
+        let update = AboutUpdate {
+            state: self.update_store.clone(),
+            check: Box::new(move || {
+                let store = check_store.clone();
+                let proxy = proxy.clone();
+                crate::update::spawn_check(store, move |status| {
+                    let _ = proxy.send_event(UserEvent::UpdateChecked {
+                        status,
+                        notify: false,
+                    });
+                });
+            }),
+        };
         match self.window_host.create(
             event_loop,
             about_window_options(event_loop),
-            Box::new(AboutUi::new()),
+            Box::new(AboutUi::new().with_update(update)),
         ) {
             Ok(about) => {
                 // On macOS the status-item click does not activate the
