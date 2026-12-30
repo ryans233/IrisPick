@@ -101,8 +101,8 @@ pub struct RuntimeSettings {
     /// stored value only remembers the user's choice.
     pub launch_at_login: bool,
     /// Check GitHub releases shortly after startup and notify when a newer
-    /// version is available. On by default; the About window can check
-    /// silently regardless of this setting.
+    /// version is available. On by default; the About window can check on
+    /// demand regardless of this setting.
     pub check_updates_on_startup: bool,
     /// Enabled colour formats, in `Shift` cycle order (`None` = disabled).
     pub color_formats: [Option<ColorFormat>; 6],

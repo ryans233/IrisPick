@@ -475,6 +475,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Updates", "更新"),
     ("New version available", "有新版本"),
     ("View GitHub release", "查看 GitHub 发布页"),
+    ("Check for updates", "检查更新"),
+    ("Checking for updates…", "正在检查更新…"),
+    ("Up to date (v{version})", "已是最新版本 (v{version})"),
+    ("Update check failed", "检查更新失败"),
     ("IrisPick update available", "IrisPick 有可用更新"),
     (
         "Version {version} is available (you have {current}). Open About to view the release.",
@@ -719,8 +723,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ),
     ("Check for updates on startup", "启动时检查更新"),
     (
-        "When enabled, IrisPick checks GitHub after startup and notifies you when a newer version is available. Opening About also checks and links to the GitHub release.",
-        "开启后，IrisPick 会在启动后检查 GitHub，发现新版本时发送系统通知；打开“关于”页面时也会检查并给出 GitHub 发布页链接。",
+        "When enabled, IrisPick checks GitHub after startup and notifies you when a newer version is available. Use Check for updates in About to check on demand and open the GitHub release.",
+        "开启后，IrisPick 会在启动后检查 GitHub，发现新版本时发送系统通知；可在“关于”页面点击“检查更新”按需查询并打开 GitHub 发布页。",
     ),
     ("Render Backend", "渲染后端"),
     (

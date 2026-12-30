@@ -31,8 +31,9 @@ const TEXT: Color32 = Color32::from_rgb(230, 230, 236);
 const MUTED: Color32 = Color32::from_rgb(145, 145, 156);
 const ACCENT: Color32 = Color32::from_rgb(124, 140, 248);
 
-/// App-provided hooks for the About window's silent update check. The app owns
-/// the background check; the UI only renders the shared state.
+/// App-provided hooks for the About window's update check. The app owns the
+/// background check; the UI only renders the shared state and starts a check
+/// when the user clicks **Check for updates**.
 pub struct AboutUpdate {
     pub state: UpdateStore,
     pub check: Box<dyn FnMut()>,
@@ -43,7 +44,6 @@ pub struct AboutUpdate {
 pub struct AboutUi {
     icon: Option<TextureHandle>,
     update: Option<AboutUpdate>,
-    auto_checked: bool,
 }
 
 impl AboutUi {
@@ -51,8 +51,8 @@ impl AboutUi {
         Self::default()
     }
 
-    /// Wire the silent update check that appends a release link next to the
-    /// version when a newer build is available.
+    /// Wire the update check and append a release link next to the version
+    /// when a newer build is available.
     pub fn with_update(mut self, update: AboutUpdate) -> Self {
         self.update = Some(update);
         self
@@ -80,18 +80,10 @@ impl SimpleUi for AboutUi {
     fn show(&mut self, ctx: &Context, raw: egui::RawInput) -> (egui::FullOutput, bool) {
         let icon = self.icon_texture(ctx);
         let mut close = false;
-        if !self.auto_checked
-            && let Some(update) = &mut self.update
-        {
-            self.auto_checked = true;
-            (update.check)();
-        }
-        let status = self.update.as_ref().map(|update| update.state.status());
+        let update = &mut self.update;
+        let status = update.as_ref().map(|update| update.state.status());
         let checking = matches!(status, Some(UpdateStatus::Checking));
-        let available = self
-            .update
-            .as_ref()
-            .and_then(|update| update.state.available());
+        let available = update.as_ref().and_then(|update| update.state.available());
         let output =
             ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default()
@@ -162,6 +154,48 @@ impl SimpleUi for AboutUi {
                                 .size(11.0)
                                 .color(MUTED),
                             );
+                            if let Some(update) = update.as_mut() {
+                                ui.add_space(2.0);
+                                if checking {
+                                    ui.label(
+                                        RichText::new(iris_i18n::t("Checking for updates…"))
+                                            .size(11.0)
+                                            .color(MUTED),
+                                    );
+                                } else if ui
+                                    .link(
+                                        RichText::new(iris_i18n::t("Check for updates"))
+                                            .size(11.0)
+                                            .color(ACCENT),
+                                    )
+                                    .clicked()
+                                {
+                                    (update.check)();
+                                    ui.ctx().request_repaint();
+                                } else {
+                                    match &status {
+                                        Some(UpdateStatus::UpToDate { latest, .. }) => {
+                                            ui.label(
+                                                RichText::new(iris_i18n::tf(
+                                                    "Up to date (v{version})",
+                                                    &[("version", latest)],
+                                                ))
+                                                .size(11.0)
+                                                .color(MUTED),
+                                            );
+                                        }
+                                        Some(UpdateStatus::Failed { message }) => {
+                                            ui.label(
+                                                RichText::new(iris_i18n::t("Update check failed"))
+                                                    .size(11.0)
+                                                    .color(MUTED),
+                                            )
+                                            .on_hover_text(message);
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
                         });
 
                         ui.add_space(18.0);

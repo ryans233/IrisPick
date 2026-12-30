@@ -12,14 +12,16 @@ the OCR models.
 No. Capture, OCR, QR decoding and annotation all run locally on your machine.
 IrisPick has no account or telemetry, and never uploads screenshots, recognized
 text or clipboard content. The only runtime network request is the GitHub
-release check: opening **About** fetches the latest release metadata from
-`api.github.com` to show a newer-version link, and the startup check does the
-same once by default when **Check for updates on startup** is enabled. Set
+release check: clicking **Check for updates** in **About** fetches the latest
+release metadata from `api.github.com` to show a newer-version link, and the
+startup check does the same once by default when
+**Check for updates on startup** is enabled. Set
 `IRISPICK_CHECK_UPDATES_ON_STARTUP=0` (or disable the setting) to skip the
-startup check; opening About still performs one check. The request uses the
-standard `IrisPick/<version>` User-Agent and sends no local data. The OCR models
-are local ONNX files. Build-time steps may download files:
-`scripts/fetch-ocr-models.py`, the `ort` crate's `download-binaries` feature in
+startup check; clicking **Check for updates** in About still performs one
+check. The request uses the standard `IrisPick/<version>` User-Agent and sends
+no local data. The OCR models are local ONNX files. Build-time steps may
+download files: `scripts/fetch-ocr-models.py`, the `ort` crate's
+`download-binaries` feature in
 default builds, and the Nix/AUR package recipes fetching models or ONNX
 Runtime.
 

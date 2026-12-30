@@ -1630,7 +1630,7 @@ impl SettingsUi {
                 hint(
                     ui,
                     iris_i18n::t(
-                        "When enabled, IrisPick checks GitHub after startup and notifies you when a newer version is available. Opening About also checks and links to the GitHub release.",
+                        "When enabled, IrisPick checks GitHub after startup and notifies you when a newer version is available. Use Check for updates in About to check on demand and open the GitHub release.",
                     ),
                 );
             },

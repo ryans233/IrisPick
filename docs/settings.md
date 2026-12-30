@@ -68,20 +68,22 @@ Behavior:
 
 ### Updates
 
-The **About** window silently checks GitHub Releases when opened. When a
-newer version exists, a **New version available** link appears next to the
-version number and opens the release page on GitHub. With **Settings →
-Advanced → Updates → Check for updates on startup** enabled (the default),
-the resident app also checks once after startup and reports a newer release
-through the OS notification (tray balloon on Windows, Notification Center on
-macOS, notification daemon over D-Bus on Linux). Disabling the setting skips
-only the startup check; the About window still checks when opened.
+The **About** window has a **Check for updates** action that checks GitHub
+Releases when clicked. When a newer version exists, a **New version available**
+link appears next to the version number and opens the release page on GitHub.
+With **Settings → Advanced → Updates → Check for updates on startup** enabled
+(the default), the resident app also checks once after startup and reports a
+newer release through the OS notification (tray balloon on Windows,
+Notification Center on macOS, notification daemon over D-Bus on Linux).
+Disabling the setting skips only the startup check; the About window still
+checks when you click **Check for updates**.
 
 This release check is the application's only runtime network request. It asks
 `api.github.com` for the public latest-release JSON with a standard
 `IrisPick/<version>` User-Agent and sends no screenshots, OCR text, clipboard
 content or telemetry. Set `IRISPICK_CHECK_UPDATES_ON_STARTUP=0` to skip the
-automatic startup request; opening About still performs a check.
+automatic startup request; clicking **Check for updates** in About still
+performs a check.
 
 ### HDR page
 
