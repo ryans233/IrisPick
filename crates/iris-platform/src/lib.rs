@@ -20,6 +20,7 @@
 pub use iris_element::UiElementDetector;
 use std::sync::Arc;
 
+use iris_core::export::SaveFormat;
 use iris_core::frame::{CapturedFrame, MonitorInfo};
 
 /// Outcome of ensuring the platform element-detection helper is active.
@@ -100,8 +101,11 @@ pub enum AppEvent {
 pub enum PinMenuAction {
     CopyImage,
     SaveImage,
+    SaveImageAs,
     CopyOriginal,
     SaveOriginal,
+    /// Format chosen from the save-as submenu.
+    SaveImageFormat(SaveFormat),
     Thumbnail,
     Brighten,
     Darken,
@@ -123,8 +127,16 @@ impl PinMenuAction {
         match self {
             Self::CopyImage => iris_i18n::t("Copy image"),
             Self::SaveImage => iris_i18n::t("Save image"),
+            Self::SaveImageAs => iris_i18n::t("Save image as…"),
             Self::CopyOriginal => iris_i18n::t("Copy original image"),
             Self::SaveOriginal => iris_i18n::t("Save original image as"),
+            Self::SaveImageFormat(format) => match format {
+                SaveFormat::Png => iris_i18n::t("Save as PNG"),
+                SaveFormat::Jpeg => iris_i18n::t("Save as JPG"),
+                SaveFormat::Webp => iris_i18n::t("Save as WebP"),
+                SaveFormat::Bmp => iris_i18n::t("Save as BMP"),
+                SaveFormat::Gif => iris_i18n::t("Save as GIF"),
+            },
             Self::Thumbnail => iris_i18n::t("Thumbnail mode"),
             Self::Brighten => iris_i18n::t("Brightness +10%"),
             Self::Darken => iris_i18n::t("Brightness -10%"),

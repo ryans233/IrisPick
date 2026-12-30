@@ -26,25 +26,6 @@ impl AutoSaveTrigger {
     }
 }
 
-fn format_label(format: SaveFormat) -> &'static str {
-    match format {
-        SaveFormat::Png => "PNG",
-        SaveFormat::Jpeg => "JPG",
-        SaveFormat::Webp => "WebP",
-        SaveFormat::Bmp => "BMP",
-        SaveFormat::Gif => "GIF",
-    }
-}
-
-/// The save dialog can temporarily override the configured format; its chosen
-/// file extension decides which encoder runs for this one file.
-fn format_from_path(path: &Path, fallback: SaveFormat) -> SaveFormat {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .and_then(SaveFormat::parse)
-        .unwrap_or(fallback)
-}
-
 impl OverlaySession {
     /// Crop of the live selection with pending annotation edits applied,
     /// together with the crop's rectangle in global physical screen
@@ -239,50 +220,40 @@ impl OverlaySession {
         Ok(())
     }
 
-    /// Manual save: the dialog offers all formats and can temporarily override
-    /// the configured one via the selected file type / extension.
-    /// `Ok(false)` when the dialog was cancelled.
+    /// Manual save with the configured format. `Ok(false)` when the dialog was
+    /// cancelled.
     pub(super) fn save_image(&mut self) -> Result<bool, String> {
+        self.save_image_with_format(self.save.format)
+    }
+
+    /// Manual save with a temporary format override from the toolbar menu.
+    /// The native dialog receives the retargeted filename and one combined
+    /// image filter; a typed supported extension still overrides the format.
+    pub(super) fn save_image_with_format(&mut self, format: SaveFormat) -> Result<bool, String> {
         self.commit_text_editor();
         let started = Instant::now();
         let crop = self.build_crop()?;
         let t_read = started.elapsed();
 
-        let path = match std::env::var_os("IRISPICK_SAVE_PATH") {
-            Some(path) => PathBuf::from(path),
+        let (path, format) = match std::env::var_os("IRISPICK_SAVE_PATH") {
+            Some(path) => crate::save_dialog::resolve_path(PathBuf::from(path), format),
             None => {
                 let name = expand(&self.save.manual_template, &self.save_context())?;
-                let mut dialog = rfd::FileDialog::new().set_file_name(name);
-                // Configured format first so its extension is the default.
-                for format in std::iter::once(self.save.format).chain(
-                    SaveFormat::ALL
-                        .into_iter()
-                        .filter(|format| *format != self.save.format),
-                ) {
-                    dialog = dialog.add_filter(format_label(format), &[format.extension()]);
-                }
-                if let Some(dir) = self
+                let name = crate::save_dialog::with_format_extension(&name, format);
+                let dir = self
                     .platform
                     .window
                     .pictures_dir()
-                    .or_else(iris_config::paths::pictures_dir)
-                {
-                    let _ = std::fs::create_dir_all(&dir);
-                    dialog = dialog.set_directory(dir);
-                }
-                match dialog.set_parent(&*self.window).save_file() {
-                    Some(path) => path,
+                    .or_else(iris_config::paths::pictures_dir);
+                let dialog =
+                    crate::save_dialog::dialog_for(&name, format, dir).set_parent(&*self.window);
+                match dialog.save_file() {
+                    Some(path) => crate::save_dialog::resolve_path(path, format),
                     None => return Ok(false),
                 }
             }
         };
 
-        let format = format_from_path(&path, self.save.format);
-        let path = if path.extension().is_none() {
-            path.with_extension(format.extension())
-        } else {
-            path
-        };
         let (bytes, extension) = self.encode_crop(&crop, format)?;
         let t_encode = started.elapsed();
         let path = self.write_bytes(&path, &bytes)?;

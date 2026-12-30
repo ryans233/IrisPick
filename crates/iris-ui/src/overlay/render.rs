@@ -308,7 +308,13 @@ impl OverlaySession {
                 Err(err) => log::error!("copy: {err}"),
             }
         }
-        if response.save {
+        if let Some(format) = response.save_format {
+            match self.save_image_with_format(format) {
+                Ok(true) => self.ui.close_requested = true,
+                Ok(false) => {}
+                Err(err) => log::error!("save: {err}"),
+            }
+        } else if response.save {
             match self.save_image() {
                 Ok(true) => self.ui.close_requested = true,
                 Ok(false) => {}
