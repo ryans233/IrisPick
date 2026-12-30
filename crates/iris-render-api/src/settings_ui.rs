@@ -12,6 +12,7 @@ use iris_config::{
 };
 use iris_core::ColorFormat;
 use iris_core::color::{self, ANNOTATION_PALETTE, ToneMapSettings};
+use iris_core::color_format::format_color;
 use iris_core::export::SaveFormat;
 use iris_core::hdr_preview::{HdrPreviewImage, builtin_previews};
 use winit::event::{ElementState as WinitElementState, WindowEvent};
@@ -242,7 +243,6 @@ pub struct SettingsUi {
     confirm_close: bool,
     /// Snapshot of the current page before 「恢复默认」, for one-click undo.
     tab_reset_backup: Option<(Tab, RuntimeSettings, HotkeySettings, ToneMapSettings)>,
-    color_formats_error: Option<String>,
 
     tab: Tab,
     recording: Option<RecordTarget>,
@@ -254,7 +254,6 @@ pub struct SettingsUi {
     cleanup_enabled: bool,
     cleanup_days: u32,
     json_text: String,
-    color_formats_text: String,
     status: String,
     status_error: bool,
 
@@ -290,7 +289,6 @@ impl SettingsUi {
             baseline_tone,
             confirm_close: false,
             tab_reset_backup: None,
-            color_formats_error: None,
             tab: Tab::Hotkeys,
             recording: None,
             pending_modifier: None,
@@ -301,7 +299,6 @@ impl SettingsUi {
             cleanup_enabled: false,
             cleanup_days: 7,
             json_text: String::new(),
-            color_formats_text: String::new(),
             presets: Vec::new(),
             preset_index: 0,
             preset_name: String::new(),
@@ -371,15 +368,6 @@ impl SettingsUi {
             .unwrap_or_default();
         self.cleanup_days = self.runtime.save.auto_cleanup_days.unwrap_or(7);
         self.cleanup_enabled = self.runtime.save.auto_cleanup_days.is_some();
-        self.color_formats_text = self
-            .runtime
-            .color_formats
-            .iter()
-            .flatten()
-            .map(|format| color_format_name(*format))
-            .collect::<Vec<_>>()
-            .join(",");
-        self.color_formats_error = parse_color_formats(&self.color_formats_text).err();
         self.preview_sig = None;
     }
 
@@ -406,13 +394,9 @@ impl SettingsUi {
         self.hotkeys.validate()?;
         self.runtime.shot_shortcuts.validate()?;
         self.runtime.save.validate()?;
-        if let Some(err) = &self.color_formats_error {
-            return Err(iris_i18n::tf(
-                "Invalid color format: {err}",
-                &[("err", err)],
-            ));
+        if !color_formats_valid(&self.runtime.color_formats) {
+            return Err(iris_i18n::t("Select at least one color format.").into());
         }
-        parse_color_formats(&self.color_formats_text).map(|_| ())?;
         Ok(())
     }
 
@@ -838,31 +822,29 @@ impl SettingsUi {
     fn ui_capture(&mut self, ui: &mut Ui) {
         let alt = alt_key_name();
         let description = iris_i18n::tf(
-            "Hold {alt} during a screenshot to pick colors; color formats are tried in comma order, up to 6.",
+            "Hold {alt} during a screenshot to pick colors. Select one or more formats; the sample shows the copied text, and enabled formats cycle in the order below.",
             &[("alt", alt)],
         );
         let toggle_label = iris_i18n::tf("{alt} Color Picker", &[("alt", alt)]);
         card(ui, iris_i18n::t("Color Picker"), Some(&description), |ui| {
             toggle(ui, &toggle_label, &mut self.runtime.color_picker_on_alt);
-            let response = text_field(
-                ui,
-                iris_i18n::t("Color formats"),
-                &mut self.color_formats_text,
+            ui.add_space(3.0);
+            ui.label(
+                RichText::new(iris_i18n::t("Color formats"))
+                    .size(13.0)
+                    .color(TEXT),
             );
-            if response.changed() {
-                match parse_color_formats(&self.color_formats_text) {
-                    Ok(formats) => {
-                        self.runtime.color_formats = formats;
-                        self.color_formats_error = None;
-                    }
-                    Err(err) => self.color_formats_error = Some(err),
-                }
+            color_format_choices(ui, &mut self.runtime.color_formats);
+            let order = color_format_order(&self.runtime.color_formats);
+            if !order.is_empty() {
+                field_row(ui, iris_i18n::t("Cycle order"), |ui| {
+                    ui.label(RichText::new(&order).size(11.5).monospace().color(MUTED));
+                });
             }
-            if let Some(err) = &self.color_formats_error {
+            if !color_formats_valid(&self.runtime.color_formats) {
                 ui.colored_label(
                     ERROR,
-                    RichText::new(iris_i18n::tf("Invalid format: {err}", &[("err", err)]))
-                        .size(11.0),
+                    RichText::new(iris_i18n::t("Select at least one color format.")).size(11.0),
                 );
             }
         });
@@ -2857,43 +2839,96 @@ fn tone_signature(t: &ToneMapSettings) -> [u32; 7] {
     ]
 }
 
-fn color_format_name(format: ColorFormat) -> &'static str {
+fn color_format_label(format: ColorFormat) -> &'static str {
     match format {
         ColorFormat::Rgb => "rgb",
         ColorFormat::Bgr => "bgr",
         ColorFormat::Hex => "hex",
         ColorFormat::HashHex => "#hex",
+        ColorFormat::HexUpper => "HEX",
+        ColorFormat::HashHexUpper => "#HEX",
         ColorFormat::Hsv => "hsv",
         ColorFormat::Hsl => "hsl",
     }
 }
 
-/// Parse comma-separated colour formats into the 6-slot runtime matrix.
-fn parse_color_formats(text: &str) -> Result<[Option<ColorFormat>; 6], String> {
-    let tokens: Vec<&str> = text
-        .split(',')
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-        .collect();
-    if tokens.is_empty() {
-        return Err(iris_i18n::t("Enter at least one color format (e.g. rgb,hex)").into());
-    }
-    if tokens.len() > 6 {
-        return Err(iris_i18n::tf(
-            "At most 6 formats; currently {count}",
-            &[("count", &tokens.len().to_string())],
-        ));
-    }
-    let mut out = [None; 6];
-    for (index, token) in tokens.iter().enumerate() {
-        match ColorFormat::parse(token) {
-            Some(format) => out[index] = Some(format),
-            None => {
-                return Err(iris_i18n::tf("Unrecognized `{token}`", &[("token", token)]));
-            }
+fn color_formats_valid(formats: &[Option<ColorFormat>; 8]) -> bool {
+    formats.iter().any(Option::is_some)
+}
+
+fn color_format_order(formats: &[Option<ColorFormat>; 8]) -> String {
+    formats
+        .iter()
+        .flatten()
+        .map(|format| color_format_label(*format))
+        .collect::<Vec<_>>()
+        .join(" → ")
+}
+
+fn color_format_choices(ui: &mut Ui, formats: &mut [Option<ColorFormat>; 8]) {
+    if ui.available_width() >= 520.0 {
+        egui::Grid::new("color_format_choices")
+            .num_columns(2)
+            .spacing([24.0, 6.0])
+            .show(ui, |ui| {
+                for (index, format) in ColorFormat::ALL.into_iter().enumerate() {
+                    color_format_choice(ui, formats, format);
+                    if index % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+    } else {
+        for format in ColorFormat::ALL {
+            color_format_choice(ui, formats, format);
         }
     }
-    Ok(out)
+}
+
+fn color_format_choice(ui: &mut Ui, formats: &mut [Option<ColorFormat>; 8], format: ColorFormat) {
+    const SAMPLE: [u8; 3] = [4, 133, 247];
+    let mut selected = formats.contains(&Some(format));
+    let response = ui
+        .horizontal(|ui| {
+            let response = ui.checkbox(
+                &mut selected,
+                RichText::new(color_format_label(format))
+                    .size(12.5)
+                    .color(TEXT),
+            );
+            ui.label(
+                RichText::new(format_color(format, SAMPLE[0], SAMPLE[1], SAMPLE[2]))
+                    .size(11.5)
+                    .monospace()
+                    .color(MUTED),
+            );
+            response
+        })
+        .inner;
+    if response.changed() {
+        set_color_format(formats, format, selected);
+    }
+}
+
+/// Toggle one format while keeping enabled formats compact and in cycle order.
+/// New selections append to the end so the first enabled format stays stable.
+fn set_color_format(formats: &mut [Option<ColorFormat>; 8], format: ColorFormat, enabled: bool) {
+    let present = formats.iter().flatten().any(|existing| *existing == format);
+    if present == enabled {
+        return;
+    }
+    let mut next = [None; 8];
+    let mut index = 0;
+    for existing in formats.iter().flatten().copied() {
+        if existing != format {
+            next[index] = Some(existing);
+            index += 1;
+        }
+    }
+    if enabled && index < next.len() {
+        next[index] = Some(format);
+    }
+    *formats = next;
 }
 
 #[cfg(test)]
@@ -2920,11 +2955,11 @@ mod tests {
         assert_eq!(ui.runtime.park_secs, 30);
         ui.undo_tab_reset();
         assert_eq!(ui.runtime.park_secs, 99);
-        // Invalid colour format blocks applying.
-        ui.color_formats_text = "rgb,nope".into();
-        ui.color_formats_error = parse_color_formats(&ui.color_formats_text).err();
+        // An empty colour-format selection blocks applying.
+        let valid_formats = ui.runtime.color_formats;
+        ui.runtime.color_formats = [None; 8];
         assert!(ui.validate_edits().is_err());
-        ui.sync_buffers();
+        ui.runtime.color_formats = valid_formats;
         assert!(ui.validate_edits().is_ok());
         // Duplicate global hotkeys block applying.
         ui.hotkeys.pin_clipboard = ui.hotkeys.screenshot.clone();
@@ -2957,11 +2992,60 @@ mod tests {
             ui.runtime.shot_shortcuts,
             RuntimeSettings::default().shot_shortcuts
         );
-        assert!(parse_color_formats("rgb, bgr, #hex, hsv, hsl").is_ok());
-        let formats = parse_color_formats("hex, #hex").unwrap();
-        assert_eq!(formats[0], Some(ColorFormat::Hex));
-        assert_eq!(formats[1], Some(ColorFormat::HashHex));
-        assert!(parse_color_formats("").is_err());
+    }
+
+    #[test]
+    fn color_format_selection_tracks_order_and_reset() {
+        let mut ui = SettingsUi::new(
+            RuntimeSettings::default(),
+            HotkeySettings::default(),
+            ToneMapSettings::default(),
+        );
+        set_color_format(&mut ui.runtime.color_formats, ColorFormat::Hsv, true);
+        set_color_format(&mut ui.runtime.color_formats, ColorFormat::Rgb, false);
+        assert_eq!(
+            ui.runtime.color_formats,
+            [
+                Some(ColorFormat::HashHex),
+                Some(ColorFormat::Hsv),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None
+            ]
+        );
+        assert_eq!(color_format_order(&ui.runtime.color_formats), "#hex → hsv");
+
+        let mut formats = [None; 8];
+        for format in ColorFormat::ALL {
+            set_color_format(&mut formats, format, true);
+            set_color_format(&mut formats, format, true);
+        }
+        assert_eq!(formats, ColorFormat::ALL.map(Some));
+
+        assert!(ui.is_dirty());
+        ui.tab = Tab::Capture;
+        ui.reset_current_tab();
+        assert_eq!(
+            ui.runtime.color_formats,
+            RuntimeSettings::default().color_formats
+        );
+        ui.undo_tab_reset();
+        assert_eq!(
+            ui.runtime.color_formats,
+            [
+                Some(ColorFormat::HashHex),
+                Some(ColorFormat::Hsv),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None
+            ]
+        );
     }
 
     #[test]

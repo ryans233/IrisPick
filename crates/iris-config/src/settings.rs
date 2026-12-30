@@ -15,7 +15,7 @@
 //! `IRISPICK_WGPU_KEEP_GPU`. Renderer selection itself is parsed by the app.
 use iris_core::ColorFormat;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::language::LanguageSetting;
 use super::save::SaveSettings;
@@ -101,7 +101,8 @@ pub struct RuntimeSettings {
     /// stored value only remembers the user's choice.
     pub launch_at_login: bool,
     /// Enabled colour formats, in `Shift` cycle order (`None` = disabled).
-    pub color_formats: [Option<ColorFormat>; 6],
+    #[serde(deserialize_with = "deserialize_color_formats")]
+    pub color_formats: [Option<ColorFormat>; 8],
     /// Save policy: manual/quick/auto save, templates and post-save actions.
     /// The settings page mutates this and passes the updated `RuntimeSettings`
     /// back to the overlay and pin windows.
@@ -143,6 +144,8 @@ impl Default for RuntimeSettings {
             color_formats: [
                 Some(ColorFormat::Rgb),
                 Some(ColorFormat::HashHex),
+                None,
+                None,
                 None,
                 None,
                 None,
@@ -249,7 +252,7 @@ impl RuntimeSettings {
             "IRISPICK_SHOW_SHORTCUT_HINTS" => self.show_shortcut_hints = truthy(value),
             "IRISPICK_LAUNCH_AT_LOGIN" => self.launch_at_login = truthy(value),
             "IRISPICK_COLOR_FORMATS" => {
-                let mut next = [None; 6];
+                let mut next = [None; 8];
                 for (slot, name) in next.iter_mut().zip(value.split(',')) {
                     *slot = ColorFormat::parse(name);
                 }
@@ -260,6 +263,24 @@ impl RuntimeSettings {
             _ => {}
         }
     }
+}
+
+/// Accept both the legacy six-slot array and the current eight-slot array so
+/// older `settings.json` files keep their color-format order.
+fn deserialize_color_formats<'de, D>(deserializer: D) -> Result<[Option<ColorFormat>; 8], D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let values = Vec::<Option<ColorFormat>>::deserialize(deserializer)?;
+    if values.len() > 8 {
+        return Err(<D::Error as serde::de::Error>::invalid_length(
+            values.len(),
+            &"at most 8 color formats",
+        ));
+    }
+    let mut formats = [None; 8];
+    formats[..values.len()].copy_from_slice(&values);
+    Ok(formats)
 }
 
 fn parse_hex_color(value: &str) -> Option<[u8; 3]> {
@@ -425,6 +446,8 @@ fn magnifier_settings_parse_and_clamp() {
             None,
             None,
             None,
+            None,
+            None,
             None
         ]
     );
@@ -433,13 +456,26 @@ fn magnifier_settings_parse_and_clamp() {
     s.apply("IRISPICK_MAGNIFIER_ZOOM", "4");
     s.apply("IRISPICK_MAGNIFIER_GRID", "0");
     s.apply("IRISPICK_MAGNIFIER_GUIDE_COLOR", "#04FF80");
-    s.apply("IRISPICK_COLOR_FORMATS", "HEX, hsv, rgb");
+    s.apply(
+        "IRISPICK_COLOR_FORMATS",
+        "hex, #hex, HEX, #HEX, hsv, rgb, bgr, hsl",
+    );
     assert_eq!(s.magnifier_zoom, 4);
     assert!(!s.magnifier_grid);
     assert_eq!(s.magnifier_guide_color, [0x04, 0xFF, 0x80]);
-    assert_eq!(s.color_formats[0], Some(ColorFormat::Hex));
-    assert_eq!(s.color_formats[1], Some(ColorFormat::Hsv));
-    assert_eq!(s.color_formats[2], Some(ColorFormat::Rgb));
+    assert_eq!(
+        s.color_formats,
+        [
+            Some(ColorFormat::Hex),
+            Some(ColorFormat::HashHex),
+            Some(ColorFormat::HexUpper),
+            Some(ColorFormat::HashHexUpper),
+            Some(ColorFormat::Hsv),
+            Some(ColorFormat::Rgb),
+            Some(ColorFormat::Bgr),
+            Some(ColorFormat::Hsl)
+        ]
+    );
 
     s.apply("IRISPICK_MAGNIFIER_ZOOM", "bad");
     s.apply("IRISPICK_MAGNIFIER_GUIDE_COLOR", "nope");
@@ -447,4 +483,44 @@ fn magnifier_settings_parse_and_clamp() {
     assert_eq!(s.magnifier_zoom, 4);
     assert_eq!(s.magnifier_guide_color, [0x04, 0xFF, 0x80]);
     assert_eq!(s.color_formats[0], Some(ColorFormat::Hex));
+}
+
+#[test]
+fn deserializes_legacy_six_slot_and_uppercase_hex_formats() {
+    let legacy: RuntimeSettings =
+        serde_json::from_str(r##"{"color_formats":["rgb","#hex",null,null,null,null]}"##).unwrap();
+    assert_eq!(
+        legacy.color_formats,
+        [
+            Some(ColorFormat::Rgb),
+            Some(ColorFormat::HashHex),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None
+        ]
+    );
+
+    let current: RuntimeSettings = serde_json::from_str(
+        r##"{"color_formats":["HEX","#HEX","hex","#hex","rgb","bgr","hsv","hsl"]}"##,
+    )
+    .unwrap();
+    assert_eq!(
+        current.color_formats,
+        [
+            Some(ColorFormat::HexUpper),
+            Some(ColorFormat::HashHexUpper),
+            Some(ColorFormat::Hex),
+            Some(ColorFormat::HashHex),
+            Some(ColorFormat::Rgb),
+            Some(ColorFormat::Bgr),
+            Some(ColorFormat::Hsv),
+            Some(ColorFormat::Hsl)
+        ]
+    );
+    let json = serde_json::to_string(&current).unwrap();
+    let decoded: RuntimeSettings = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded.color_formats, current.color_formats);
 }

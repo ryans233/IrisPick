@@ -522,7 +522,6 @@ pub const CATALOG: &[(&str, &str)] = &[
         "Click Apply to activate settings changes.",
         "设置修改后点击「应用」生效。",
     ),
-    ("Invalid color format: {err}", "颜色格式无效：{err}"),
     ("Undid the reset on this page.", "已撤销本页重置。"),
     ("Cleared the Manage text box.", "已清空管理文本框。"),
     (
@@ -575,12 +574,16 @@ pub const CATALOG: &[(&str, &str)] = &[
         "全局热键被占用时请更换组合。",
     ),
     (
-        "Hold {alt} during a screenshot to pick colors; color formats are tried in comma order, up to 6.",
-        "截图中按住 {alt} 进入取色；颜色格式按逗号依次尝试，最多 6 项。",
+        "Hold {alt} during a screenshot to pick colors. Select one or more formats; the sample shows the copied text, and enabled formats cycle in the order below.",
+        "截图中按住 {alt} 进入取色；可多选颜色格式，示例即复制出的文本，已启用格式按下方顺序切换。",
     ),
     ("{alt} Color Picker", "{alt} 取色"),
     ("Color formats", "颜色格式"),
-    ("Invalid format: {err}", "格式无效：{err}"),
+    ("Cycle order", "切换顺序"),
+    (
+        "Select at least one color format.",
+        "至少选择一种颜色格式。",
+    ),
     ("Magnifier", "放大镜"),
     (
         "Follows the cursor and magnifies the capture; coordinates and guides help pinpoint pixels.",
@@ -904,15 +907,6 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("Spotlight radius", "聚光圆角"),
     ("Spotlight opacity", "聚光不透明度"),
     ("Spotlight stroke", "聚光描边"),
-    (
-        "Enter at least one color format (e.g. rgb,hex)",
-        "至少填写一种颜色格式（如 rgb,hex）",
-    ),
-    (
-        "At most 6 formats; currently {count}",
-        "最多 6 种格式，当前 {count} 种",
-    ),
-    ("Unrecognized `{token}`", "无法识别 `{token}`"),
     // ── App-level dialogs and platform errors ───────────────────────────
     (
         "This text has {count} characters; pinning it may affect responsiveness. Continue?",

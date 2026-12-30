@@ -59,9 +59,9 @@ Behavior:
   entry `$XDG_CONFIG_HOME/autostart/irispick.desktop`.
 - Every page except **Manage** and **Diagnostics** has a per-page **Restore
   Defaults** button with one-click undo before Apply.
-- Inline validation rejects invalid templates, colour formats and duplicate
-  shortcuts, and blocks **Apply** until they are fixed. `hex` and `#hex` are
-  distinct color formats.
+- Inline validation rejects invalid templates, an empty colour-format
+  selection and duplicate shortcuts, and blocks **Apply** until they are fixed.
+  `hex`, `#hex`, `HEX` and `#HEX` are distinct color formats.
 - **Manage** exports the current fields to JSON text or a file and imports
   them back into the form. Importing loads values but does not apply them;
   review the pages and click **Apply**.
@@ -93,7 +93,7 @@ Boolean variables use the same `truthy` rule: `""`, `0`, `false`, `no` and
 | `win_backend` | `IRISPICK_WIN_BACKEND` | `auto` | `auto` / `d3d11` / `wgpu`; CLI `--win-backend` wins; restart required |
 | `language` | `IRISPICK_LANGUAGE` | `system` | `system` / `en` / `zh-CN` (locale tags such as `en-US`, `zh-Hans` and aliases like `中文` are accepted) |
 | `launch_at_login` | `IRISPICK_LAUNCH_AT_LOGIN` | off | Written to the OS startup integration only when Apply is clicked |
-| `color_formats` | `IRISPICK_COLOR_FORMATS` | `rgb,#hex` | Comma list of up to six of `rgb,bgr,hex,#hex,hsv,hsl`; first slot must be valid; `hex` and `#hex` are separate entries preserved across settings edits |
+| `color_formats` | `IRISPICK_COLOR_FORMATS` | `rgb,#hex` | Comma list of up to eight of `rgb,bgr,hex,#hex,HEX,#HEX,hsv,hsl`, in cycle order; first slot must be valid; lowercase and uppercase hex forms are separate entries preserved across settings edits |
 | `color_picker_on_alt` | `IRISPICK_COLOR_PICKER_ON_ALT` | on | Hold Alt/Option to show the pixel magnifier after a selection exists; with no selection the magnifier is shown automatically. When off, the magnifier is limited to the no-selection state |
 | `magnifier_zoom` | `IRISPICK_MAGNIFIER_ZOOM` | `11` | 1–100× |
 | `magnifier_grid` | `IRISPICK_MAGNIFIER_GRID` | on | Per-pixel grid |

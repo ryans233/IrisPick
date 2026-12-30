@@ -113,11 +113,13 @@ follows the cursor and shows the sampled pixel, coordinates and color values.
 | `C` (Select tool) | Copy the sampled color and close the overlay |
 | `C` (annotation tool active) | Apply the sampled color to the active tool |
 
-Enabled formats are configurable in **Settings → Screenshot**: `rgb`, `bgr`,
-`hex`, `#hex`, `hsv`, `hsl` (up to six, tried in listed order). `hex` and
-`#hex` are distinct entries. Magnifier zoom, pixel grid, crosshair,
-centre-pixel box, selection outline, coordinate readout, operation hints
-(a line in the magnifier card built from the current picker shortcuts),
+Enabled formats are chosen in **Settings → Interaction → Screenshot** from
+`rgb`, `bgr`, `hex`, `#hex`, `HEX`, `#HEX`, `hsv` and `hsl`; each option
+previews the copied text, and enabled formats cycle in the displayed order.
+`hex` and `#hex` output lowercase digits, while `HEX` and `#HEX` output
+uppercase digits; all four are distinct entries. Magnifier zoom, pixel grid,
+crosshair, centre-pixel box, selection outline, coordinate readout, operation
+hints (a line in the magnifier card built from the current picker shortcuts),
 smooth sampling and guide color are also configurable there.
 
 ## HDR and the tone curve
