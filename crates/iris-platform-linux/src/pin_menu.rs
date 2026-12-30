@@ -1032,6 +1032,7 @@ mod x11 {
         let mut pressed = None;
         let mut selected = None;
         let mut cancelled = false;
+        let mut cancelled_by_escape = false;
         let mut dirty = false;
         let deadline = Instant::now() + Duration::from_secs(120);
         while selected.is_none() && !cancelled && Instant::now() < deadline {
@@ -1088,7 +1089,10 @@ mod x11 {
                         }
                     }
                     Event::KeyPress(ev) => match keysym(ev.detail) {
-                        Some(XK_ESCAPE) => cancelled = true,
+                        Some(XK_ESCAPE) => {
+                            cancelled = true;
+                            cancelled_by_escape = true;
+                        }
                         Some(XK_RETURN) | Some(XK_KP_ENTER) => {
                             if let Some(index) = hover.or(pressed) {
                                 selected = Some(index);
@@ -1132,6 +1136,9 @@ mod x11 {
         let _ = conn.free_gc(gc);
         let _ = conn.destroy_window(win);
         let _ = conn.flush();
+        if cancelled_by_escape {
+            return Some(PinMenuResult::CancelledByEscape);
+        }
         Some(match selected.and_then(|index| items.get(index).copied()) {
             Some(action) => PinMenuResult::Selected(action),
             None => PinMenuResult::Cancelled,
