@@ -1,5 +1,5 @@
 //! IrisPick entry point: resident tray app plus development probes.
-#![cfg_attr(windows, windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(feature = "wgpu-backend")]
 use std::sync::Arc;

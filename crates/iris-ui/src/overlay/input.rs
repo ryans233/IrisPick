@@ -11,6 +11,7 @@ impl OverlaySession {
         event_loop: &ActiveEventLoop,
         event: &WindowEvent,
     ) -> OverlayAction {
+        self.picker.always_show = self.selection.is_none();
         self.renderer.on_event(&self.window, event);
         self.poll_element_results();
         self.poll_recognition();

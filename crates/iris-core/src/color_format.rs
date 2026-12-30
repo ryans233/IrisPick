@@ -19,15 +19,11 @@ pub enum ColorFormat {
 
 impl ColorFormat {
     pub fn parse(name: &str) -> Option<Self> {
-        match name
-            .trim()
-            .trim_start_matches('#')
-            .to_ascii_lowercase()
-            .as_str()
-        {
+        match name.trim().to_ascii_lowercase().as_str() {
             "rgb" => Some(Self::Rgb),
             "bgr" => Some(Self::Bgr),
             "hex" => Some(Self::Hex),
+            "#hex" => Some(Self::HashHex),
             "hsv" => Some(Self::Hsv),
             "hsl" => Some(Self::Hsl),
             _ => None,
@@ -116,6 +112,15 @@ fn percent(base: f32, value: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_hex_with_and_without_hash_separately() {
+        assert_eq!(ColorFormat::parse("hex"), Some(ColorFormat::Hex));
+        assert_eq!(ColorFormat::parse("#hex"), Some(ColorFormat::HashHex));
+        assert_eq!(ColorFormat::parse(" #HEX "), Some(ColorFormat::HashHex));
+        assert_eq!(ColorFormat::parse("#rgb"), None);
+        assert_eq!(ColorFormat::parse("##hex"), None);
+    }
 
     #[test]
     fn builds_documented_formats() {

@@ -195,6 +195,9 @@ fn apply_overlay_traits(window: &NSWindow) {
 }
 
 impl WindowOps for MacWindowOps {
+    fn primary_modifier_is_command(&self) -> bool {
+        true
+    }
     fn init_process(&self) {
         if let Some(mtm) = MainThreadMarker::new() {
             let app = NSApplication::sharedApplication(mtm);

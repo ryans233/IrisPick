@@ -16,7 +16,7 @@ IrisPick 专为连续多次截图而设计。它默认在托盘空闲，并在�
 
 收到 HDR 截图时，按 `H` 或点击滑块按钮，可以实时调整 HDR 转 SDR 曲线并保存预设。即使显示器已启用 HDR，桌面也可能提供 SDR 截图，此时工具栏会隐藏曲线按钮。
 
-默认设置会保留 SDR 内容的原色，复制和保存的图像均为标准 sRGB。Windows、Apple Silicon Mac 和[部分 Wayland 桌面](docs/linux.md#capture-and-color)支持 HDR 捕获。
+默认设置会保留 SDR 内容的原色，复制和保存的图像均为标准 sRGB。Windows、系统报告 EDR 大于 1.0 的 Mac（已在 Apple Silicon 上验证）和[部分 Wayland 桌面](docs/linux.md#capture-and-color)支持 HDR 捕获。
 
 ### 本地 OCR，直接作用在截图上
 

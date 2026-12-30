@@ -23,8 +23,10 @@
   fails. Without either, the portal falls back to a one-shot `Screenshot`
   request. Native X11 sessions use RandR and GetImage for SDR capture.
   See the [Linux guide](linux.md) for the compositor support matrix.
-- The OCR runtime is statically linked through `ort-sys`. Model weights are
-  downloaded separately and are not committed to Git.
+- The OCR runtime is statically linked through `ort-sys` in default builds.
+  Model weights are downloaded separately and are not committed to Git; the
+  Nix package sets `ORT_PREFER_DYNAMIC_LINK=1` and links the Nixpkgs
+  `onnxruntime` instead.
 
 ## Fetch OCR models
 
@@ -95,9 +97,11 @@ open target/IrisPick.app
 ```
 
 Set `CODESIGN_IDENTITY=-` to force ad-hoc signing, or pass a specific identity
-name. The app bundle carries its `Info.plist`, icon, executable, OCR models
-(including `PaddleOCR-LICENSE.txt`), `LICENSE`, `CREDIT.md` and
-`LICENSE-tabler-icons.txt` under `Contents/Resources/`.
+name. The app bundle layout puts `Info.plist` at `Contents/Info.plist` and the
+executable at `Contents/MacOS/irispick`. Its icon, OCR models
+(`Contents/Resources/ocr/ppocrv6-small/`, including
+`PaddleOCR-LICENSE.txt`), `LICENSE`, `CREDIT.md` and
+`LICENSE-tabler-icons.txt` live under `Contents/Resources/`.
 
 If an older ad-hoc-signed build left a stale grant, reset it once:
 
@@ -115,9 +119,10 @@ bundle metadata and resources.
 
 ## Windows packaging note
 
-The Windows binary uses the GUI subsystem, so launching it from Explorer does
-not open a console. Running from a terminal (`cargo run` or a probe) still
-shows logs.
+Release builds use the Windows GUI subsystem, so launching them from Explorer
+does not open a console. Debug builds (`cargo run` or probes) keep the console
+and print logs from a terminal; redirect stdout/stderr if you need probe
+output from a release binary.
 
 ## Linux packages
 

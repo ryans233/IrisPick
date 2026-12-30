@@ -138,6 +138,8 @@ impl ToolDefaults {
         self.corner = clamp(self.corner, 0.0, 120.0, defaults.corner);
         self.text_outline_px = clamp(self.text_outline_px, 0.0, 24.0, defaults.text_outline_px);
         self.text_bg_opacity = clamp(self.text_bg_opacity, 0.05, 1.0, defaults.text_bg_opacity);
+        self.text_bg_corner = clamp(self.text_bg_corner, 0.0, 120.0, defaults.text_bg_corner);
+        self.text_bg_padding = clamp(self.text_bg_padding, 0.0, 64.0, defaults.text_bg_padding);
         self.number_size = clamp(self.number_size, 8.0, 200.0, defaults.number_size);
         self.number_arrow_width = clamp(
             self.number_arrow_width,
@@ -179,11 +181,15 @@ mod tests {
             stroke_px: -5.0,
             font_px: f32::NAN,
             opacity: 9.0,
+            text_bg_corner: -2.0,
+            text_bg_padding: 100.0,
             ..ToolDefaults::default()
         }
         .sanitized();
         assert_eq!(tools.stroke_px, 1.0);
         assert_eq!(tools.font_px, 28.0);
         assert_eq!(tools.opacity, 1.0);
+        assert_eq!(tools.text_bg_corner, 0.0);
+        assert_eq!(tools.text_bg_padding, 64.0);
     }
 }

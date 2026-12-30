@@ -47,6 +47,11 @@ enum ImageOp {
 
 const DOUBLE_CLICK_MS: u64 = 400;
 
+/// `0` means unlimited (wrap with the window instead of an explicit width).
+fn text_max_width(width: f32) -> f32 {
+    if width > 0.0 { width.max(64.0) } else { 0.0 }
+}
+
 const DOUBLE_CLICK_PT: f32 = 6.0;
 const EDGE_PT: f32 = 8.0;
 const DRAG_THRESHOLD_PT: f32 = 4.0;
@@ -169,6 +174,7 @@ pub struct PinUi {
     pending_zoom_reset: bool,
     cursor: Pos2,
     ctrl_down: bool,
+    super_down: bool,
     shift_down: bool,
     alt_down: bool,
     last_left_click: Option<(Instant, Pos2)>,
@@ -217,7 +223,7 @@ impl PinUi {
             opacity: opacity.clamp(0.1, 1.0),
             opacity_dirty: true,
             passthrough_opacity: passthrough_opacity.clamp(0.1, 1.0),
-            max_text_width: max_text_width.max(64.0),
+            max_text_width: text_max_width(max_text_width),
             zoom: 1.0,
             pan: Vec2::ZERO,
             thumbnail: false,
@@ -245,6 +251,7 @@ impl PinUi {
             pending_zoom_reset: false,
             cursor: Pos2::ZERO,
             ctrl_down: false,
+            super_down: false,
             shift_down: false,
             alt_down: false,
             last_left_click: None,
@@ -556,6 +563,22 @@ impl PinUi {
 
     // -- native event path --------------------------------------------------
 
+    fn primary_down(&self) -> bool {
+        if self.platform.window.primary_modifier_is_command() {
+            self.super_down
+        } else {
+            self.ctrl_down
+        }
+    }
+
+    fn primary_modifier_label(&self) -> &'static str {
+        if self.platform.window.primary_modifier_is_command() {
+            "⌘"
+        } else {
+            "Ctrl"
+        }
+    }
+
     fn handle_native_key(&mut self, window: &Window, key: &Key) {
         if self.locked {
             return;
@@ -571,7 +594,7 @@ impl PinUi {
             _ => None,
         };
 
-        if self.ctrl_down
+        if self.primary_down()
             && self.shift_down
             && matches!(character, Some(c) if c.eq_ignore_ascii_case("c"))
             && !self.is_image
@@ -584,7 +607,7 @@ impl PinUi {
             return;
         }
 
-        if self.ctrl_down {
+        if self.primary_down() {
             match character {
                 Some(c) if c.eq_ignore_ascii_case("c") && self.is_image => {
                     match self.copy_image(false) {
@@ -913,7 +936,9 @@ impl PinUi {
         };
         // Read-only: no TextEdit, so the whole window is a drag handle. Copy
         // is available from the native right-click menu ("Copy all text").
-        ui.set_max_width(self.max_text_width);
+        if self.max_text_width > 0.0 {
+            ui.set_max_width(self.max_text_width);
+        }
         ui.add(
             egui::Label::new(RichText::new(self.text()).font(font))
                 .wrap()
@@ -1024,7 +1049,11 @@ impl PinUi {
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
                     if self.is_image {
-                        if ui.button(iris_i18n::t("Copy image (Ctrl+C)")).clicked() {
+                        let modifier = self.primary_modifier_label();
+                        if ui
+                            .button(iris_i18n::tf("Copy image ({mod}+C)", &[("mod", modifier)]))
+                            .clicked()
+                        {
                             match self.copy_image(false) {
                                 Ok(()) => self.flash(iris_i18n::t("Copied image")),
                                 Err(err) => self
@@ -1032,7 +1061,10 @@ impl PinUi {
                             }
                             self.menu_open = false;
                         }
-                        if ui.button(iris_i18n::t("Save image (Ctrl+S)")).clicked() {
+                        if ui
+                            .button(iris_i18n::tf("Save image ({mod}+S)", &[("mod", modifier)]))
+                            .clicked()
+                        {
                             match self.save_image(false) {
                                 Ok(true) => self.flash(iris_i18n::t("Saved image")),
                                 Ok(false) => {}
@@ -1092,7 +1124,10 @@ impl PinUi {
                         ui.separator();
                     } else {
                         if ui
-                            .button(iris_i18n::t("Copy all text (Ctrl+Shift+C)"))
+                            .button(iris_i18n::tf(
+                                "Copy all text ({mod}+Shift+C)",
+                                &[("mod", self.primary_modifier_label())],
+                            ))
                             .clicked()
                         {
                             match self.copy_full_text() {
@@ -1293,6 +1328,7 @@ impl SimpleUi for PinUi {
         self.select_rect = None;
         self.region_drag = None;
         self.ctrl_down = false;
+        self.super_down = false;
         self.shift_down = false;
         self.alt_down = false;
     }
@@ -1342,6 +1378,7 @@ impl SimpleUi for PinUi {
             WindowEvent::ModifiersChanged(modifiers) => {
                 let state = modifiers.state();
                 self.ctrl_down = state.control_key();
+                self.super_down = state.super_key();
                 self.shift_down = state.shift_key();
                 self.alt_down = state.alt_key();
             }
@@ -1418,6 +1455,13 @@ impl SimpleUi for PinUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_text_width_stays_unlimited() {
+        assert_eq!(text_max_width(0.0), 0.0);
+        assert_eq!(text_max_width(32.0), 64.0);
+        assert_eq!(text_max_width(800.0), 800.0);
+    }
 
     #[test]
     fn rounded_window_edges_do_not_resample_or_shift_the_pin() {

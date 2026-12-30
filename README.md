@@ -32,7 +32,8 @@ frames the toolbar hides the curve button, even on an HDR display.
 
 Default settings leave SDR content unchanged — normal white stays white — and
 all copied or saved images are standard sRGB files. HDR capture is available on
-Windows, Apple Silicon Macs and [compatible Wayland desktops](docs/linux.md#capture-and-color).
+Windows, Macs whose display reports EDR above 1.0 (verified on Apple Silicon),
+and [compatible Wayland desktops](docs/linux.md#capture-and-color).
 
 ### Local OCR, directly on the screenshot
 

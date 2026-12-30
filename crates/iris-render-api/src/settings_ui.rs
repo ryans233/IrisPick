@@ -405,6 +405,7 @@ impl SettingsUi {
     fn validate_edits(&self) -> Result<(), String> {
         self.hotkeys.validate()?;
         self.runtime.shot_shortcuts.validate()?;
+        self.runtime.save.validate()?;
         if let Some(err) = &self.color_formats_error {
             return Err(iris_i18n::tf(
                 "Invalid color format: {err}",
@@ -2940,6 +2941,10 @@ mod tests {
             modifiers: Modifier::NONE,
             key: String::new(),
         };
+        // Invalid save templates block applying too.
+        ui.runtime.save.manual_template = "shot.jpg".into();
+        assert!(ui.validate_edits().is_err());
+        ui.runtime.save = iris_config::SaveSettings::default();
         assert!(ui.validate_edits().is_ok());
         // Hotkeys reset restores global and overlay bindings together.
         ui.runtime.shot_shortcuts.select = Hotkey {
@@ -2953,6 +2958,9 @@ mod tests {
             RuntimeSettings::default().shot_shortcuts
         );
         assert!(parse_color_formats("rgb, bgr, #hex, hsv, hsl").is_ok());
+        let formats = parse_color_formats("hex, #hex").unwrap();
+        assert_eq!(formats[0], Some(ColorFormat::Hex));
+        assert_eq!(formats[1], Some(ColorFormat::HashHex));
         assert!(parse_color_formats("").is_err());
     }
 

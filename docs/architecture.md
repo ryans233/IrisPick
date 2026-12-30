@@ -89,13 +89,17 @@ than adding more target checks to shared crates.
 `RendererHost` owns backend selection and warm caches:
 
 - **D3D11 (Windows default)**: a compact resident device and DXGI swapchain.
-  The host caches one render device per monitor/adapter. `d3d11_keep_gpu`
-  (default on) retains it for 5 minutes after park expiry; expired devices are
-  recreated lazily. The device is kept because it avoids repeated device
-  creation on repeat screenshots.
-- **wgpu** uses Vulkan on Linux, Metal on macOS and DX12 on Windows. The host caches adapter/device per monitor; `wgpu_keep_gpu` (default
-  on) retains the device/queue for 5 minutes after park expiry, otherwise only
-  the adapter is cached for 60 seconds. Device loss recreates the overlay.
+  The host has a single cached render-device slot tagged with the capture
+  monitor and adapter LUID. `d3d11_keep_gpu` (default on) retains it for 5
+  minutes after park expiry; a shot on another monitor/adapter drops the old
+  cached device and creates one lazily, and expired devices are recreated
+  lazily. The device is kept because it avoids repeated device creation on
+  repeat screenshots.
+- **wgpu** uses Vulkan on Linux, Metal on macOS and DX12 on Windows. The host
+  has one cached adapter/device slot; switching monitors discards the old
+  cached slot. `wgpu_keep_gpu` (default on) retains the device/queue for 5
+  minutes after park expiry, otherwise only the adapter is cached for 60
+  seconds. Device loss recreates the overlay.
 - Overlay windows report the capture monitor, window handle and adapter LUID
   in `RendererInit` so shared capture textures bind the correct adapter.
 
@@ -145,11 +149,16 @@ annotations, swapchain, egui, clipboard and exported images — is 8-bit sRGB.
   SDR capture is BGRA8 and can use the same shared-texture path. When zero-copy
   is unavailable or disabled, the CPU readback path is used.
 - **macOS**: ScreenCaptureKit produces a one-shot `RGhA` sample buffer in
-  extended linear sRGB (`HDRLocalDisplay`); its IOSurface is imported into
-  Metal without a CPU readback. HDR capture is Apple Silicon only; Intel Macs
-  use SDR. On an HDR display, one-shot `SCScreenshotManager` is used; the SDR
-  fast path uses `CGDisplayCreateImageForRect`.
-- **Linux** uses physical SDR pixels from X11 or direct Wayland protocols.
+  extended linear sRGB (`HDRLocalDisplay`). When the capture requests a shared
+  texture and the frame is HDR (`Rgba16FloatScRgb`), its IOSurface is imported
+  into Metal without a CPU readback; otherwise the pixel buffer is copied to
+  CPU memory. HDR is selected when the display reports EDR above 1.0; Apple
+  Silicon Macs were used for verification, and Intel Macs with EDR-capable
+  displays also report and use HDR. On an HDR display, one-shot
+  `SCScreenshotManager` is used; the SDR fast path uses `CGDisplayCreateImage`.
+- **Linux**: X11 delivers physical SDR pixels. Direct Wayland capture can
+  deliver SDR or FP16 scRGB (`ABGR16161616F`) linear HDR frames, and ScreenCast
+  can negotiate PQ/BT.2020 HDR.
   Vulkan import requires a compatible explicit single-plane DMA-BUF modifier.
   Direct XR24 imports use an UNORM view to preserve RGB bytes and replace the
   padding channel with opaque alpha on the GPU.
@@ -182,8 +191,9 @@ annotations, swapchain, egui, clipboard and exported images — is 8-bit sRGB.
   until the GPU finishes reading it. On import failure the CPU can convert
   the same linear frame. For non-linear data the worker opens a fresh remote
   on the same authorized node and requests a CPU-readable frame in the same
-  color mode and dimensions. The shared handle disallows a new capture session
-  if that fallback fails.
+  color mode and dimensions. Every PipeWire shared-texture handle is marked
+  as disallowing recapture (`without_recapture`), so fallback captures open a
+  fresh remote rather than reusing the shared handle.
 - `IRISPICK_FORCE_SDR=1` forces the SDR path. Capture falls back from FP16 to
   BGRA8 when the FP16 path is unavailable and logs the fallback explicitly.
 - A single tone-map pass (`tonemap.wgsl` on wgpu, `tonemap_ps.hlsl` followed by
@@ -211,28 +221,36 @@ persisted files are documented in [usage](usage.md) and
 
 ## Capture lifecycle and warm caching
 
-The resident process has no capture thread, WGC session or render device before
-the first screenshot. On close the overlay parks and stays reusable:
+The resident process creates no overlay window, swapchain or overlay renderer
+before the first screenshot, but capture backends may already have a capture
+worker running: Windows and macOS start `CaptureHandle` when the platform is
+constructed, and Linux `warm_up()` starts the portal/auto capture worker.
+On close the overlay parks and stays reusable:
 
 - `RuntimeSettings.park_secs` (default 30 s) controls how long the hidden
   overlay, capture session and capture device stay warm. After 3 s the
   swapchain, egui target and 4K textures are trimmed to 1×1 while the rest of
-  the warm state is retained. `IRISPICK_PARK_SECS=0` drops everything
-  immediately.
+  the warm state is retained. `IRISPICK_PARK_SECS=0` releases the overlay,
+  parked window and capture session immediately; renderer device retention is
+  still governed by `wgpu_keep_gpu` / `d3d11_keep_gpu` (see below).
 - The capture worker keeps the WGC session and frame pool alive during the
   park window; after expiry `release_idle()` releases the capture resources.
   On macOS `SCScreenshotManager` is one-shot and `SCShareableContent` stays
-  resident; `end_capture` / `release_idle` discard jobs are no-ops.
+  resident; `end_capture` / `release_idle` discard jobs are no-ops. On Linux
+  X11 the driver can reuse the GPU device, while Wayland drops overlay
+  windows immediately and retains the GPU cache in the host.
 - Renderer device caches are controlled separately by `d3d11_keep_gpu`,
   `wgpu_keep_gpu` and `IRISPICK_PARK_SECS` as described in
   [settings](settings.md).
-- On macOS the resident prefetches `SCShareableContent` on the capture worker,
-  describes only the monitor under the cursor on the hotkey path, and builds a
-  throwaway renderer against a hidden anchor window so the first screenshot
-  hits the host's cached adapter/device. Platforms without
-  `WindowOps::supports_hidden_windows()` (Wayland) skip the helper window so
-  no taskbar/dock entry remains resident. Bench/probe modes skip these warm-up
-  paths.
+- On event-loop resume, every platform whose
+  `WindowOps::supports_hidden_windows()` is true (Windows, macOS and Linux
+  X11) creates a hidden anchor window and builds and drops one throwaway
+  renderer so the first screenshot hits the host's cached adapter/device.
+  macOS also prefetches `SCShareableContent` on the capture worker and
+  describes only the monitor under the cursor on the hotkey path. Wayland
+  skips the anchor because hidden windows would still appear as a
+  taskbar/dock entry; Linux `warm_up()` starts its capture worker. Bench/probe
+  modes skip these warm-up paths.
 
 The D3D11 overlay swapchain uses the BitBlt model
 (`DXGI_SWAP_EFFECT_DISCARD`), not flip. A fullscreen flip-model window can be

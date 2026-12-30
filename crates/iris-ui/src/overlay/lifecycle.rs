@@ -55,12 +55,6 @@ impl OverlaySession {
         self.shot_requested_at = Some(requested_at);
     }
 
-    /// Keep the magnifier visible without holding Alt/Option.
-    pub fn set_picker_always_visible(&mut self, always: bool) {
-        self.picker.always_show = always;
-        self.window.request_redraw();
-    }
-
     /// Renderer used by this overlay.
     pub fn renderer(&self) -> &dyn OverlayRenderer {
         self.renderer.as_ref()

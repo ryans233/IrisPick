@@ -88,7 +88,7 @@ pub struct RuntimeSettings {
     pub magnifier_guide_color: [u8; 3],
     /// Smooth the magnified pixels instead of nearest-neighbour.
     pub magnifier_smooth: bool,
-    /// Show pointer coordinates in the magnifier readout.
+    /// Show operation hints (picker shortcuts) in the magnifier card.
     pub magnifier_hints: bool,
     /// Show the bottom-left shortcut hint card on each screenshot.
     pub show_shortcut_hints: bool,

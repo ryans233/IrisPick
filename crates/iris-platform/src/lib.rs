@@ -384,6 +384,13 @@ pub trait WindowOps: Send + Sync {
         None
     }
 
+    /// True when this platform's primary shortcut modifier is Command (⌘)
+    /// instead of Control. Used by shared UI for pin keyboard shortcuts and
+    /// their labels.
+    fn primary_modifier_is_command(&self) -> bool {
+        false
+    }
+
     /// Whether a chord modifier (Ctrl/Alt/⌘/Win) is physically held right
     /// now, read from live OS key state rather than per-window event
     /// tracking. A window that gains focus in the middle of a global chord

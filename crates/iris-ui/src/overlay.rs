@@ -396,6 +396,8 @@ struct ColorPicker {
     settings: iris_config::RuntimeSettings,
     format_index: usize,
 
+    /// True while there is no selection, or forced by a caller; synced from
+    /// the selection at the start of each event and render.
     always_show: bool,
     patch: Option<PickerPatch>,
     /// Short transient confirmation ("颜色已应用" / "坐标已复制").
@@ -468,6 +470,7 @@ struct PickerView {
     rgb: Option<[u8; 3]>,
     patch: Option<(RectI, Vec<u8>)>,
     coordinate: PointI,
+    coordinates: bool,
     format: iris_core::ColorFormat,
     zoom: u32,
     grid: bool,
@@ -476,7 +479,7 @@ struct PickerView {
     selection_outline: Option<RectF>,
     guide_color: [u8; 3],
     smooth: bool,
-    hints: bool,
+    hint: Option<String>,
     status: Option<String>,
     element: Option<PickerElement>,
 }
@@ -1096,6 +1099,10 @@ mod tests {
         ui.select_tool(Tool::Arrow);
         assert_eq!(ui.tool, Tool::Arrow);
         assert_eq!(ui.stroke_px, 3.0);
+        // The toolbar's privacy button restores the last privacy tool.
+        ui.select_tool(Tool::Blur);
+        ui.select_tool(Tool::Text);
+        assert_eq!(ui.last_privacy, Tool::Blur);
     }
 
     #[test]
@@ -1109,6 +1116,18 @@ mod tests {
             resize_rect(rect, Handle::Edge(1), PointF { x: 200.0, y: 99.0 }, false),
             RectF::new(10.0, 10.0, 190.0, 50.0)
         );
+    }
+
+    #[test]
+    fn picker_visibility_follows_alt_and_selection_override() {
+        let mut picker = ColorPicker::new(iris_config::RuntimeSettings::default());
+        picker.always_show = false;
+        assert!(!picker.active(false));
+        assert!(picker.active(true));
+        picker.settings.color_picker_on_alt = false;
+        assert!(!picker.active(true));
+        picker.always_show = true;
+        assert!(picker.active(false));
     }
 
     #[test]

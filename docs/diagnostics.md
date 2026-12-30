@@ -1,7 +1,10 @@
 # Diagnostics and probes
 
 All probes are self-contained CLI entry points and exit without opening the
-resident app unless noted.
+resident app unless noted. Exceptions: on Linux, `--about` and `--settings`
+forward to a running resident instance when one exists, and
+`--diagnostics-probe` queries the live resident over IPC when a daemon is
+running; otherwise they run standalone and still exit on their own.
 
 ```sh
 # Adapters, surface formats, colour spaces, HDR display metadata
@@ -80,8 +83,9 @@ button does. `--pin-auto-exit SECS` closes pin probes automatically.
 `--diagnostics-probe` prints the same report as **Settings → System →
 Diagnostics**: IrisPick version, platform and session summary plus each
 detected capability (screen capture, HDR, zero-copy, element detection,
-hotkeys, tray, launch at login, IPC, permissions) with an
-`active` / `fallback` / `unavailable` badge.
+hotkeys, tray, launch at login, IPC, permissions). The CLI prints the machine
+code `[active]` / `[fallback]` / `[unavailable]` badges; the Settings page
+shows the corresponding `Enabled` / `Fallback` / `Unavailable` labels.
 The Settings page can refresh the report and copy it to the clipboard for bug
 reports on Windows, macOS and Linux. On macOS, when AX control access is
 missing, the Diagnostics page shows a numbered permission guide and an
@@ -115,15 +119,19 @@ capture, GPU initialization and upload. Older phase logs remain for diagnosis
 but overlap on the cold path, so do not sum them.
 
 `--capture-probe` reports the CPU capture mode and a sample pixel. For HDR
-it prints the scRGB value and the `#RRGGBB` produced by the GPU pass's tone
-settings. For SDR it prints the original sRGB bytes and marks tone mapping
-inactive. `--zero-copy-probe` exercises shared-texture import. On macOS both require
-Screen Recording permission; without it they print
+it prints the scRGB value and the `#RRGGBB` computed on the CPU by applying
+the effective `ToneMapSettings::to_srgb8` curve settings to that sample (not a
+GPU pass output). For SDR it prints the original sRGB bytes and marks tone
+mapping inactive. `--zero-copy-probe` exercises shared-texture import. On
+macOS both require Screen Recording permission; without it they print
 `screen capture permission denied`.
 
-`--renderer-diff` and `--annotation-probe` compare the two backends. Box-blur
-intermediates can differ by up to 9/255 in 8-bit output because of FP16
-rounding; preview-vs-commit parity is checked for mosaic/blur/masked-mosaic.
+`--renderer-diff` and `--annotation-probe` compare both backends only on
+Windows builds with the default `wgpu-backend` feature; otherwise they
+exercise the single available backend. `--annotation-probe` also compares the
+live preview of mosaic, blur and masked-mosaic against the committed effect
+and fails if any pixel differs (`diff == 0` required). `--renderer-diff`
+reports differing pixel counts and deltas without a fixed tolerance.
 
 The measurement references and provenance for optimization work are in
 [`CREDIT.md`](../CREDIT.md).

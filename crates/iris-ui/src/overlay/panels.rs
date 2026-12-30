@@ -418,7 +418,8 @@ pub(super) fn draw_color_picker(
     let painter = ctx.layer_painter(picker_layer());
     let side = 120.0f32;
     let card_w = 210.0f32;
-    let mut card_h = 44.0f32;
+    let hint_h = if view.hint.is_some() { 16.0 } else { 0.0 };
+    let mut card_h = 44.0f32 + hint_h;
     if view.element.is_some() {
         card_h += 58.0;
     }
@@ -614,7 +615,7 @@ pub(super) fn draw_color_picker(
         EguiStroke::new(1.0, Color32::from_gray(120)),
         StrokeKind::Middle,
     );
-    if view.hints {
+    if view.coordinates {
         text_line(
             &card_painter,
             card.min + egui::vec2(10.0, 8.0),
@@ -637,9 +638,18 @@ pub(super) fn draw_color_picker(
         FontId::proportional(14.0),
         Color32::WHITE,
     );
+    if let Some(hint) = &view.hint {
+        text_line(
+            &card_painter,
+            card.min + egui::vec2(10.0, 43.0),
+            hint,
+            FontId::proportional(10.0),
+            Color32::from_gray(160),
+        );
+    }
 
     if let Some(info) = &view.element {
-        let base_y = card.min.y + 42.0;
+        let base_y = card.min.y + 42.0 + hint_h;
         card_painter.line_segment(
             [
                 egui::pos2(card.min.x + 8.0, base_y),
@@ -2059,7 +2069,7 @@ pub(super) fn toolbar(
                         let privacy_tool = if matches!(ui_state.tool, Tool::Mosaic | Tool::Blur) {
                             ui_state.tool
                         } else {
-                            Tool::Mosaic
+                            ui_state.last_privacy
                         };
                         let groups = [
                             (Tool::Select, &[][..]),

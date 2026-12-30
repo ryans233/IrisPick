@@ -10,14 +10,17 @@ the OCR models.
 ## Does IrisPick upload my screenshots or text?
 
 No. Capture, OCR, QR decoding and annotation all run locally on your machine.
-IrisPick has no account, telemetry or network upload. The OCR models are local
-ONNX files; the only network access in the repository is the build-time
-`scripts/fetch-ocr-models.py` downloader.
+IrisPick has no account, telemetry or network upload, and makes no network
+requests at runtime. The OCR models are local ONNX files. Build-time steps may
+download files: `scripts/fetch-ocr-models.py`, the `ort` crate's
+`download-binaries` feature in default builds, and the Nix/AUR package recipes
+fetching models or ONNX Runtime.
 
 ## Where are OCR models stored, and why does OCR fail?
 
 Release packages include the pinned PP-OCRv6 small models under
-`ocr/ppocrv6-small/`. On Linux, look under
+`ocr/ppocrv6-small/`, in the macOS bundle at
+`IrisPick.app/Contents/Resources/ocr/ppocrv6-small/`, and on Linux under
 `<prefix>/share/irispick/ocr/ppocrv6-small/` or
 `$XDG_DATA_HOME/irispick/ocr/ppocrv6-small/`. For a source build, run
 
@@ -27,15 +30,17 @@ python scripts/fetch-ocr-models.py
 
 If OCR reports that the model directory is missing, run that script or set
 `IRISPICK_OCR_MODEL_DIR` to a directory containing `det.onnx`, `rec.onnx` and
-`dict.txt`. Model files are not committed to Git. See
+`dict.txt`. The model weights (`det.onnx`, `rec.onnx`) are not committed to
+Git; the character dictionary `dict.txt` is bundled in the repository. See
 [Building](building.md#fetch-ocr-models).
 
 ## Where are screenshots saved?
 
-Quick save and auto save default to the Pictures folder under
-`IrisPick/` (`%USERPROFILE%\Pictures\IrisPick` on Windows,
-`~/Pictures/IrisPick` on macOS). Linux uses `$XDG_PICTURES_DIR/IrisPick`,
-checking the environment and then `user-dirs.dirs` before falling back to
+Quick save and auto save default to the Pictures folder under `IrisPick/`.
+Windows uses the `FOLDERID_Pictures` Known Folder (which OneDrive or another
+redirection can move away from `%USERPROFILE%\Pictures`); macOS uses
+`~/Pictures/IrisPick`. Linux uses `$XDG_PICTURES_DIR/IrisPick`, checking the
+environment and then `user-dirs.dirs` before falling back to
 `~/Pictures/IrisPick`. Manual save opens a dialog there. Configure paths,
 formats and templates in **Settings → Save**. See
 [Settings](settings.md#save-policy).
@@ -48,10 +53,11 @@ warm for `park_secs` (30 s by default) and can keep the render device for up to
 five minutes. Linux closes the overlay window and can reuse the GPU device.
 Portal captures open a new session and may reuse an existing grant.
 
-To trade speed for lower memory use, set `park_secs` to `0`, or disable
+To trade speed for lower memory use, set `park_secs` to `0` and disable
 `d3d11_keep_gpu` / `wgpu_keep_gpu` in **Settings → Advanced → Keep Warm &
-Cache**. The next screenshot recreates what was released. See
-[Settings](settings.md#capture-and-performance).
+Cache**; `park_secs = 0` releases the overlay and capture session, while the
+device caches still follow the keep-GPU toggles. The next screenshot recreates
+what was released. See [Settings](settings.md#capture-and-performance).
 
 ## Which renderer does IrisPick use?
 
@@ -69,8 +75,9 @@ other apps. The default tone curve leaves SDR content unchanged (`#FFFFFF`
 stays white). Use `H` on an HDR screenshot or **Settings → HDR** to adjust
 the [tone curve](usage.md#hdr-and-the-tone-curve).
 
-HDR capture is available on Windows, Apple Silicon Macs and
-[compatible Wayland desktops](linux.md#capture-and-color). Intel Macs and X11 use SDR.
+HDR capture is available on Windows, on Macs whose display reports EDR above
+1.0 (verified on Apple Silicon; Intel Macs with HDR displays also qualify), and
+on [compatible Wayland desktops](linux.md#capture-and-color). X11 uses SDR.
 `IRISPICK_FORCE_SDR=1` forces the SDR path anywhere.
 
 ## Why is the HDR curve missing on an HDR display?

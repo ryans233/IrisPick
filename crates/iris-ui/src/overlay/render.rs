@@ -11,6 +11,7 @@ enum OcrMenuAction {
 
 impl OverlaySession {
     pub(super) fn render_frame_with_picker(&mut self) -> std::time::Duration {
+        self.picker.always_show = self.selection.is_none();
         if self.picker_defer_sample {
             // First frame after show: skip the blocking GPU readback so the
             // captured image presents immediately. render_frame requests a

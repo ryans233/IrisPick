@@ -33,14 +33,16 @@ controls how the window appears in the task switcher. Press `Esc` to close it.
   element under the cursor; clicking confirms it as the selection. While
   nothing is selected, the wheel steps through parent/child levels and
   wheel-up expands from the element to its containers, then the whole window,
-  then the virtual desktop.
-- You can also drag to define a rectangle. Drag inside an existing selection
-  to move it (clamped to the captured frame), drag an edge handle to resize
-  that edge, or drag outside the selection to grow/shrink it from the press
-  point against the original opposite edge.
-- With a selection active, the mouse wheel expands outward or contracts inward
-  by 1 px per step. With no selection, the wheel steps parent/child preview
-  granularity during element detection.
+  then (on Windows) the virtual desktop.
+- You can also drag to define a rectangle. With the Select tool active, drag
+  inside an existing selection to move it (clamped to the captured frame),
+  drag an edge handle to resize that edge, or drag outside the selection to
+  grow/shrink it from the press point against the original opposite edge.
+  With an annotation tool active, clicking inside the selection starts that
+  annotation instead.
+- With a selection active, the mouse wheel in the Select tool expands outward
+  or contracts inward by 1 px per step. With no selection, the wheel steps
+  parent/child preview granularity during element detection.
 - Left-clicking an annotation with its own tool re-selects it for move, resize,
   rotate and style edits. The selection handles stay available while
   annotating, so annotations can extend beyond the crop.
@@ -49,7 +51,7 @@ controls how the window appears in the task switcher. Press `Esc` to close it.
 
 | Action | Default |
 | --- | --- |
-| Copy selection and close | `Ctrl+C` / `⌘C`, `Enter`, or double-click inside the selection (any tool except text) |
+| Copy selection and close | `Ctrl+C` / `⌘C`, `Enter`, or double-click empty canvas inside the selection (annotation tools except Text; OCR and annotation editing keep their own double-click actions) |
 | Manual save and close | `Ctrl+S` / `⌘S` |
 | Quick save and close | `Ctrl+Shift+S` / `⌘⇧S` |
 | Copy, close, or return to tray | `Esc` / right click / `✕` when no selection is active |
@@ -93,12 +95,15 @@ Annotation features:
   the selection in the Select tool). `Ctrl` + wheel adjusts annotation or text
   background opacity.
 - Text annotations stay editable: click an existing text without dragging to
-  open the inline editor. Double-click copy is disabled for the Text tool.
+  open the inline editor. Double-click copy is disabled for the Text tool;
+  Text click-to-edit and annotation selection/editing keep their own
+  double-click behavior.
 
 ## Magnifier and color picker
 
-Hold `Alt`/`Option` during a screenshot to show the pixel magnifier (also shown
-by default while no selection exists, depending on settings). The magnifier
+With no selection, the pixel magnifier is shown automatically. After making a
+selection, hold `Alt`/`Option` to show it (the **Alt Color Picker** setting;
+when off, the magnifier is limited to the no-selection state). The magnifier
 follows the cursor and shows the sampled pixel, coordinates and color values.
 
 | Input | Action |
@@ -109,19 +114,22 @@ follows the cursor and shows the sampled pixel, coordinates and color values.
 | `C` (annotation tool active) | Apply the sampled color to the active tool |
 
 Enabled formats are configurable in **Settings → Screenshot**: `rgb`, `bgr`,
-`hex`, `#hex`, `hsv`, `hsl` (up to six, tried in listed order). Magnifier zoom,
-pixel grid, crosshair, centre-pixel box, selection outline, coordinate readout,
-operation hints, smooth sampling and guide color are also configurable there.
+`hex`, `#hex`, `hsv`, `hsl` (up to six, tried in listed order). `hex` and
+`#hex` are distinct entries. Magnifier zoom, pixel grid, crosshair,
+centre-pixel box, selection outline, coordinate readout, operation hints
+(a line in the magnifier card built from the current picker shortcuts),
+smooth sampling and guide color are also configurable there.
 
 ## HDR and the tone curve
 
 When capture supplies HDR pixels, IrisPick converts them to SDR for the
 overlay. All exported and copied images are 8-bit sRGB.
 Default curve settings leave SDR content unchanged — desktop white stays
-`#FFFFFF`. HDR capture is available on Windows, Apple Silicon Macs and
-[compatible Wayland desktops](linux.md#capture-and-color). On Wayland, it
-requires linear scRGB via direct capture or PQ/BT.2020 via ScreenCast.
-Intel Macs and X11 use SDR capture.
+`#FFFFFF`. HDR capture is available on Windows and Macs whose display reports
+EDR above 1.0 (verified on Apple Silicon; Intel Macs with HDR displays also
+qualify), and on [compatible Wayland desktops](linux.md#capture-and-color).
+On Wayland, it requires linear scRGB via direct capture or PQ/BT.2020 via
+ScreenCast. X11 uses SDR capture.
 
 For an HDR frame, press `H` (configurable) or click the sliders button to open the live
 `HDR → SDR curve` panel. Every slider re-runs the same tone-map pass on the
@@ -133,7 +141,7 @@ hints and disable the curve and exposure shortcuts. Check
 | --- | --- | --- |
 | Paper white (nits) | 80–600 | HDR level mapped to SDR white; defaults to the display's SDR white |
 | Peak (nits) | 200–4000 | ceiling used by the highlight shoulder |
-| Exposure | 0.1–4.0 | linear gain before mapping; `[` / `]` step it by 1/8 |
+| Exposure | 0.1–4.0 | linear gain before mapping; `[` / `]` multiply or divide by 1.125 (about 1/8 stop) |
 | Highlight knee | 0.3–1.0 | where highlight roll-off starts; `1.0` = no roll-off |
 | Shoulder softness | 0.05–2.0 | softness of the highlight roll-off |
 | Shadow (toe) | −0.5–1.0 | encoded-domain shadow gamma below 0.25 (positive crushes, negative lifts) |
@@ -147,10 +155,13 @@ Curve files live in the `tonemap` subdirectory of the
 [app-data directory](settings.md#where-settings-live). On Linux the default is
 `~/.config/irispick/tonemap`. `app.json` is the default curve created on first launch
 and used at the start of every screenshot. `Save` writes `<name>.json`, `Load`
-lists `*.json`, and `Reset` restores the app curve. Missing fields fall back to
-display defaults. `paper_white_nits` and `peak_nits` are omitted when they
-equal the current display's values, so display/HDR-setting changes keep
-tracking the real white point.
+lists `*.json`, and `Reset` restores the app curve. From the overlay, missing
+fields in a loaded curve fall back to the current `app.json` + environment
+curve; the Settings page instead merges them onto the display defaults.
+`app.json` omits `paper_white_nits` and `peak_nits` when they equal the
+current display's values so display/HDR-setting changes keep tracking the real
+white point; named presets saved from either `Save` button always write both
+fields explicitly.
 
 The **Settings → HDR** page exposes the same curve with wider slider ranges
 (paper white 80–1000 nits, peak up to 10000 nits, exposure 0.05–8.0), a
@@ -181,10 +192,12 @@ include the pinned models under `ocr/ppocrv6-small/`. Linux packages use
   triple-click selects the current line.
 - Right-click inside the boxes or an active selection for **Copy** and
   **Select all**.
-- The inline result window and the floating result popup provide copy controls
-  for the selection and all recognized text.
-- Leaving OCR mode via the **OCR** button, `Esc`, or clicking outside the
-  selection clears the screenshot selection and closes the result window.
+- The result popup and the OCR right-click menu provide copy controls for the
+  selection and all recognized text.
+- With OCR text selected, the first `Esc` clears the text selection. Leaving
+  OCR mode via the **OCR** button, `Esc` with no text selection, or clicking
+  outside the selection clears the screenshot selection and closes the result
+  window.
 
 OCR boxes and highlights are preview-only. They are never drawn into exported
 or copied images.
@@ -193,7 +206,9 @@ or copied images.
 
 After a selection is made, IrisPick scans it for QR codes on a worker thread.
 Decoded codes are marked with blue dots on the preview; click a dot to open the
-decoded text in the result popup. The selection is rescanned when it changes.
+decoded text in the result popup. The selection is rescanned when it changes
+through the drag, resize or click gestures; wheel resizing clears the current
+markers until the next rescan.
 
 ## Element detection
 
@@ -261,20 +276,22 @@ cursor-based actions use the monitor centre.
 | `1`–`8`, `0` (image) | Rotate right, rotate left, flip horizontal, flip vertical, grayscale, invert, brightness +10%, brightness −10%, restore original |
 | `Ctrl+C` / `⌘C` (image) | Copy the current image |
 | `Ctrl+S` / `⌘S` (image) | Save the current image with a dialog |
-| `Ctrl+Shift+C` or `Shift+C` (text) | Copy all text |
+| `Ctrl+Shift+C` / `⌘⇧C` or `Shift+C` (text) | Copy all text |
 | `Esc` / double-click | Close the pin |
 
 Image pins open at 100% (one image pixel per physical screen pixel); the window
 resizes with the image as you zoom. Text pins scale their font with zoom
-(clamped to 8–96 points), wrap at the configured text width (`0` = unlimited),
-and ask for confirmation before pinning more than 2048 characters (configurable).
+(clamped to 8–96 points), wrap at the configured text width (`0` = unlimited,
+wrapping to the window width), and ask for confirmation before pinning more than
+2048 characters (configurable).
 
 Right-click opens a native context menu on Windows, macOS and Linux (GNOME via
 the IrisPick Shell extension, Wayland via a compositor layer-shell surface and
 X11 via an override-redirect popup); unsupported sessions use an in-window
 fallback. The menu includes copy/save image, copy/save the original image,
-thumbnail mode, brightness ±10%, reset zoom to 100%, copy all text / ignore
-formatting, pin on top, lock, mouse passthrough, opacity ±5% and close.
+thumbnail mode, brightness ±10%, restore original image, reset zoom to 100%,
+copy all text / ignore formatting, pin on top, lock, mouse passthrough,
+opacity ±5% and close.
 
 ## Keyboard shortcuts
 

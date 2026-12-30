@@ -2,7 +2,10 @@
 
 Settings are plain data structs in `iris-config` / `iris-core`, edited by the
 settings window and persisted as versioned JSON. Environment variables are a
-startup-only override layer and are never written back to disk.
+startup-time override layer. Settings shows the current effective values
+(including environment overrides), and clicking **Apply** persists those
+effective values to `settings.json` / `app.json`; environment variables still
+override the saved file values on later launches.
 
 ## Where settings live
 
@@ -20,7 +23,8 @@ document. Loading happens in this order:
 
 1. built-in defaults;
 2. `settings.json`;
-3. `IRISPICK_*` environment variables (startup only, not persisted);
+3. `IRISPICK_*` environment variables (startup override; shown as the current
+   effective values in Settings and persisted on Apply);
 4. CLI overrides where present (currently `--win-backend`).
 
 Malformed files, unknown environment names and invalid values are ignored or
@@ -34,7 +38,7 @@ The window groups pages into three sections.
 
 | Section | Pages |
 | --- | --- |
-| Capture | **Hotkeys** (global + overlay shortcuts), **Screenshot** (color picker, magnifier, shortcut hint card), **Annotations** (per-tool starting styles), **Pin** (opacity, text width) |
+| Interaction | **Hotkeys** (global + overlay shortcuts), **Screenshot** (color picker, magnifier, shortcut hint card), **Annotations** (per-tool starting styles), **Pin** (opacity, text width) |
 | Output | **Save** (templates, formats, auto save), **HDR** (curve, presets, preview scene) |
 | System | **Advanced** (language, launch at login, render backend, keep-warm cache, element detection), **Diagnostics** (capabilities and permissions), **Manage** (JSON document import/export, settings file) |
 
@@ -42,6 +46,10 @@ Behavior:
 
 - Changes are staged until **Apply**. Closing with unapplied changes asks
   whether to keep editing, discard or apply.
+- The **Manage** page also has a direct **Save to file** button that writes the
+  current form to `settings.json` immediately without **Apply**, without
+  updating `app.json` or launch-at-login, and without applying changes to the
+  running overlay or pins.
 - **Apply** writes `settings.json`, writes the current curve to
   `tonemap/app.json`, updates launch-at-login if changed, and applies the new
   settings to the active overlay and future pins. Render-backend and global-hotkey changes take effect after
@@ -49,10 +57,11 @@ Behavior:
 - On Linux, **Launch at login** uses the installed `irispick.service` when a
   systemd user manager is running. Otherwise it manages the XDG autostart
   entry `$XDG_CONFIG_HOME/autostart/irispick.desktop`.
-- Every page except **Manage** has a per-page **Restore Defaults** button with
-  one-click undo before Apply.
+- Every page except **Manage** and **Diagnostics** has a per-page **Restore
+  Defaults** button with one-click undo before Apply.
 - Inline validation rejects invalid templates, colour formats and duplicate
-  shortcuts.
+  shortcuts, and blocks **Apply** until they are fixed. `hex` and `#hex` are
+  distinct color formats.
 - **Manage** exports the current fields to JSON text or a file and imports
   them back into the form. Importing loads values but does not apply them;
   review the pages and click **Apply**.
@@ -68,6 +77,11 @@ directory. `app.json` is the default curve and cannot be deleted.
 The [overlay curve panel](usage.md#hdr-and-the-tone-curve) (`H`) edits the
 same values with compact ranges on HDR frames. The Settings preview and
 presets remain available on SDR desktops.
+In the Settings page, loading a named preset merges missing fields onto the
+display defaults. Loading a curve from the overlay merges missing fields onto
+the current `app.json` + environment curve. Saving `app.json` omits
+`paper_white_nits` and `peak_nits` when they equal the current display's
+values; saving a named preset always writes both fields explicitly.
 
 ## Runtime settings and environment variables
 
@@ -79,24 +93,24 @@ Boolean variables use the same `truthy` rule: `""`, `0`, `false`, `no` and
 | `win_backend` | `IRISPICK_WIN_BACKEND` | `auto` | `auto` / `d3d11` / `wgpu`; CLI `--win-backend` wins; restart required |
 | `language` | `IRISPICK_LANGUAGE` | `system` | `system` / `en` / `zh-CN` (locale tags such as `en-US`, `zh-Hans` and aliases like `中文` are accepted) |
 | `launch_at_login` | `IRISPICK_LAUNCH_AT_LOGIN` | off | Written to the OS startup integration only when Apply is clicked |
-| `color_formats` | `IRISPICK_COLOR_FORMATS` | `rgb,#hex` | Comma list of up to six of `rgb,bgr,hex,#hex,hsv,hsl`; first slot must be valid |
-| `color_picker_on_alt` | `IRISPICK_COLOR_PICKER_ON_ALT` | on | Hold Alt/Option to show the pixel magnifier |
+| `color_formats` | `IRISPICK_COLOR_FORMATS` | `rgb,#hex` | Comma list of up to six of `rgb,bgr,hex,#hex,hsv,hsl`; first slot must be valid; `hex` and `#hex` are separate entries preserved across settings edits |
+| `color_picker_on_alt` | `IRISPICK_COLOR_PICKER_ON_ALT` | on | Hold Alt/Option to show the pixel magnifier after a selection exists; with no selection the magnifier is shown automatically. When off, the magnifier is limited to the no-selection state |
 | `magnifier_zoom` | `IRISPICK_MAGNIFIER_ZOOM` | `11` | 1–100× |
 | `magnifier_grid` | `IRISPICK_MAGNIFIER_GRID` | on | Per-pixel grid |
 | `magnifier_crosshair` | `IRISPICK_MAGNIFIER_CROSSHAIR` | on | Crosshair through the sample |
 | `magnifier_center_box` | `IRISPICK_MAGNIFIER_CENTER_BOX` | on | Highlight the sampled pixel |
 | `magnifier_selection` | `IRISPICK_MAGNIFIER_SELECTION` | on | Selection outline in the magnifier |
-| `magnifier_coordinates` | `IRISPICK_MAGNIFIER_COORDINATES` | on | Pointer coordinate readout |
+| `magnifier_coordinates` | `IRISPICK_MAGNIFIER_COORDINATES` | on | Pointer coordinate readout line |
 | `magnifier_guide_color` | `IRISPICK_MAGNIFIER_GUIDE_COLOR` | `#FFFFFF` | `#RRGGBB` |
 | `magnifier_smooth` | `IRISPICK_MAGNIFIER_SMOOTH` | off | Linear instead of nearest-neighbour sampling |
-| `magnifier_hints` | `IRISPICK_MAGNIFIER_HINTS` | on | Pointer coordinate line/operation hints |
+| `magnifier_hints` | `IRISPICK_MAGNIFIER_HINTS` | on | Operation hint line in the magnifier card (uses the current picker shortcuts) |
 | `show_shortcut_hints` | `IRISPICK_SHOW_SHORTCUT_HINTS` | on | Shortcut help card on each screenshot; the first close asks whether to disable it, and later closes hide it for that shot only |
 
 ### Capture and performance
 
 | Setting | Env | Default | Notes |
 | --- | --- | --- | --- |
-| `park_secs` | `IRISPICK_PARK_SECS` | `30` | Seconds to keep resources warm, 0–3600. Hidden overlays release large textures after 3 s. Linux closes the overlay window immediately and can reuse the GPU device |
+| `park_secs` | `IRISPICK_PARK_SECS` | `30` | Seconds to keep resources warm, 0–3600. Hidden overlays release large textures after 3 s. `0` releases the overlay and capture session immediately; renderer device caches still follow `wgpu_keep_gpu` / `d3d11_keep_gpu`. Linux closes the overlay window immediately and can reuse the GPU device |
 | `wgpu_keep_gpu` | `IRISPICK_WGPU_KEEP_GPU` | on | wgpu only: retain device/queue for 5 min after park expiry; off keeps only the adapter for 60 s |
 | `d3d11_keep_gpu` | `IRISPICK_D3D11_KEEP_GPU` | on | D3D11 only: retain the render device for 5 min after park expiry |
 | `zero_copy` | `IRISPICK_ZERO_COPY` | on | Capture through a shared texture instead of CPU readback when available |
@@ -114,7 +128,7 @@ slower cold open for lower idle memory/VRAM use.
 | --- | --- | --- | --- |
 | `pin_opacity` | `IRISPICK_PIN_OPACITY` | `1.0` | 0.1–1.0 |
 | `pin_passthrough_opacity` | `IRISPICK_PIN_PASSTHROUGH_OPACITY` | `0.5` | 0.1–1.0; used while mouse passthrough is active |
-| `pin_text_max_width` | `IRISPICK_PIN_TEXT_MAX_WIDTH` | `800` | Wrap width in points; `0` = unlimited |
+| `pin_text_max_width` | `IRISPICK_PIN_TEXT_MAX_WIDTH` | `800` | Wrap width in points; `0` = unlimited (wrap to the window width instead of a configured limit) |
 | `pin_long_text_confirm` | `IRISPICK_PIN_LONG_TEXT_CONFIRM` | on | Confirm before pinning text longer than 2048 characters |
 
 ### Annotation defaults
@@ -123,8 +137,8 @@ Per-tool starting styles live in `RuntimeSettings.tool_defaults` and are edited
 on **Settings → Annotations**: colours, stroke widths, highlighter width, font
 size/family, opacity, line style, fills, arrow heads, text outline/background,
 number form/style, mosaic/blur/smoothing, eraser and spotlight options.
-Numeric fields are clamped on JSON import to the toolbar ranges. These values
-have no environment-variable overrides.
+Numeric fields are clamped on JSON import to the annotation settings ranges.
+These values have no environment-variable overrides.
 
 ## Global hotkeys
 
@@ -227,7 +241,7 @@ alpha.
 
 | Method | Trigger | Destination | Notes |
 | --- | --- | --- | --- |
-| Manual | `Ctrl+S` / `⌘S`, toolbar **Save**, pin `Ctrl+S` | System dialog | All format filters; chosen file type/extension overrides `format` for that file; cancel writes nothing |
+| Manual | `Ctrl+S` / `⌘S`, toolbar **Save**, pin `Ctrl+S` / `⌘S` | System dialog | All format filters; chosen file type/extension overrides `format` for that file; cancel writes nothing |
 | Quick | `Ctrl+Shift+S` / `⌘⇧S`, toolbar **Quick save** | Configured quick path | No dialog; conflict policy applies |
 | Auto | copy, pin, save or OCR | Configured auto path | Fires at most once per screenshot flow even if several triggers fire; conflict policy applies |
 | Copy | `Ctrl+C` / `⌘C`, `Enter`, double-click, toolbar **Copy** | Clipboard | Always PNG with alpha; triggers auto save when `copy` is enabled |
@@ -247,8 +261,8 @@ Templates are used by `manual_template`, `quick_path` and `auto_path`:
 
 - `$...$` is time. Tokens: `yyyy` (or `YYYY`), `yy`, `MM`, `dd`, `HH`, `mm`,
   `ss`. These are local time with DST; append `Utc` per token for UTC
-  (`$yyyyUtc-MMUtc-ddUtc_HHUtc-mmUtc-ssUtc$`). Local and UTC tokens can be
-  mixed in one name.
+  (`$yyyyUtc-MMUtc-ddUtc_HHUtc-mmUtc-ssUtc$` or `$YYYYUtc$`). Local and UTC
+  tokens can be mixed in one name.
 - `%...%` is a variable; `$$` and `%%` produce literal `$` and `%`.
 - Variables: `%title%`, `%process%`, `%width%`, `%height%`, `%os%`
   (`windows` / `mac` / `linux`), `%uuid%`, `%uuidv7%`, `%timestampS%`, `%timestampMS%`,
@@ -261,9 +275,10 @@ Templates are used by `manual_template`, `quick_path` and `auto_path`:
   format (`.png` / `.jpg` / `.webp` / `.bmp` / `.gif`). Changing `format`
   retargets literal extensions automatically. The Save page shows template
   validation errors and rejects invalid templates before Apply.
-- `%IRISPICK_PICTURES%` uses the OS Pictures known folder (so redirected
-  Pictures locations are respected), falling back to the home-directory policy
-  only when the platform cannot resolve it.
+- `%IRISPICK_PICTURES%` uses the OS Pictures location where available: the
+  Windows `FOLDERID_Pictures` Known Folder (including OneDrive redirection),
+  `$XDG_PICTURES_DIR` or `user-dirs.dirs` on Linux. macOS does not override the
+  platform lookup and uses `~/Pictures/IrisPick`.
 
 ## OCR and diagnostic environment variables
 
