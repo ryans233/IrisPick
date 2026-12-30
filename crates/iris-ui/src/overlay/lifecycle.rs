@@ -233,7 +233,7 @@ impl OverlaySession {
         let preview = self.snapshot_preview(frame);
         self.platform
             .window
-            .show_overlay_snapshot(&self.window, frame, preview.as_ref());
+            .show_overlay_snapshot(&self.window, frame, preview);
         self.window.set_visible(true);
         self.window.focus_window();
         self.platform.window.overlay_shown(&self.window);
@@ -456,7 +456,7 @@ impl OverlaySession {
         let preview = self.snapshot_preview(frame);
         self.platform
             .window
-            .show_overlay_snapshot(&self.window, frame, preview.as_ref());
+            .show_overlay_snapshot(&self.window, frame, preview);
         self.window.set_visible(true);
         let t_show = started.elapsed();
         self.window.focus_window();

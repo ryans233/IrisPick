@@ -201,9 +201,11 @@ fn capture_cg(monitor: &MonitorInfo) -> Result<CapturedFrame, CaptureError> {
     }
     let provider = CGImage::data_provider(Some(&image))
         .ok_or_else(|| CaptureError::Backend("CGImage has no data provider".into()))?;
-    // CGDataProviderCopyData is the only public accessor for image bytes, so
-    // one full-image copy is unavoidable here; the compaction below is a
-    // single memcpy whenever the provider rows are already tight.
+    // CGDataProviderCopyData is the only public accessor for image bytes.
+    // Providers backed by an existing CFData (including CGDisplayCreateImage
+    // on this host) hand it back without copying; otherwise this is one
+    // full-frame copy, and the compaction below copies rows only if pitch
+    // differs from the tight row width.
     let data = CGDataProvider::data(Some(&provider))
         .ok_or_else(|| CaptureError::Backend("CGDataProvider::data failed".into()))?;
     let src = data.byte_ptr();
@@ -213,8 +215,8 @@ fn capture_cg(monitor: &MonitorInfo) -> Result<CapturedFrame, CaptureError> {
         return Err(CaptureError::Backend("CGImage data is short".into()));
     }
     // Build the final Arc uninitialised and copy the provider rows straight
-    // into it: `Arc::from(Box<[u8]>)` would copy the whole frame a second
-    // time (measured 5-6 ms per 9 MB frame, ~22 ms at 4K).
+    // into it: `Arc::from(Box<[u8]>)` would add another full-frame copy after
+    // the provider bytes are available.
     let len = row * height;
     let mut out: Arc<[std::mem::MaybeUninit<u8>]> = Arc::new_uninit_slice(len);
     let dst = Arc::get_mut(&mut out)

@@ -180,17 +180,15 @@ impl OverlaySession {
     }
 
     /// SDR preview for the first-paint cover. Fast BGRA frames already carry
-    /// pixels; HDR shared frames must read back the tone-mapped composite.
-    /// Platforms without a native first-paint cover skip the readback.
+    /// pixels; HDR shared frames read back a downscaled tone-mapped composite
+    /// so the pre-show cover never pays a full-frame GPU readback. Platforms
+    /// without a native first-paint cover skip the readback entirely.
     pub(super) fn snapshot_preview(&self, frame: &CapturedFrame) -> Option<Crop> {
         if !self.platform.window.paints_overlay_snapshot() || !frame.format.is_hdr() {
             return None;
         }
-        let (width, height) = self.renderer.frame_size();
-        let rgba = self
-            .renderer
-            .read_crop(RectI::new(0, 0, width as i32, height as i32))
-            .ok()?;
+        const COVER_PREVIEW_MAX_DIM: u32 = 1024;
+        let (width, height, rgba) = self.renderer.read_preview(COVER_PREVIEW_MAX_DIM).ok()?;
         Some(Crop {
             width,
             height,

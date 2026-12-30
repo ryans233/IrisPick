@@ -12,13 +12,16 @@ use objc2_app_kit::{
     NSScreenSaverWindowLevel, NSView, NSWindow, NSWindowAnimationBehavior,
     NSWindowCollectionBehavior,
 };
-use objc2_core_foundation::{CFData, CFRetained};
+use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{
     CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGDisplayBounds, CGImage,
     CGImageAlphaInfo, CGImageByteOrderInfo, CGMainDisplayID, kCGColorSpaceSRGB,
 };
 use objc2_foundation::NSString;
 use objc2_quartz_core::{CALayer, kCAGravityResize};
+use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::sync::Arc;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
@@ -58,44 +61,100 @@ fn remove_cover(layer: &CALayer) {
     }
 }
 
-fn snapshot_image(
-    frame: &CapturedFrame,
-    preview: Option<&Crop>,
-) -> Option<objc2_core_foundation::CFRetained<CGImage>> {
+unsafe extern "C-unwind" fn release_arc_bytes(
+    info: *mut c_void,
+    _data: NonNull<c_void>,
+    _size: usize,
+) {
+    if !info.is_null() {
+        drop(unsafe { Box::from_raw(info as *mut Arc<[u8]>) });
+    }
+}
+
+unsafe extern "C-unwind" fn release_vec_bytes(
+    info: *mut c_void,
+    _data: NonNull<c_void>,
+    _size: usize,
+) {
+    if !info.is_null() {
+        drop(unsafe { Box::from_raw(info as *mut Vec<u8>) });
+    }
+}
+
+/// Wrap `bytes` in a CoreGraphics data provider without copying. The provider
+/// owns an extra `Arc` handle and releases it when CoreGraphics is done with
+/// the image.
+fn provider_from_arc(bytes: Arc<[u8]>, size: usize) -> Option<CFRetained<CGDataProvider>> {
+    if size == 0 || bytes.len() < size {
+        return None;
+    }
+    let ptr = bytes.as_ptr();
+    let info = Box::into_raw(Box::new(bytes)) as *mut c_void;
+    // SAFETY: `info` owns the Arc that keeps `ptr` valid until the release
+    // callback runs; the image only reads the immutable byte range.
+    let provider =
+        unsafe { CGDataProvider::with_data(info, ptr.cast(), size, Some(release_arc_bytes)) };
+    // CoreGraphics may have invoked the release callback on failure. Do not
+    // touch `info` again if creation failed; this only leaks on allocation
+    // failure.
+    provider.as_ref()?;
+    provider
+}
+
+/// Wrap an owned preview buffer in a CoreGraphics data provider without
+/// copying the pixels.
+fn provider_from_vec(bytes: Vec<u8>, size: usize) -> Option<CFRetained<CGDataProvider>> {
+    if size == 0 || bytes.len() < size {
+        return None;
+    }
+    let ptr = bytes.as_ptr();
+    let info = Box::into_raw(Box::new(bytes)) as *mut c_void;
+    // SAFETY: `info` owns the Vec that keeps `ptr` valid until the release
+    // callback runs; the image only reads the immutable byte range.
+    let provider =
+        unsafe { CGDataProvider::with_data(info, ptr.cast(), size, Some(release_vec_bytes)) };
+    // See `provider_from_arc`: avoid a potential double free on failure.
+    provider.as_ref()?;
+    provider
+}
+
+fn snapshot_image(frame: &CapturedFrame, preview: Option<Crop>) -> Option<CFRetained<CGImage>> {
     if frame.format == FrameFormat::Bgra8Srgb && !frame.bytes.is_empty() {
         let width = frame.width as usize;
         let height = frame.height as usize;
         let row = width.checked_mul(4)?;
-        if row == 0 || frame.bytes.len() < row * height {
+        let size = row.checked_mul(height)?;
+        if size == 0 || frame.bytes.len() < size {
             return None;
         }
         let bitmap = CGBitmapInfo::from_bits_retain(
             CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0,
         );
-        return image_from_rgba(width, height, row, &frame.bytes[..row * height], bitmap);
+        let provider = provider_from_arc(Arc::clone(&frame.bytes), size)?;
+        return image_from_provider(width, height, row, provider, bitmap);
     }
     let preview = preview?;
     let width = preview.width as usize;
     let height = preview.height as usize;
     let row = width.checked_mul(4)?;
-    if row == 0 || preview.rgba.len() < row * height {
+    let size = row.checked_mul(height)?;
+    if size == 0 || preview.rgba.len() < size {
         return None;
     }
     let bitmap = CGBitmapInfo::from_bits_retain(
         CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0,
     );
-    image_from_rgba(width, height, row, &preview.rgba[..row * height], bitmap)
+    let provider = provider_from_vec(preview.rgba, size)?;
+    image_from_provider(width, height, row, provider, bitmap)
 }
 
-fn image_from_rgba(
+fn image_from_provider(
     width: usize,
     height: usize,
     row: usize,
-    bytes: &[u8],
+    provider: CFRetained<CGDataProvider>,
     bitmap: CGBitmapInfo,
-) -> Option<objc2_core_foundation::CFRetained<CGImage>> {
-    let data = CFData::from_bytes(bytes);
-    let provider = CGDataProvider::with_cf_data(Some(&data))?;
+) -> Option<CFRetained<CGImage>> {
     let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
     unsafe {
         CGImage::new(
@@ -219,12 +278,7 @@ impl WindowOps for MacWindowOps {
         }
     }
 
-    fn show_overlay_snapshot(
-        &self,
-        window: &Window,
-        frame: &CapturedFrame,
-        preview: Option<&Crop>,
-    ) {
+    fn show_overlay_snapshot(&self, window: &Window, frame: &CapturedFrame, preview: Option<Crop>) {
         let Some(ns) = ns_window(window) else {
             return;
         };
@@ -352,5 +406,85 @@ impl WindowOps for MacWindowOps {
         items: &[PinMenuAction],
     ) -> PinMenuResult {
         crate::pin_menu::show_pin_menu(window, position, items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iris_core::frame::MonitorInfo;
+
+    const BGRA: CGBitmapInfo = CGBitmapInfo::from_bits_retain(
+        CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0,
+    );
+    const RGBA: CGBitmapInfo = CGBitmapInfo::from_bits_retain(
+        CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0,
+    );
+
+    fn image_bytes(image: &CGImage) -> Vec<u8> {
+        let provider = CGImage::data_provider(Some(image)).expect("image provider");
+        let data = CGDataProvider::data(Some(&provider)).expect("provider data");
+        unsafe { data.as_bytes_unchecked() }.to_vec()
+    }
+
+    #[test]
+    fn arc_backed_cover_shares_and_releases_pixels() {
+        let pixels: Vec<u8> = vec![1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255];
+        let bytes: Arc<[u8]> = Arc::from(pixels.clone().into_boxed_slice());
+        let weak = Arc::downgrade(&bytes);
+        let provider = provider_from_arc(Arc::clone(&bytes), bytes.len()).expect("provider");
+        assert_eq!(Arc::strong_count(&bytes), 2);
+        let image = image_from_provider(2, 2, 8, provider, BGRA).expect("image");
+        assert_eq!(CGImage::width(Some(&image)), 2);
+        assert_eq!(CGImage::height(Some(&image)), 2);
+        drop(bytes);
+        assert!(weak.upgrade().is_some());
+        assert_eq!(image_bytes(&image), pixels);
+        // The CGImage owns the provider; dropping it must run the release
+        // callback that releases the last Arc handle.
+        drop(image);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn vec_backed_cover_keeps_preview_pixels_alive() {
+        let pixels: Vec<u8> = vec![
+            10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255,
+        ];
+        let expected = pixels.clone();
+        let provider = provider_from_vec(pixels, expected.len()).expect("provider");
+        let image = image_from_provider(2, 2, 8, provider, RGBA).expect("image");
+        assert_eq!(image_bytes(&image), expected);
+    }
+
+    #[test]
+    fn snapshot_image_uses_arc_without_copying_frame() {
+        let pixels = vec![42u8; 4 * 3 * 4];
+        let bytes: Arc<[u8]> = Arc::from(pixels.clone().into_boxed_slice());
+        let frame = CapturedFrame {
+            width: 4,
+            height: 3,
+            stride: 16,
+            format: FrameFormat::Bgra8Srgb,
+            bytes: Arc::clone(&bytes),
+            shared: None,
+            monitor: MonitorInfo {
+                id: 0,
+                device_name: "TEST".into(),
+                bounds_phys: iris_core::geometry::RectI::new(0, 0, 4, 3),
+                work_phys: iris_core::geometry::RectI::new(0, 0, 4, 3),
+                scale: 1.0,
+                hdr: None,
+                native_handle: 0,
+                adapter_luid: 0,
+            },
+            color_state: iris_core::color::ColorState::SDR,
+        };
+        let image = snapshot_image(&frame, None).expect("image");
+        assert_eq!(CGImage::width(Some(&image)), 4);
+        assert_eq!(CGImage::height(Some(&image)), 3);
+        drop(bytes);
+        assert_eq!(image_bytes(&image), pixels);
+        drop(frame);
     }
 }

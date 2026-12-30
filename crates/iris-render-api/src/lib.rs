@@ -44,6 +44,15 @@ pub trait OverlayRenderer {
     fn release_source(&mut self);
     fn read_crop(&self, rect: RectI) -> Result<Vec<u8>, String>;
     fn read_base_crop(&self, rect: RectI) -> Result<(RectI, Vec<u8>), String>;
+    /// Read a tone-mapped SDR preview whose longest edge is at most
+    /// `max_dimension` pixels. Returns `(width, height, rgba8)`. Backends may
+    /// downscale on the GPU; the default reads the full composite.
+    fn read_preview(&self, max_dimension: u32) -> Result<(u32, u32, Vec<u8>), String> {
+        let (width, height) = self.frame_size();
+        let rgba = self.read_crop(RectI::new(0, 0, width as i32, height as i32))?;
+        let _ = max_dimension;
+        Ok((width, height, rgba))
+    }
     fn render_ui(&mut self, window: &Window, build: &mut dyn FnMut(&Context)) -> Duration;
     fn render(&mut self, selection: Option<RectF>) -> Result<bool, String>;
     fn park(&mut self) {
