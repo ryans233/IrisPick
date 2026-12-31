@@ -9,7 +9,7 @@ license.workspace = true
 default = ["wgpu-backend"]
 wgpu-backend = ["dep:wgpu", "dep:ash", "iris-gpu-api/wgpu"]
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 iris-config = { path = "../iris-config" }
 iris-core = { path = "../iris-core" }
 iris-element = { path = "../iris-element" }
@@ -21,8 +21,6 @@ winit = { workspace = true }
 chrono = { workspace = true }
 log = { workspace = true }
 thiserror = { workspace = true }
-
-[target.'cfg(target_os = "linux")'.dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control", "image-data"] }
 ash = { version = "0.38", optional = true }
 ashpd = { version = "0.11", default-features = false, features = ["async-std", "wayland"] }

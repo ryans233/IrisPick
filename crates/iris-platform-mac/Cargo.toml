@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-[dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
 iris-core = { path = "../iris-core" }
 iris-config = { path = "../iris-config" }
 iris-i18n = { path = "../iris-i18n" }
@@ -17,8 +17,6 @@ winit = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 chrono = { workspace = true }
-
-[target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3.2"
 objc2-app-kit = "0.3.2"
