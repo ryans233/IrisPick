@@ -12,6 +12,7 @@ use iris_core::frame::{CapturedFrame, FrameFormat};
 use iris_core::geometry::{RectF, RectI};
 use iris_core::mask::{Mask, MaskDraw};
 use iris_core::render::{CompositeOp, MaskBlend};
+use iris_render_api::SELECTION_DIM;
 
 /// The single canvas/surface format; no HDR surface exists in this build.
 const CANVAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
@@ -1378,7 +1379,7 @@ impl CanvasHost {
             screen_size: [self.frame_size.0 as f32, self.frame_size.1 as f32],
             selection_min,
             selection_max,
-            dim_factor: 0.65,
+            dim_factor: SELECTION_DIM,
             _pad: 0.0,
         };
         gpu.queue
