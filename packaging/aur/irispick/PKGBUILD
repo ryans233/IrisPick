@@ -1,6 +1,6 @@
 # Maintainer: IrisPick contributors
 pkgname=irispick
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc='Screenshot, annotation, OCR and floating pin tool for Wayland and X11'
 arch=('x86_64' 'aarch64')
@@ -63,7 +63,7 @@ noextract=(
   'ort-aarch64.tar.lzma2'
 )
 sha256sums=(
-  '56619fd911b91f19374123a02a3278900cc45d1c25948263a8f204c6cfb21d35'
+  '00b0b09736dbb966cebd244b0d8bb8ad4e3daa6c6ee5ac872d60c5df00fa30d5'
   'd73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e'
   '5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634'
 )
