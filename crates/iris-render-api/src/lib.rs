@@ -23,6 +23,10 @@ use iris_core::render::{CanvasInfo, CompositeOp};
 use winit::event::WindowEvent;
 use winit::window::Window;
 
+/// Dim factor applied outside the active selection, including when no
+/// selection exists yet. Both canvas backends must use the same value.
+pub const SELECTION_DIM: f32 = 0.65;
+
 /// One uploaded canvas plus the egui layer.
 pub trait OverlayRenderer {
     fn egui_ctx(&self) -> &Context;

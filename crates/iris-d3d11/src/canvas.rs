@@ -8,6 +8,7 @@ use iris_core::frame::{CapturedFrame, FrameFormat};
 use iris_core::geometry::{RectF, RectI};
 use iris_core::mask::Mask;
 use iris_core::render::{CanvasInfo, CompositeOp, MaskBlend};
+use iris_render_api::SELECTION_DIM;
 use windows::Win32::Foundation::{HANDLE, RECT};
 use windows::Win32::Graphics::Direct3D::{
     D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_SRV_DIMENSION_TEXTURE2D,
@@ -518,9 +519,8 @@ impl D3d11Canvas {
         let sel = selection
             .map(|r| [r.x, r.y, r.x + r.w, r.y + r.h])
             .unwrap_or([0.0; 4]);
-        let dim = if selection.is_some() { 0.45 } else { 1.0 };
         let data = CanvasData {
-            p0: [fw as f32, fh as f32, dim, 0.0],
+            p0: [fw as f32, fh as f32, SELECTION_DIM, 0.0],
             p1: sel,
         };
         let ctx = self.gpu.context.clone();
