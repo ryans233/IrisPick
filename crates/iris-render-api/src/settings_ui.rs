@@ -230,6 +230,8 @@ pub struct SettingsUi {
     apply: Option<ApplyFn>,
     /// False in Windows D3D11-only builds; hides the wgpu backend option.
     wgpu_available: bool,
+    /// False outside Windows; hides the D3D11 backend option and device toggle.
+    d3d11_available: bool,
     /// Which platform-specific settings cards to show.
     settings_platform: iris_config::SettingsPlatform,
     /// Detected platform/session capabilities for the Diagnostics page.
@@ -281,6 +283,7 @@ impl SettingsUi {
             tone_defaults: ToneMapSettings::default(),
             apply: None,
             wgpu_available: true,
+            d3d11_available: true,
             settings_platform: iris_config::SettingsPlatform::default(),
             system_diagnostics: None,
             diagnostics_provider: None,
@@ -332,6 +335,13 @@ impl SettingsUi {
     /// that do not include the wgpu backend (Windows D3D11-only releases).
     pub fn with_wgpu_available(mut self, available: bool) -> Self {
         self.wgpu_available = available;
+        self
+    }
+
+    /// Hide the D3D11 backend option and device-retention toggle outside
+    /// Windows, where the D3D11 backend does not exist.
+    pub fn with_d3d11_available(mut self, available: bool) -> Self {
+        self.d3d11_available = available;
         self
     }
 
@@ -1627,21 +1637,23 @@ impl SettingsUi {
             |ui| {
                 let current = self.runtime.win_backend.clone();
                 let mut backend: &str = match current.as_str() {
-                    "d3d11" => "d3d11",
+                    "d3d11" if self.d3d11_available => "d3d11",
                     "wgpu" if self.wgpu_available => "wgpu",
                     _ => "auto",
                 };
-                let options: &[&str] = if self.wgpu_available {
-                    &["auto", "d3d11", "wgpu"]
-                } else {
-                    &["auto", "d3d11"]
-                };
+                let mut options = vec!["auto"];
+                if self.d3d11_available {
+                    options.push("d3d11");
+                }
+                if self.wgpu_available {
+                    options.push("wgpu");
+                }
                 combo(
                     ui,
                     "advanced_backend",
                     iris_i18n::t("Backend"),
                     &mut backend,
-                    options,
+                    &options,
                     |name| name.to_string(),
                 );
                 self.runtime.win_backend = backend.to_string();
@@ -1669,11 +1681,13 @@ impl SettingsUi {
                         &mut self.runtime.wgpu_keep_gpu,
                     );
                 }
-                toggle(
-                    ui,
-                    iris_i18n::t("Keep D3D11 device"),
-                    &mut self.runtime.d3d11_keep_gpu,
-                );
+                if self.d3d11_available {
+                    toggle(
+                        ui,
+                        iris_i18n::t("Keep D3D11 device"),
+                        &mut self.runtime.d3d11_keep_gpu,
+                    );
+                }
                 toggle(
                     ui,
                     iris_i18n::t("Zero-copy shared texture"),

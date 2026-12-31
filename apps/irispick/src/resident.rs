@@ -268,6 +268,7 @@ pub(super) fn settings_content(
     SettingsUi::new(settings, hotkeys, tone)
         .with_tone_defaults(tone_defaults)
         .with_wgpu_available(super::WGPU_BACKEND_AVAILABLE)
+        .with_d3d11_available(super::D3D11_BACKEND_AVAILABLE)
         .with_platform_settings(iris_native::settings_platform())
         .with_diagnostics_provider(iris_native::system_diagnostics)
         .with_system_action(iris_native::handle_system_action)

@@ -31,6 +31,9 @@ use resident::{StartupPin, run_resident};
 pub(crate) const WGPU_BACKEND_AVAILABLE: bool =
     cfg!(not(windows)) || cfg!(feature = "wgpu-backend");
 
+/// True when this binary includes the D3D11 renderer (Windows only).
+pub(crate) const D3D11_BACKEND_AVAILABLE: bool = cfg!(windows);
+
 /// Logical dimensions of the monitor new windows open on. Wayland reports
 /// no primary monitor through winit and only an integer output scale, so ask
 /// the platform layer for the compositor's fractional logical size first.
