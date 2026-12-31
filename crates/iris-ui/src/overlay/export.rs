@@ -128,14 +128,14 @@ impl OverlaySession {
     }
 
     /// One backup per screenshot flow, even if several triggers fire. Auto
-    /// save always uses the configured format, not a dialog-only override.
+    /// save uses its own configured format, not a dialog-only override.
     pub(super) fn auto_save(&mut self, trigger: AutoSaveTrigger, crop: &Crop) {
         let settings = self.save.clone();
         if !settings.auto_save || self.auto_saved || !trigger.enabled(&settings.auto_triggers) {
             return;
         }
         let result = self
-            .encode_crop(crop, settings.format)
+            .encode_crop(crop, settings.auto_format)
             .and_then(|(bytes, extension)| {
                 self.write_template_image(&settings.auto_path, &bytes, extension)
                     .map(|path| (path, extension))
@@ -277,7 +277,7 @@ impl OverlaySession {
         let started = Instant::now();
         let crop = self.build_crop()?;
         let template = self.save.quick_path.clone();
-        let (bytes, extension) = self.encode_crop(&crop, self.save.format)?;
+        let (bytes, extension) = self.encode_crop(&crop, self.save.quick_format)?;
         let path = self.write_template_image(&template, &bytes, extension)?;
         self.after_save(&path);
         self.auto_save(AutoSaveTrigger::Save, &crop);

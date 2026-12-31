@@ -1035,6 +1035,19 @@ impl SettingsUi {
                     iris_i18n::t("Quick save path"),
                     &mut self.runtime.save.quick_path,
                 );
+                let s = &mut self.runtime.save;
+                let mut format = s.quick_format;
+                combo(
+                    ui,
+                    "quick_save_format",
+                    iris_i18n::t("Format"),
+                    &mut format,
+                    &SaveFormat::ALL,
+                    |f| f.extension().to_uppercase(),
+                );
+                if format != s.quick_format {
+                    s.set_quick_format(format);
+                }
             },
         );
 
@@ -1055,6 +1068,19 @@ impl SettingsUi {
                     iris_i18n::t("Auto save path"),
                     &mut self.runtime.save.auto_path,
                 );
+                let s = &mut self.runtime.save;
+                let mut format = s.auto_format;
+                combo(
+                    ui,
+                    "auto_save_format",
+                    iris_i18n::t("Format"),
+                    &mut format,
+                    &SaveFormat::ALL,
+                    |f| f.extension().to_uppercase(),
+                );
+                if format != s.auto_format {
+                    s.set_auto_format(format);
+                }
                 field_row(ui, iris_i18n::t("Triggers"), |ui| {
                     let triggers = &mut self.runtime.save.auto_triggers;
                     ui.checkbox(&mut triggers.copy, iris_i18n::t("Copy"));

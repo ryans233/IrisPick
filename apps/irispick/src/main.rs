@@ -246,8 +246,10 @@ fn log_effective_config(
     );
     log::info!("config backend: preference={}", settings.win_backend);
     log::info!(
-        "config save: format={:?} quality={} quick_path={} auto={}",
+        "config save: format={:?} quick_format={:?} auto_format={:?} quality={} quick_path={} auto={}",
         settings.save.format,
+        settings.save.quick_format,
+        settings.save.auto_format,
         settings.save.quality,
         settings.save.quick_path,
         settings.save.auto_save,

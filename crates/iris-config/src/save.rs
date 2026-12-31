@@ -111,15 +111,18 @@ impl AutoSaveTriggers {
 ///
 /// All fields are public, mutable, serializable and comparable so the settings
 /// UI can present them, diff them against defaults and persist them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SaveSettings {
     /// File name used as the manual save dialog's default (variables allowed).
     pub manual_template: String,
     /// Full path for quick save — no dialog is shown.
     pub quick_path: String,
-    /// Output format for manual, quick and auto saves.
+    /// Output format for manual saves (overlay dialog and pin saves).
     pub format: SaveFormat,
+    /// Output format for quick saves, independent of `format`.
+    pub quick_format: SaveFormat,
+    /// Output format for auto-save backups, independent of `format`.
+    pub auto_format: SaveFormat,
     /// Encoder quality (0–100); only JPEG uses it.
     pub quality: u8,
     /// Collision policy for quick and auto saves.
@@ -135,6 +138,66 @@ pub struct SaveSettings {
     /// Delete same-extension files older than N days after an auto-save;
     /// `None` disables cleanup. Use a dedicated backup directory.
     pub auto_cleanup_days: Option<u32>,
+}
+
+/// Deserialization shape that tolerates settings files written before quick
+/// and auto saves had their own formats. Missing per-path formats inherit the
+/// legacy shared `format` value.
+#[derive(Deserialize)]
+#[serde(default)]
+struct SaveSettingsSerde {
+    manual_template: String,
+    quick_path: String,
+    format: SaveFormat,
+    quick_format: Option<SaveFormat>,
+    auto_format: Option<SaveFormat>,
+    quality: u8,
+    on_conflict: OnConflict,
+    after: SaveAfter,
+    auto_save: bool,
+    auto_path: String,
+    auto_triggers: AutoSaveTriggers,
+    auto_cleanup_days: Option<u32>,
+}
+
+impl Default for SaveSettingsSerde {
+    fn default() -> Self {
+        let settings = SaveSettings::default();
+        Self {
+            manual_template: settings.manual_template,
+            quick_path: settings.quick_path,
+            format: settings.format,
+            quick_format: None,
+            auto_format: None,
+            quality: settings.quality,
+            on_conflict: settings.on_conflict,
+            after: settings.after,
+            auto_save: settings.auto_save,
+            auto_path: settings.auto_path,
+            auto_triggers: settings.auto_triggers,
+            auto_cleanup_days: settings.auto_cleanup_days,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SaveSettings {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = SaveSettingsSerde::deserialize(deserializer)?;
+        Ok(Self {
+            manual_template: raw.manual_template,
+            quick_path: raw.quick_path,
+            format: raw.format,
+            quick_format: raw.quick_format.unwrap_or(raw.format),
+            auto_format: raw.auto_format.unwrap_or(raw.format),
+            quality: raw.quality,
+            on_conflict: raw.on_conflict,
+            after: raw.after,
+            auto_save: raw.auto_save,
+            auto_path: raw.auto_path,
+            auto_triggers: raw.auto_triggers,
+            auto_cleanup_days: raw.auto_cleanup_days,
+        })
+    }
 }
 
 /// Values available to a template. `now` is injectable for UI previews/tests;
@@ -182,6 +245,10 @@ pub const ENV_ON_CONFLICT: &str = "IRISPICK_SAVE_ON_CONFLICT";
 pub const ENV_AFTER: &str = "IRISPICK_SAVE_AFTER";
 /// Env override for [`SaveSettings::format`].
 pub const ENV_FORMAT: &str = "IRISPICK_SAVE_FORMAT";
+/// Env override for [`SaveSettings::quick_format`].
+pub const ENV_QUICK_FORMAT: &str = "IRISPICK_SAVE_QUICK_FORMAT";
+/// Env override for [`SaveSettings::auto_format`].
+pub const ENV_AUTO_FORMAT: &str = "IRISPICK_SAVE_AUTO_FORMAT";
 /// Env override for [`SaveSettings::quality`].
 pub const ENV_QUALITY: &str = "IRISPICK_SAVE_QUALITY";
 /// Env override for [`SaveSettings::auto_save`].
@@ -199,6 +266,8 @@ impl Default for SaveSettings {
             manual_template: "IrisPick_$yyyy-MM-dd_HH-mm-ss$.png".into(),
             quick_path: "%IRISPICK_PICTURES%/IrisPick_$yyyy-MM-dd_HH-mm-ss$.png".into(),
             format: SaveFormat::Png,
+            quick_format: SaveFormat::Png,
+            auto_format: SaveFormat::Png,
             quality: 100,
             on_conflict: OnConflict::default(),
             after: SaveAfter::default(),
@@ -219,8 +288,16 @@ impl SaveSettings {
     }
 
     pub fn apply_env(&mut self) {
-        for (key, value) in std::env::vars() {
-            self.apply(&key, &value);
+        let vars: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+        // The legacy global format override applies first so per-path env
+        // overrides win regardless of environment iteration order.
+        if let Some(value) = vars.get(ENV_FORMAT) {
+            self.apply(ENV_FORMAT, value);
+        }
+        for (key, value) in &vars {
+            if key != ENV_FORMAT {
+                self.apply(key, value);
+            }
         }
     }
 
@@ -250,6 +327,18 @@ impl SaveSettings {
             ENV_FORMAT => {
                 if let Some(format) = SaveFormat::parse(value) {
                     self.set_format(format);
+                    self.set_quick_format(format);
+                    self.set_auto_format(format);
+                }
+            }
+            ENV_QUICK_FORMAT => {
+                if let Some(format) = SaveFormat::parse(value) {
+                    self.set_quick_format(format);
+                }
+            }
+            ENV_AUTO_FORMAT => {
+                if let Some(format) = SaveFormat::parse(value) {
+                    self.set_auto_format(format);
                 }
             }
             ENV_QUALITY => {
@@ -273,22 +362,38 @@ impl SaveSettings {
         }
     }
 
-    /// Change the output format and retarget literal template extensions.
+    /// Change the manual save format and retarget `manual_template`'s
+    /// literal extension.
     pub fn set_format(&mut self, format: SaveFormat) {
         self.format = format;
-        let extension = format.extension();
-        self.manual_template = retarget_extension(&self.manual_template, extension);
-        self.quick_path = retarget_extension(&self.quick_path, extension);
-        self.auto_path = retarget_extension(&self.auto_path, extension);
+        self.manual_template = retarget_extension(&self.manual_template, format.extension());
+    }
+
+    /// Change the quick save format and retarget `quick_path`'s literal
+    /// extension.
+    pub fn set_quick_format(&mut self, format: SaveFormat) {
+        self.quick_format = format;
+        self.quick_path = retarget_extension(&self.quick_path, format.extension());
+    }
+
+    /// Change the auto-save format and retarget `auto_path`'s literal
+    /// extension.
+    pub fn set_auto_format(&mut self, format: SaveFormat) {
+        self.auto_format = format;
+        self.auto_path = retarget_extension(&self.auto_path, format.extension());
     }
 
     /// Validate every template with a sample context. A settings page can call
     /// this before applying edits and show the returned error next to a field.
     pub fn validate(&self) -> Result<(), String> {
         let ctx = SaveContext::default();
-        for template in [&self.manual_template, &self.quick_path, &self.auto_path] {
+        for (template, format) in [
+            (&self.manual_template, self.format),
+            (&self.quick_path, self.quick_format),
+            (&self.auto_path, self.auto_format),
+        ] {
             let expanded = expand(template, &ctx)?;
-            check_extension(&expanded, self.format.extension())?;
+            check_extension(&expanded, format.extension())?;
         }
         Ok(())
     }
@@ -822,6 +927,9 @@ mod tests {
         assert!(bad.validate().is_err());
         bad.manual_template = "$broken".into();
         assert!(bad.validate().is_err());
+        bad.manual_template = settings.manual_template.clone();
+        bad.quick_format = SaveFormat::Jpeg;
+        assert!(bad.validate().is_err());
     }
 
     #[test]
@@ -943,17 +1051,72 @@ mod tests {
         settings.apply(ENV_FORMAT, "jpg");
         settings.apply(ENV_QUALITY, "250");
         assert_eq!(settings.format, SaveFormat::Jpeg);
+        assert_eq!(settings.quick_format, SaveFormat::Jpeg);
+        assert_eq!(settings.auto_format, SaveFormat::Jpeg);
         assert_eq!(settings.quality, 100);
         assert!(settings.manual_template.ends_with(".jpg"));
         assert!(settings.quick_path.ends_with(".jpg"));
         assert!(settings.auto_path.ends_with(".jpg"));
         settings.validate().unwrap();
 
-        settings.apply(ENV_FORMAT, "webp");
-        assert_eq!(settings.format, SaveFormat::Webp);
-        assert!(settings.manual_template.ends_with(".webp"));
+        settings.apply(ENV_QUICK_FORMAT, "webp");
+        assert_eq!(settings.quick_format, SaveFormat::Webp);
+        assert!(settings.quick_path.ends_with(".webp"));
+        assert!(settings.manual_template.ends_with(".jpg"));
+        assert!(settings.auto_path.ends_with(".jpg"));
+        settings.apply(ENV_AUTO_FORMAT, "gif");
+        assert_eq!(settings.auto_format, SaveFormat::Gif);
+        assert!(settings.auto_path.ends_with(".gif"));
+        assert!(settings.quick_path.ends_with(".webp"));
+        settings.validate().unwrap();
+
+        settings.apply(ENV_FORMAT, "bmp");
+        assert_eq!(settings.format, SaveFormat::Bmp);
+        assert!(settings.manual_template.ends_with(".bmp"));
         settings.apply(ENV_FORMAT, "bogus");
-        assert_eq!(settings.format, SaveFormat::Webp);
+        assert_eq!(settings.format, SaveFormat::Bmp);
+    }
+
+    #[test]
+    fn per_path_format_setters_only_retarget_their_template() {
+        let mut settings = SaveSettings::default();
+        settings.set_quick_format(SaveFormat::Jpeg);
+        assert_eq!(settings.quick_format, SaveFormat::Jpeg);
+        assert!(settings.quick_path.ends_with(".jpg"));
+        assert!(settings.manual_template.ends_with(".png"));
+        assert!(settings.auto_path.ends_with(".png"));
+
+        settings.set_auto_format(SaveFormat::Webp);
+        assert_eq!(settings.auto_format, SaveFormat::Webp);
+        assert!(settings.auto_path.ends_with(".webp"));
+        assert!(settings.quick_path.ends_with(".jpg"));
+
+        settings.set_format(SaveFormat::Gif);
+        assert_eq!(settings.format, SaveFormat::Gif);
+        assert!(settings.manual_template.ends_with(".gif"));
+        assert!(settings.quick_path.ends_with(".jpg"));
+        assert!(settings.auto_path.ends_with(".webp"));
+        settings.validate().unwrap();
+    }
+
+    #[test]
+    fn legacy_settings_inherit_shared_format_for_quick_and_auto() {
+        let json = r#"{
+            "manual_template": "shot.jpg",
+            "quick_path": "quick.jpg",
+            "format": "jpeg",
+            "auto_path": "auto.jpg"
+        }"#;
+        let settings: SaveSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(settings.format, SaveFormat::Jpeg);
+        assert_eq!(settings.quick_format, SaveFormat::Jpeg);
+        assert_eq!(settings.auto_format, SaveFormat::Jpeg);
+        settings.validate().unwrap();
+
+        let json = r#"{"format":"jpeg","quick_format":"png"}"#;
+        let settings: SaveSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(settings.quick_format, SaveFormat::Png);
+        assert_eq!(settings.auto_format, SaveFormat::Jpeg);
     }
     #[test]
     fn pictures_dir_context_overrides_fallback() {
