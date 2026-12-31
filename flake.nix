@@ -132,6 +132,7 @@
           ''
           + pkgs.lib.optionalString isLinux ''
             export FONTCONFIG_FILE="${checkFontConfig}"
+            export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath (linuxRuntimeLibs ++ [ pkgs.onnxruntime ])}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           '';
 
           postInstall =
