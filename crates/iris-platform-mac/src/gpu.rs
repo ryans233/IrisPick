@@ -9,7 +9,7 @@
 use std::ptr::NonNull;
 
 use iris_core::frame::SharedTexture;
-use iris_gpu_api::SharedTextureImporter;
+use iris_gpu_api::{ImportedFrame, SharedTextureImporter};
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetIOSurface};
 use objc2_metal::{
@@ -23,10 +23,11 @@ impl SharedTextureImporter for MetalImporter {
     fn import(
         &self,
         device: &wgpu::Device,
+        _queue: &wgpu::Queue,
         shared: SharedTexture,
         width: u32,
         height: u32,
-    ) -> Result<wgpu::Texture, String> {
+    ) -> Result<ImportedFrame, String> {
         let (mtl_format, format) = match shared.format() {
             iris_core::frame::FrameFormat::Rgba16FloatScRgb => (
                 MTLPixelFormat::RGBA16Float,
@@ -104,12 +105,12 @@ impl SharedTextureImporter for MetalImporter {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         };
-        Ok(unsafe {
+        Ok(ImportedFrame::Texture(unsafe {
             device.create_texture_from_hal::<wgpu::hal::metal::Api>(
                 hal_texture,
                 &desc,
                 wgpu::TextureUses::UNINITIALIZED,
             )
-        })
+        }))
     }
 }

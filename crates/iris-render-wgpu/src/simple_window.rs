@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iris_render_api::{SimpleUi, SimpleWindow, SimpleWindowHost, SimpleWindowOptions};
-use winit::dpi::PhysicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize, Size};
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
@@ -209,21 +209,24 @@ impl WgpuSimpleWindow {
         gpu: Option<GpuContext>,
         content: Box<dyn SimpleUi>,
     ) -> Result<Self, String> {
+        let requested_size: Size = if options.logical_size {
+            LogicalSize::new(options.size.0, options.size.1).into()
+        } else {
+            PhysicalSize::new(options.size.0, options.size.1).into()
+        };
         let mut attrs = Window::default_attributes()
             .with_title(&options.title)
-            .with_inner_size(PhysicalSize::new(options.size.0, options.size.1))
+            .with_inner_size(requested_size)
             .with_resizable(options.resizable)
             .with_decorations(options.decorations)
             .with_transparent(options.transparent)
             .with_visible(options.visible);
-        #[cfg(target_os = "linux")]
-        {
-            use winit::platform::wayland::WindowAttributesExtWayland;
+        if let Some(hook) = options.platform_attributes {
             let app_id = options
                 .app_id
                 .as_deref()
                 .unwrap_or("io.github.irispick.IrisPick");
-            attrs = attrs.with_name(app_id, "");
+            attrs = hook(app_id, attrs);
         }
         if options.always_on_top {
             attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
@@ -297,8 +300,14 @@ impl WgpuSimpleWindow {
             None,
             Some(gpu.device.limits().max_texture_dimension_2d as usize),
         );
-        let renderer =
-            egui_wgpu::Renderer::new(&gpu.device, format, egui_wgpu::RendererOptions::default());
+        let renderer = egui_wgpu::Renderer::new(
+            &gpu.device,
+            format,
+            egui_wgpu::RendererOptions {
+                dithering: options.dithering,
+                ..Default::default()
+            },
+        );
 
         Ok(Self {
             window,
@@ -387,6 +396,19 @@ impl WgpuSimpleWindow {
     }
 
     fn render(&mut self) -> Duration {
+        // Winit's Wayland `request_inner_size` updates the client-side size
+        // without emitting `WindowEvent::Resized`; keep the swapchain and
+        // egui viewport in sync so zoom/resize frames do not render at the old
+        // surface size with a stale screen rectangle.
+        let inner = self.window.inner_size();
+        if inner.width > 0
+            && inner.height > 0
+            && (self.config.width != inner.width || self.config.height != inner.height)
+        {
+            self.config.width = inner.width;
+            self.config.height = inner.height;
+            self.surface.configure(&self.gpu.device, &self.config);
+        }
         let raw = self.state.take_egui_input(&self.window);
         let (mut output, close) = self.content.show(&self.ctx, raw);
         if close {

@@ -42,6 +42,7 @@
           pkgs.vulkan-loader
           pkgs.libGL
           pkgs.fontconfig.lib
+          pkgs.pipewire
           pkgs.stdenv.cc.cc.lib
           (pkgs.libx11 or pkgs.xorg.libX11)
           (pkgs.libxcursor or pkgs.xorg.libXcursor)
@@ -101,14 +102,19 @@
             pkgs.pkg-config
           ]
           ++ pkgs.lib.optionals isLinux [
+            pkgs.rustPlatform.bindgenHook
             pkgs.patchelf
+            pkgs.makeWrapper
           ];
 
           buildInputs = [
             pkgs.aws-lc
             pkgs.onnxruntime
           ]
-          ++ linuxRuntimeLibs;
+          ++ linuxRuntimeLibs
+          ++ pkgs.lib.optionals isLinux [
+            pkgs.pipewire.dev
+          ];
 
           nativeCheckInputs = pkgs.lib.optionals isLinux [
             pkgs.fontconfig
@@ -126,10 +132,15 @@
           ''
           + pkgs.lib.optionalString isLinux ''
             export FONTCONFIG_FILE="${checkFontConfig}"
+            export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath (linuxRuntimeLibs ++ [ pkgs.onnxruntime ])}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           '';
 
           postInstall =
-            pkgs.lib.optionalString withOcrModels ''
+            ''
+              install -Dm644 -t "$out/share/licenses/irispick" \
+                LICENSE CREDIT.md crates/iris-fonts/assets/LICENSE-tabler-icons.txt
+            ''
+            + pkgs.lib.optionalString withOcrModels ''
               ocrDir="$out/share/irispick/ocr/${ocrLock.id}"
               install -Dm644 "${ocrDet}" "$ocrDir/${ocrLock.files.det.file}"
               install -Dm644 "${ocrRec}" "$ocrDir/${ocrLock.files."rec".file}"
@@ -142,11 +153,13 @@
               install -Dm644 \
                 "crates/iris-platform-linux/assets/io.github.irispick.IrisPick.desktop" \
                 "$out/share/applications/io.github.irispick.IrisPick.desktop"
+              for size in 16 24 32 48 64 128 256 512; do
+                install -Dm644 \
+                  "crates/iris-platform-linux/assets/icons/hicolor/''${size}x''${size}/apps/io.github.irispick.IrisPick.png" \
+                  "$out/share/icons/hicolor/''${size}x''${size}/apps/io.github.irispick.IrisPick.png"
+              done
               install -Dm644 \
-                "crates/iris-platform-linux/assets/tray-template@2x.png" \
-                "$out/share/icons/hicolor/36x36/apps/io.github.irispick.IrisPick.png"
-              install -Dm644 \
-                "crates/iris-platform-linux/assets/tray-template@2x.png" \
+                "crates/iris-platform-linux/assets/icons/hicolor/256x256/apps/io.github.irispick.IrisPick.png" \
                 "$out/share/pixmaps/io.github.irispick.IrisPick.png"
               install -Dm644 \
                 "crates/iris-platform-linux/assets/irispick.service" \
@@ -158,11 +171,12 @@
           postFixup = pkgs.lib.optionalString isLinux ''
             patchelf --add-rpath "${pkgs.lib.makeLibraryPath (linuxRuntimeLibs ++ [ pkgs.onnxruntime ])}" \
               "$out/bin/irispick"
+            wrapProgram "$out/bin/irispick" --prefix PATH : "${pkgs.lib.makeBinPath [ pkgs.zenity ]}"
           '';
 
           meta = with pkgs.lib; {
             description = "HDR screenshot, annotation, OCR and floating pin tool";
-            license = licenses.mit;
+            license = [ licenses.mit ] ++ optional withOcrModels licenses.asl20;
             mainProgram = "irispick";
             platforms = platforms.linux ++ platforms.darwin;
           };
@@ -180,7 +194,7 @@
         in
         {
           options.services.irispick = {
-            enable = lib.mkEnableOption "IrisPick Wayland screenshot, annotation, OCR and pin daemon";
+            enable = lib.mkEnableOption "IrisPick Linux screenshot, annotation, OCR and pin daemon";
 
             package = lib.mkOption {
               type = lib.types.package;
@@ -217,14 +231,15 @@
 
             systemd.user.services.irispick = {
               Unit = {
-                Description = "IrisPick Wayland screenshot, annotation, OCR and pin daemon";
+                Description = "IrisPick Linux screenshot, annotation, OCR and pin daemon";
                 PartOf = [ cfg.systemdTarget ];
                 After = [ cfg.systemdTarget ];
-                ConditionEnvironment = "WAYLAND_DISPLAY";
+                ConditionEnvironment = [ "|WAYLAND_DISPLAY" "|DISPLAY" ];
               };
 
               Service = {
                 Type = "simple";
+                UnsetEnvironment = "WAYLAND_SOCKET";
                 ExecStart = lib.escapeShellArgs (
                   [
                     "${cfg.package}/bin/irispick"
@@ -300,10 +315,13 @@
               ]
               ++ pkgs.lib.optionals isLinux [
                 wayland
+                zenity
                 libxkbcommon
                 vulkan-loader
                 fontconfig
                 noto-fonts-cjk-sans
+                pipewire.dev
+                rustPlatform.bindgenHook
               ];
 
             env = {

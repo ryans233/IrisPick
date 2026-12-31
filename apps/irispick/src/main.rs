@@ -1,5 +1,5 @@
 //! IrisPick entry point: resident tray app plus development probes.
-#![cfg_attr(windows, windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(feature = "wgpu-backend")]
 use std::sync::Arc;
@@ -15,14 +15,13 @@ use iris_render::{ABOUT_WINDOW_SIZE, RendererKind, SimpleWindowOptions};
 use winit::application::ApplicationHandler;
 #[cfg(feature = "wgpu-backend")]
 use winit::event::WindowEvent;
-use winit::event_loop::ActiveEventLoop;
-#[cfg(feature = "wgpu-backend")]
-use winit::event_loop::EventLoop;
+use winit::event_loop::{ActiveEventLoop, EventLoop};
 #[cfg(feature = "wgpu-backend")]
 use winit::window::{Window, WindowId};
 
 mod probes;
 mod resident;
+mod update;
 
 use probes::*;
 use resident::{StartupPin, run_resident};
@@ -32,41 +31,66 @@ use resident::{StartupPin, run_resident};
 pub(crate) const WGPU_BACKEND_AVAILABLE: bool =
     cfg!(not(windows)) || cfg!(feature = "wgpu-backend");
 
-/// Default settings window geometry in logical points, scaled to the primary
-/// monitor and clamped so the window fits smaller desktops.
-pub(crate) fn settings_window_options(event_loop: &ActiveEventLoop) -> SimpleWindowOptions {
-    let mut width = 1100.0_f64;
-    let mut height = 820.0_f64;
-    if let Some(monitor) = event_loop.primary_monitor() {
-        let scale = monitor.scale_factor();
-        width *= scale;
-        height *= scale;
-        let size = monitor.size();
-        width = width.min(size.width as f64 * 0.9);
-        height = height.min(size.height as f64 * 0.9);
+/// Logical dimensions of the monitor new windows open on. Wayland reports
+/// no primary monitor through winit and only an integer output scale, so ask
+/// the platform layer for the compositor's fractional logical size first.
+fn monitor_logical_size(event_loop: &ActiveEventLoop) -> Option<(f64, f64)> {
+    if let Some(size) = iris_native::logical_monitor_size() {
+        return Some(size);
     }
-    SimpleWindowOptions::new(
-        iris_i18n::t("IrisPick Settings"),
-        (width as u32, height as u32),
-    )
-    .resizable(true)
-    .close_on_escape(false)
+    let monitor = event_loop
+        .primary_monitor()
+        .or_else(|| event_loop.available_monitors().next())?;
+    let scale = monitor.scale_factor().max(0.5);
+    let size = monitor.size();
+    (size.width > 0 && size.height > 0).then(|| {
+        (
+            f64::from(size.width) / scale,
+            f64::from(size.height) / scale,
+        )
+    })
 }
 
-/// Physical about-window geometry scaled from the logical design size.
-pub(crate) fn about_window_options(event_loop: &ActiveEventLoop) -> SimpleWindowOptions {
-    let scale = event_loop
-        .primary_monitor()
-        .map(|monitor| monitor.scale_factor())
-        .unwrap_or(1.0);
-    let (width, height) = ABOUT_WINDOW_SIZE;
-    SimpleWindowOptions::new(
-        iris_i18n::t("About IrisPick"),
-        (
-            (width as f64 * scale).round() as u32,
-            (height as f64 * scale).round() as u32,
-        ),
+/// Clamp a logical design size to 90% of the monitor so the window stays
+/// usable on smaller desktops.
+fn clamp_logical_window_size(design: (f64, f64), monitor: Option<(f64, f64)>) -> (u32, u32) {
+    let (mut width, mut height) = design;
+    if let Some((monitor_width, monitor_height)) = monitor
+        && monitor_width > 0.0
+        && monitor_height > 0.0
+    {
+        width = width.min(monitor_width * 0.9);
+        height = height.min(monitor_height * 0.9);
+    }
+    (
+        (width.round() as u32).max(1),
+        (height.round() as u32).max(1),
     )
+}
+
+/// Default settings window geometry in logical points, clamped to the
+/// monitor so the window fits smaller desktops. The window system applies the
+/// actual scale factor, which keeps the size right on fractional Wayland
+/// desktops as well as integer HiDPI displays.
+pub(crate) fn settings_window_options(event_loop: &ActiveEventLoop) -> SimpleWindowOptions {
+    let size = clamp_logical_window_size((1100.0, 820.0), monitor_logical_size(event_loop));
+    SimpleWindowOptions::new(iris_i18n::t("IrisPick Settings"), size)
+        .logical_size(true)
+        .platform_attributes(Some(iris_native::window_attributes))
+        .resizable(true)
+        .close_on_escape(false)
+}
+
+/// About-window geometry in logical points, scaled by the window system.
+pub(crate) fn about_window_options(event_loop: &ActiveEventLoop) -> SimpleWindowOptions {
+    let (width, height) = ABOUT_WINDOW_SIZE;
+    let size = clamp_logical_window_size(
+        (f64::from(width), f64::from(height)),
+        monitor_logical_size(event_loop),
+    );
+    SimpleWindowOptions::new(iris_i18n::t("About IrisPick"), size)
+        .logical_size(true)
+        .platform_attributes(Some(iris_native::window_attributes))
 }
 
 #[derive(Parser, Debug)]
@@ -79,9 +103,12 @@ struct Args {
     /// Report adapters, surface formats and HDR display metadata, then exit.
     #[arg(long)]
     hdr_probe: bool,
-    /// Report detected window manager / compositor and active enhancements, then exit.
+    /// Report detected platform, session and active enhancements, then exit.
     #[arg(long)]
-    wm_probe: bool,
+    diagnostics_probe: bool,
+    /// Print the resident IPC socket path for this Linux display and exit.
+    #[arg(long)]
+    ipc_path: bool,
     /// Capture the monitor under the cursor and report the frame, then exit.
     #[arg(long)]
     capture_probe: bool,
@@ -106,12 +133,12 @@ struct Args {
 
     #[arg(long, default_value_t = 1)]
     element_steps: u32,
-    /// Probe pixel X for --capture-probe (defaults to centre).
-    #[arg(long)]
-    at_x: Option<u32>,
-    /// Probe pixel Y for --capture-probe (defaults to centre).
-    #[arg(long)]
-    at_y: Option<u32>,
+    /// Frame pixel X for capture or signed screen coordinate for UI detection.
+    #[arg(long, allow_negative_numbers = true)]
+    at_x: Option<i32>,
+    /// Frame pixel Y for capture or signed screen coordinate for UI detection.
+    #[arg(long, allow_negative_numbers = true)]
+    at_y: Option<i32>,
     /// Capture this many times in one process (capture-probe timing).
     #[arg(long, default_value_t = 1)]
     repeat: u32,
@@ -197,14 +224,17 @@ fn log_effective_config(
     bench: Option<(u32, u64)>,
 ) {
     log::info!(
-        "config: renderer={:?} park_secs={} wgpu_keep_gpu={} d3d11_keep_gpu={} zero_copy={} win_uia={} launch_at_login={} bench={:?} pin_opacity={} pin_passthrough_opacity={} pin_text_max_width={} pin_long_text_confirm={} hotkeys={}/{}/{}",
+        "config: renderer={:?} park_secs={} wgpu_keep_gpu={} d3d11_keep_gpu={} zero_copy={} win_uia={} linux_elements={} linux_atspi={} launch_at_login={} check_updates_on_startup={} bench={:?} pin_opacity={} pin_passthrough_opacity={} pin_text_max_width={} pin_long_text_confirm={} hotkeys={}/{}/{}",
         kind,
         settings.park_secs,
         settings.wgpu_keep_gpu,
         settings.d3d11_keep_gpu,
         settings.zero_copy,
         settings.win_uia,
+        settings.linux_elements,
+        settings.linux_atspi,
         settings.launch_at_login,
+        settings.check_updates_on_startup,
         bench,
         settings.pin_opacity,
         settings.pin_passthrough_opacity,
@@ -233,20 +263,37 @@ fn log_effective_config(
             .flatten()
             .collect::<Vec<_>>(),
     );
-    let mut env: Vec<String> = std::env::vars()
-        .filter(|(key, _)| key.starts_with("IRISPICK_"))
-        .map(|(key, value)| format!("{key}={value}"))
+    let mut env: Vec<String> = std::env::vars_os()
+        .filter_map(|(key, value)| {
+            let key = key.to_str()?;
+            key.starts_with("IRISPICK_")
+                .then(|| format!("{key}={}", value.to_string_lossy()))
+        })
         .collect();
     env.sort();
     log::info!("config env ({}): {}", env.len(), env.join(" "));
-    if let Some(diag) = iris_native::desktop_diagnostics() {
-        log::info!(
-            "desktop: session={} wm={} source={}",
-            diag.session_protocol,
-            diag.compositor,
-            diag.detection_source
-        );
+}
+
+fn display_event_loop() -> anyhow::Result<EventLoop<()>> {
+    let event_loop = EventLoop::new()?;
+    iris_native::bind_display(event_loop.owned_display_handle());
+    log_display_diagnostics();
+    Ok(event_loop)
+}
+
+// Probe only after winit has claimed any inherited display connection.
+fn log_display_diagnostics() {
+    if !log::log_enabled!(log::Level::Debug) {
+        return;
     }
+    let diag = iris_native::system_diagnostics();
+    log::debug!(
+        "system: platform={} session={} compositor={} source={}",
+        diag.platform,
+        diag.session,
+        diag.compositor,
+        diag.detection_source
+    );
 }
 
 fn renderer_kind(flag: Option<&str>, configured: &str) -> RendererKind {
@@ -281,7 +328,16 @@ fn default_renderer_kind() -> RendererKind {
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    iris_native::run_process_helper().map_err(anyhow::Error::msg)?;
     let args = Args::parse();
+    if args.ipc_path {
+        use std::io::Write;
+        let path = iris_native::ipc_path().map_err(anyhow::Error::msg)?;
+        let mut out = std::io::stdout().lock();
+        out.write_all(path.as_os_str().as_encoded_bytes())?;
+        out.write_all(b"\n")?;
+        return Ok(());
+    }
 
     if args.ocr_probe {
         return probes::ocr_probe(
@@ -305,15 +361,17 @@ fn main() -> anyhow::Result<()> {
             args.element_steps,
         );
     }
-    if args.wm_probe {
-        match iris_native::desktop_diagnostics() {
-            Some(diag) => println!("{}", diag.format_report()),
-            None => println!("desktop diagnostics unavailable on this platform"),
-        }
+    if args.diagnostics_probe {
+        println!("{}", iris_native::system_diagnostics().format_report());
         return Ok(());
     }
     if args.capture_probe {
-        return capture_probe(args.at_x, args.at_y, args.repeat);
+        let pixel = |v: Option<i32>| {
+            v.map(u32::try_from)
+                .transpose()
+                .map_err(|_| anyhow!("capture pixel coordinates must be non-negative"))
+        };
+        return capture_probe(pixel(args.at_x)?, pixel(args.at_y)?, args.repeat);
     }
     if args.tonemap {
         return tonemap_probe();
@@ -367,9 +425,19 @@ fn main() -> anyhow::Result<()> {
         return hdr_probe();
     }
     if args.about {
+        if iris_native::forward_to_resident(iris_native::AppEvent::About)
+            .map_err(anyhow::Error::msg)?
+        {
+            return Ok(());
+        }
         return run_about(kind);
     }
     if args.settings {
+        if iris_native::forward_to_resident(iris_native::AppEvent::Settings)
+            .map_err(anyhow::Error::msg)?
+        {
+            return Ok(());
+        }
         return run_settings(kind, settings, hotkeys);
     }
     if args.pin_crop_probe {
@@ -400,18 +468,15 @@ fn cursor_point() -> Option<PointI> {
 }
 /// Headless check for the window/element detector.
 fn ui_element_probe(
-    at_x: Option<u32>,
-    at_y: Option<u32>,
+    at_x: Option<i32>,
+    at_y: Option<i32>,
     query: &str,
     steps: u32,
 ) -> anyhow::Result<()> {
     iris_native::init_process();
     let detector: std::sync::Arc<dyn UiElementDetector> = iris_native::ui_detector();
     let point = match (at_x, at_y) {
-        (Some(x), Some(y)) => PointI {
-            x: x as i32,
-            y: y as i32,
-        },
+        (Some(x), Some(y)) => PointI { x, y },
         _ => cursor_point().ok_or_else(|| anyhow!("no cursor position"))?,
     };
     let print = |label: &str, result: &ElementDetection| {
@@ -442,8 +507,12 @@ fn ui_element_probe(
         }
     };
 
+    let probe_settings = RuntimeSettings::from_env();
+    let prefs = iris_native::element_preferences(&probe_settings);
     detector.configure(DetectorConfig {
-        win_uia: RuntimeSettings::from_env().win_uia,
+        enabled: prefs.enabled,
+        refine: prefs.refine,
+        only_window: !prefs.controls,
         ..Default::default()
     });
     detector.request(ElementQuery::Hit(point));
@@ -460,14 +529,14 @@ fn ui_element_probe(
     Ok(())
 }
 
-/// Capture through the shared NT-handle path, import it into wgpu, then exit.
+/// Capture through the platform shared-texture path and import into wgpu.
 /// This is the headless regression check for the zero-copy pipeline. It works
 /// on any display: the shared capture is imported, read back through wgpu,
 /// and byte-compared against a CPU capture of the same screen.
 #[cfg(feature = "wgpu-backend")]
 fn zero_copy_probe() -> anyhow::Result<()> {
     iris_native::init_process();
-    let event_loop = EventLoop::new()?;
+    let event_loop = display_event_loop()?;
     let mut app = ZeroCopyProbeApp::default();
     event_loop.run_app(&mut app)?;
     for line in &app.report {
@@ -529,6 +598,9 @@ fn zero_copy_probe_run(event_loop: &ActiveEventLoop) -> anyhow::Result<Vec<Strin
         .capture(&target, true)
         .map_err(|e| anyhow!("capture: {e}"))?;
     platform.capture.end_capture();
+    // The ScreenCast picker can select another output. Compare that
+    // display even when the CPU capture uses a different backend.
+    let target = frame.monitor.clone();
     let format = frame.format;
     let width = frame.width;
     let height = frame.height;
@@ -537,13 +609,14 @@ fn zero_copy_probe_run(event_loop: &ActiveEventLoop) -> anyhow::Result<Vec<Strin
         .take()
         .ok_or_else(|| anyhow!("capture returned CPU pixels; shared path was not exercised"))?;
     let texture = iris_native::importer()
-        .import(&gpu.device, shared, width, height)
+        .import(&gpu.device, &gpu.queue, shared, width, height)
+        .and_then(|result| result.into_texture())
         .map_err(|e| anyhow!("import: {e}"))?;
     let imported_format = texture.format();
 
     // Read the imported texture back and diff it against a plain CPU capture
-    // of the same screen. A static desktop matches byte-for-byte; anything
-    // else is content that changed between the two captures (clock, cursor).
+    // of the same screen. FP16 rounding can differ by one step even on a
+    // static desktop. The clock or cursor may change between captures.
     let shared_bytes = iris_render::read_texture_bytes(
         &gpu,
         &texture,
@@ -569,23 +642,50 @@ fn zero_copy_probe_run(event_loop: &ActiveEventLoop) -> anyhow::Result<Vec<Strin
             imported_format, width, height
         ),
     ];
-    if cpu.width != width || cpu.height != height || cpu.format != format {
-        report.push(format!(
-            "cpu capture disagrees on geometry/format: {}x{} {:?}",
-            cpu.width, cpu.height, cpu.format
-        ));
-        return Ok(report);
+    if cpu.monitor.device_name != target.device_name
+        || cpu.width != width
+        || cpu.height != height
+        || cpu.format != format
+    {
+        anyhow::bail!(
+            "incompatible captures, GPU {} {width}x{height} {format:?}, CPU {} {}x{} {:?}",
+            target.device_name,
+            cpu.monitor.device_name,
+            cpu.width,
+            cpu.height,
+            cpu.format
+        );
     }
     let bpp = format.bytes_per_pixel();
     let row = width as usize * bpp;
     let mut differing_pixels = 0usize;
     let mut max_delta = 0u8;
+    let mut beyond_rounding = 0usize;
+    // FP16 is sign-magnitude. Map both signed zeros to the same rank.
+    let half_rank = |value: [u8; 2]| {
+        let bits = u16::from_le_bytes(value);
+        let magnitude = (bits & 0x7fff) as i16;
+        if bits & 0x8000 == 0 {
+            magnitude
+        } else {
+            -magnitude
+        }
+    };
     for y in 0..height as usize {
         let shared_row = &shared_bytes[y * row..(y + 1) * row];
         let cpu_row = &cpu.bytes[y * cpu.stride..y * cpu.stride + row];
         for (s, c) in shared_row.chunks_exact(bpp).zip(cpu_row.chunks_exact(bpp)) {
             if s != c {
                 differing_pixels += 1;
+                if format.is_hdr()
+                    && s.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .zip(c.as_chunks::<2>().0)
+                        .any(|(&a, &b)| half_rank(a).abs_diff(half_rank(b)) > 1)
+                {
+                    beyond_rounding += 1;
+                }
             }
             for (a, b) in s.iter().zip(c) {
                 max_delta = max_delta.max(a.abs_diff(*b));
@@ -600,6 +700,12 @@ fn zero_copy_probe_run(event_loop: &ActiveEventLoop) -> anyhow::Result<Vec<Strin
         differing_pixels as f64 / total as f64 * 100.0,
         max_delta
     ));
+    if format.is_hdr() {
+        report.push(format!(
+            "pixels differing by more than one FP16 step: {beyond_rounding}/{total} ({:.4}%)",
+            beyond_rounding as f64 / total as f64 * 100.0,
+        ));
+    }
     Ok(report)
 }
 
@@ -621,6 +727,7 @@ fn run_synthetic_overlay(
     kind: RendererKind,
 ) -> anyhow::Result<()> {
     iris_native::init_process();
+    let event_loop = display_event_loop()?;
     let platform = make_platform()?;
     ensure_app_curve(&platform);
     let monitor = platform
@@ -638,13 +745,26 @@ fn run_synthetic_overlay(
         iris_native::importer(),
     );
     let ocr = iris_native::ocr_service();
-    iris_ui::overlay::run(frame, demo, platform, ocr, host.as_mut(), settings)
-        .map_err(|e| anyhow!("overlay: {e}"))?;
+    let element_prefs = iris_native::element_preferences(&settings);
+    iris_ui::overlay::run(
+        event_loop,
+        frame,
+        demo,
+        platform,
+        ocr,
+        host.as_mut(),
+        iris_ui::overlay::RunOptions {
+            settings,
+            element_prefs,
+        },
+    )
+    .map_err(|e| anyhow!("overlay: {e}"))?;
     Ok(())
 }
 
 fn run_overlay(demo: bool, settings: RuntimeSettings, kind: RendererKind) -> anyhow::Result<()> {
     iris_native::init_process();
+    let event_loop = display_event_loop()?;
     let platform = make_platform()?;
     ensure_app_curve(&platform);
     let target = platform
@@ -653,10 +773,11 @@ fn run_overlay(demo: bool, settings: RuntimeSettings, kind: RendererKind) -> any
         .or_else(|| platform.capture.monitors().into_iter().next())
         .ok_or_else(|| anyhow!("no monitor under cursor"))?;
     // Mirror the resident path so live curve edits have an scRGB source.
-    let shared = target.hdr.is_some() && settings.zero_copy;
+    let shared =
+        (target.hdr.is_some() || platform.capture.interactive_capture()) && settings.zero_copy;
     let frame = match platform.capture.capture(&target, shared) {
         Ok(frame) => frame,
-        Err(err) if shared => {
+        Err(err) if shared && !platform.capture.interactive_capture() && err.can_retry_cpu() => {
             log::warn!("shared capture failed ({err}); falling back to CPU");
             platform
                 .capture
@@ -675,8 +796,20 @@ fn run_overlay(demo: bool, settings: RuntimeSettings, kind: RendererKind) -> any
         iris_native::importer(),
     );
     let ocr = iris_native::ocr_service();
-    iris_ui::overlay::run(frame, demo, platform, ocr, host.as_mut(), settings)
-        .map_err(|e| anyhow!("overlay: {e}"))?;
+    let element_prefs = iris_native::element_preferences(&settings);
+    iris_ui::overlay::run(
+        event_loop,
+        frame,
+        demo,
+        platform,
+        ocr,
+        host.as_mut(),
+        iris_ui::overlay::RunOptions {
+            settings,
+            element_prefs,
+        },
+    )
+    .map_err(|e| anyhow!("overlay: {e}"))?;
     Ok(())
 }
 
@@ -699,5 +832,30 @@ fn ensure_app_curve(platform: &Platform) {
     match iris_core::color::ensure_app_tonemap(&color) {
         Ok(path) => log::info!("app curve: {}", path.display()),
         Err(err) => log::warn!("app curve: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_logical_window_size;
+
+    #[test]
+    fn clamps_logical_window_size_to_monitor() {
+        assert_eq!(
+            clamp_logical_window_size((1100.0, 820.0), Some((1920.0, 1080.0))),
+            (1100, 820)
+        );
+        assert_eq!(
+            clamp_logical_window_size((1100.0, 820.0), Some((1280.0, 720.0))),
+            (1100, 648)
+        );
+        assert_eq!(
+            clamp_logical_window_size((440.0, 400.0), Some((0.0, 0.0))),
+            (440, 400)
+        );
+        assert_eq!(
+            clamp_logical_window_size((1100.0, 820.0), None),
+            (1100, 820)
+        );
     }
 }

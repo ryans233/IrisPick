@@ -111,6 +111,42 @@ impl OverlaySession {
         self.window.request_redraw();
     }
 
+    fn picker_hint(&self) -> Option<String> {
+        let s = &self.picker.settings;
+        if !s.magnifier_hints {
+            return None;
+        }
+        let shortcuts = &self.shortcuts;
+        let mut parts = Vec::new();
+        let move_keys = [
+            ShotShortcutId::PickerUp,
+            ShotShortcutId::PickerDown,
+            ShotShortcutId::PickerLeft,
+            ShotShortcutId::PickerRight,
+        ]
+        .into_iter()
+        .filter_map(|id| {
+            let binding = shortcuts.get(id);
+            binding.is_bound().then(|| binding.label())
+        })
+        .collect::<Vec<_>>();
+        if !move_keys.is_empty() {
+            parts.push(iris_i18n::tf(
+                "{keys} move",
+                &[("keys", &move_keys.join("/"))],
+            ));
+        }
+        let format = shortcuts.get(ShotShortcutId::CycleColorFormat);
+        if format.is_bound() {
+            parts.push(iris_i18n::tf("{key} format", &[("key", &format.label())]));
+        }
+        let pick = shortcuts.get(ShotShortcutId::PickColor);
+        if pick.is_bound() {
+            parts.push(iris_i18n::tf("{key} pick", &[("key", &pick.label())]));
+        }
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
     pub(super) fn picker_view(&self, element: Option<&ElementDetection>) -> Option<PickerView> {
         if !self.picker.active(self.modifiers.alt_key()) || self.picker.patch.is_none() {
             return None;
@@ -127,6 +163,7 @@ impl OverlaySession {
                 .as_ref()
                 .map(|patch| (patch.rect, patch.rgba.clone())),
             coordinate: self.screen_point(),
+            coordinates: s.magnifier_coordinates,
             format: self.picker.format(),
 
             zoom: s.magnifier_zoom,
@@ -136,7 +173,7 @@ impl OverlaySession {
             selection_outline: s.magnifier_selection.then_some(self.selection).flatten(),
             guide_color: s.magnifier_guide_color,
             smooth: s.magnifier_smooth,
-            hints: s.magnifier_hints,
+            hint: self.picker_hint(),
             status,
             element: element.map(|info| {
                 let el = &info.element;

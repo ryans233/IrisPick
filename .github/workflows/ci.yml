@@ -2,7 +2,14 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows:
@@ -81,24 +88,36 @@ jobs:
           path: IrisPick-macOS-*.dmg
           if-no-files-found: error
 
-  ubuntu:
-    runs-on: ubuntu-latest
+  flatpak:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Install Linux build dependencies
+      - name: Install flatpak-builder and freedesktop runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            pkg-config \
-            cmake \
-            libwayland-dev \
-            libxkbcommon-dev \
-            libfontconfig1-dev \
-            libgl1-mesa-dev \
-            libx11-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxrandr-dev
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub \
+            org.freedesktop.Platform//26.08 \
+            org.freedesktop.Sdk//26.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//26.08 \
+            org.freedesktop.Sdk.Extension.llvm22//26.08
+      - name: Build and smoke-test the Flatpak
+        run: scripts/test-flatpak.sh
+
+  ubuntu:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/ci-linux-deps.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -108,3 +127,36 @@ jobs:
       - run: cargo test --workspace
       - run: cargo build -p irispick
       - run: cargo check -p irispick --no-default-features
+      - name: Verify X11 clipboard ownership after overlay cleanup
+        run: |
+          runtime=$(mktemp -d)
+          XDG_RUNTIME_DIR="$runtime" IRISPICK_DISABLE_GLOBAL_SHORTCUTS=1 \
+            dbus-run-session -- xvfb-run -a cargo test --locked -p iris-platform-linux --test x11_clipboard -- --ignored
+      - name: Fetch and verify OCR models
+        run: |
+          python3 scripts/fetch-ocr-models.py
+          cargo test -p iris-ocr --test service -- --ignored --nocapture
+      - name: Package and test Linux installers on headless Wayland and X11
+        run: |
+          scripts/package-linux.sh 0.0.0-ci target/debug/irispick
+          scripts/test-linux-packages.sh 0.0.0-ci "${{ matrix.arch }}"
+      - name: Install and remove native Linux packages in clean containers
+        run: scripts/test-linux-install.sh 0.0.0-ci "${{ matrix.arch }}"
+      - name: Upload Linux tarball
+        uses: actions/upload-artifact@v7
+        with:
+          name: irispick-Linux-${{ matrix.arch }}-debug-tar-gz
+          path: target/linux-dist/IrisPick-*-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+      - name: Upload Linux deb package
+        uses: actions/upload-artifact@v7
+        with:
+          name: irispick-Linux-${{ matrix.arch }}-debug-deb
+          path: target/linux-dist/IrisPick-*-linux-${{ matrix.arch }}.deb
+          if-no-files-found: error
+      - name: Upload Linux rpm package
+        uses: actions/upload-artifact@v7
+        with:
+          name: irispick-Linux-${{ matrix.arch }}-debug-rpm
+          path: target/linux-dist/IrisPick-*-linux-${{ matrix.arch }}.rpm
+          if-no-files-found: error

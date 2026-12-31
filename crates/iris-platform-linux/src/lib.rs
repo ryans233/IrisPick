@@ -1,28 +1,34 @@
-//! Linux / Wayland platform layer (Stage 3).
-//!
-//! Provides Wayland output enumeration (`wp-color-management-v1` HDR metadata),
-//! active monitor IPC (Niri/Hyprland/Sway), multi-tier screen capture
-//! (`ext-image-copy-capture-v1`, `wlr-screencopy`, `xdg-desktop-portal` with
-//! Vulkan DMA-BUF zero-copy import), compositor window element detection,
-//! persistent clipboard hosting (`wl-clipboard-rs` with one-shot helper handoff
-//! and `arboard` fallback), single-instance Unix socket IPC,
-//! `StatusNotifierItem` tray + `dbusmenu`, `GlobalShortcuts` portal with host
-//! app-id registration, keyboard-shortcuts inhibition on overlays, and XDG
-//! autostart management.
+//! Linux platform adapters for Wayland and X11. Wayland uses direct capture
+//! protocols or an interactive desktop portal. X11 uses RandR, GetImage,
+//! EWMH and passive key grabs. Both share the clipboard, tray and resident IPC.
 
 #![cfg(target_os = "linux")]
 
-pub mod capture;
-pub mod clipboard;
-pub mod display;
+mod atspi_tree;
+mod capture;
+mod clipboard;
+mod compositor_ipc;
+mod display;
+mod element_setup;
+mod gnome_extension;
 #[cfg(feature = "wgpu-backend")]
-pub mod gpu;
-pub mod service;
-pub mod startup;
-pub mod tray;
-pub mod ui_detect;
-pub mod window;
-pub mod wm;
+mod gpu;
+mod pin_menu;
+mod pipewire_capture;
+mod portal;
+mod sandbox;
+mod service;
+mod startup;
+mod tray;
+mod ui_detect;
+mod wayland;
+mod window;
+mod wm;
+mod x11;
+mod x11_hotkeys;
+
+pub use wayland::bind_display;
+pub(crate) use wayland::is_x11;
 
 use std::sync::Arc;
 
@@ -30,10 +36,41 @@ use iris_element::{DetectorHost, UiElementDetector};
 use iris_gpu_api::SharedTextureImporter;
 use iris_platform::{CaptureError, Platform};
 
+/// Connect without blocking on a full Unix listen backlog. Wayland polls
+/// the nonblocking descriptor directly. Request/reply clients switch back
+/// to blocking I/O with bounded reads and writes after connecting.
+fn connect_unix(
+    path: &std::path::Path,
+    timeout: Option<std::time::Duration>,
+) -> std::io::Result<std::os::unix::net::UnixStream> {
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, socket_with};
+
+    let addr = SocketAddrUnix::new(path)?;
+    let fd = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+        None,
+    )?;
+    rustix::net::connect(&fd, &addr)?;
+    let stream = std::os::unix::net::UnixStream::from(fd);
+    if let Some(timeout) = timeout {
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+        stream.set_nonblocking(false)?;
+    }
+    Ok(stream)
+}
+
 /// Assemble the Linux backends behind the shared platform traits.
 pub fn platform() -> Result<Platform, CaptureError> {
+    let capture: Arc<dyn iris_platform::Capture> = if is_x11() {
+        Arc::new(x11::X11Capture)
+    } else {
+        Arc::new(capture::LinuxCapture::new())
+    };
     Ok(Platform::new(
-        Arc::new(capture::LinuxCapture::new()),
+        capture,
         Arc::new(clipboard::LinuxClipboard::new()),
         Arc::new(window::LinuxWindowOps),
     )
@@ -56,10 +93,13 @@ pub fn importer() -> Arc<dyn SharedTextureImporter> {
 /// Process-wide setup. Also intercepts the internal one-shot Wayland clipboard
 /// owner subprocess (`IRISPICK_INTERNAL_CLIPBOARD_SERVE=1`) before acquiring
 /// the single-instance lock.
-pub fn init_process() {
+pub fn init_process() -> Result<(), String> {
+    // winit consumes WAYLAND_SOCKET when it builds its event loop.
+    wayland::remember_session()?;
     if std::env::var_os(clipboard::HELPER_ENV).is_some() {
         clipboard::run_clipboard_helper_and_exit();
     }
+    Ok(())
 }
 
 /// Return unused heap pages to the OS when running under glibc.
@@ -70,19 +110,33 @@ pub fn trim_working_set() {
     }
 }
 
-/// Global physical cursor position on compositors that expose it (Hyprland / KWin).
+/// Global physical cursor position when exposed by the desktop.
 pub fn cursor_position() -> Option<(i32, i32)> {
-    wm::cursor_position()
+    if is_x11() {
+        x11::cursor_position()
+    } else {
+        wm::cursor_position()
+    }
 }
 
-/// Auto-detected compositor/WM and active enhancement capabilities.
-pub fn desktop_diagnostics() -> iris_config::DesktopDiagnostics {
+/// Auto-detected platform/session capabilities and active enhancements.
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
     wm::collect_diagnostics()
 }
 
-pub use service::{APP_ID, acquire_single_instance, signal_existing_instance};
+pub use display::wayland_logical_size;
+pub use element_setup::{
+    configure_element_detection, element_setup_required, ensure_element_setup,
+};
+pub(crate) use gnome_extension::{GnomeExtensionStatus, extension_status, is_gnome_session};
+pub use service::{
+    APP_ID, PlatformService, acquire_single_instance, activate_resident, ipc_path,
+    resident_running, signal_existing_instance,
+};
+pub use startup::{launch_at_login_enabled, set_launch_at_login};
+pub use window::apply_attributes;
 
-/// Async compositor window detector backed by Niri / Hyprland / Sway IPC.
+/// Async X11 or compositor window detector with optional AT-SPI refinement.
 pub fn ui_detector() -> Arc<dyn UiElementDetector> {
     Arc::new(DetectorHost::new(ui_detect::LinuxDetectorEngine::new()))
 }

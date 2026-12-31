@@ -18,6 +18,7 @@ iris-config = { path = "../iris-config" }
 iris-gpu-api = { path = "../iris-gpu-api", default-features = false }
 iris-ocr = { path = "../iris-ocr" }
 iris-platform = { path = "../iris-platform" }
+winit = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 iris-platform-win = { path = "../iris-platform-win", default-features = false }

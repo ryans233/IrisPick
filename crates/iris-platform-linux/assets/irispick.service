@@ -1,11 +1,13 @@
 [Unit]
-Description=IrisPick Wayland screenshot, annotation, OCR and pin daemon
+Description=IrisPick Linux screenshot, annotation, OCR and pin daemon
 PartOf=graphical-session.target
 After=graphical-session.target
-ConditionEnvironment=WAYLAND_DISPLAY
+ConditionEnvironment=|WAYLAND_DISPLAY
+ConditionEnvironment=|DISPLAY
 
 [Service]
 Type=simple
+UnsetEnvironment=WAYLAND_SOCKET
 ExecStart=/usr/bin/irispick --daemon
 Restart=on-failure
 RestartSec=2

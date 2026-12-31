@@ -24,6 +24,7 @@ iris-ocr = { path = "../../crates/iris-ocr" }
 iris-platform = { path = "../../crates/iris-platform" }
 iris-render = { path = "../../crates/iris-render", default-features = false }
 iris-ui = { path = "../../crates/iris-ui" }
+iris-update = { path = "../../crates/iris-update" }
 winit = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
@@ -31,6 +32,7 @@ env_logger = { workspace = true }
 log = { workspace = true }
 rfd = { workspace = true }
 serde_json = { workspace = true }
+ureq = { workspace = true }
 
 [build-dependencies]
 embed-resource = { workspace = true }

@@ -1,16 +1,17 @@
 # Maintainer: IrisPick contributors
 pkgname=irispick-git
-pkgver=1.0.0.r0.g0000000
+pkgver=1.1.0.r0.g0000000
 pkgrel=1
-pkgdesc='HDR screenshot, annotation, OCR and floating pin tool for Wayland'
+pkgdesc='Screenshot, annotation, OCR and floating pin tool for Wayland and X11'
 arch=('x86_64' 'aarch64')
 url='https://github.com/ryans233/IrisPick'
-license=('MIT')
+license=('MIT' 'Apache-2.0')
 depends=(
   'gcc-libs'
   'glibc'
   'wayland'
   'libxkbcommon'
+  'libxkbcommon-x11'
   'vulkan-icd-loader'
   'libglvnd'
   'fontconfig'
@@ -19,12 +20,16 @@ depends=(
   'libxi'
   'libxrandr'
   'hicolor-icon-theme'
+  'pipewire'
+  'zenity'
 )
 makedepends=(
   'git'
   'cargo'
   'python'
+  'clang'
 )
+checkdepends=('noto-fonts-cjk')
 optdepends=(
   'xdg-desktop-portal: Portal capture fallback and global shortcuts'
   'gst-plugin-pipewire: PipeWire ScreenCast portal capture fallback'
@@ -76,7 +81,7 @@ pkgver() {
   cd "${srcdir}/IrisPick"
   git describe --long --tags --abbrev=7 2>/dev/null \
     | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
-    || printf '1.0.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+    || printf '1.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
 }
 
 _ort_meta() {
@@ -161,9 +166,12 @@ package() {
     "${pkgdir}/usr/lib/systemd/user/irispick.service"
   install -Dm644 crates/iris-platform-linux/assets/io.github.irispick.IrisPick.desktop \
     "${pkgdir}/usr/share/applications/io.github.irispick.IrisPick.desktop"
-  install -Dm644 crates/iris-platform-linux/assets/tray-template@2x.png \
-    "${pkgdir}/usr/share/icons/hicolor/36x36/apps/io.github.irispick.IrisPick.png"
-  install -Dm644 crates/iris-platform-linux/assets/tray-template@2x.png \
+  for size in 16 24 32 48 64 128 256 512; do
+    install -Dm644 \
+      "crates/iris-platform-linux/assets/icons/hicolor/${size}x${size}/apps/io.github.irispick.IrisPick.png" \
+      "${pkgdir}/usr/share/icons/hicolor/${size}x${size}/apps/io.github.irispick.IrisPick.png"
+  done
+  install -Dm644 crates/iris-platform-linux/assets/icons/hicolor/256x256/apps/io.github.irispick.IrisPick.png \
     "${pkgdir}/usr/share/pixmaps/io.github.irispick.IrisPick.png"
 
   local ocr_dir="${pkgdir}/usr/share/irispick/ocr/ppocrv6-small"

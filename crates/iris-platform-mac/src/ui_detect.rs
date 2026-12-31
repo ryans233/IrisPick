@@ -9,6 +9,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use iris_core::geometry::RectI;
@@ -30,6 +31,19 @@ const AX_CHILDREN: &str = "AXChildren";
 const AX_POSITION: &str = "AXPosition";
 const AX_SIZE: &str = "AXSize";
 const AX_PARENT: &str = "AXParent";
+
+/// Ask for Accessibility access once per process when element detection runs
+/// without the permission; macOS only lists the app in System Settings after
+/// the prompt is requested.
+fn prompt_accessibility_once() {
+    static PROMPTED: AtomicBool = AtomicBool::new(false);
+    if PROMPTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    if !unsafe { objc2_application_services::AXIsProcessTrusted() } {
+        crate::diagnostics::request_accessibility_permission();
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refiner {
@@ -78,6 +92,7 @@ impl UiElementDetector for MacUiDetector {
     }
 
     fn request(&self, query: ElementQuery) {
+        prompt_accessibility_once();
         self.host.request(query);
     }
 
@@ -87,6 +102,10 @@ impl UiElementDetector for MacUiDetector {
 
     fn reset_cache(&self) {
         self.host.reset_cache();
+    }
+
+    fn release_controls(&self) {
+        self.host.release_controls();
     }
 }
 
@@ -109,6 +128,9 @@ impl DetectorEngine for MacEngine {
         config: &DetectorConfig,
         policy: &DetectionPolicy,
     ) -> Option<UiElement> {
+        if !config.enabled {
+            return None;
+        }
         self.policy = policy.clone();
         self.detect_impl(query, cache, config.only_window)
     }

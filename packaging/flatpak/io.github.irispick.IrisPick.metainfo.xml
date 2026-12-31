@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.irispick.IrisPick</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>IrisPick</name>
+  <summary>HDR screenshot, annotation, OCR and floating pin tool</summary>
+  <description>
+    <p>
+      IrisPick sits in the system tray and opens an overlay over the monitor
+      you are capturing. Crop, annotate, copy text with local OCR, recognize QR
+      codes or pin the selection as a floating window.
+    </p>
+    <p>
+      It supports Wayland and X11 desktops, including HDR capture and GPU
+      zero-copy on compatible Wayland sessions. OCR runs locally with bundled
+      PP-OCRv6 models and does not need an account or network connection.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.irispick.IrisPick.desktop</launchable>
+  <url type="homepage">https://github.com/ryans233/IrisPick</url>
+  <url type="bugtracker">https://github.com/ryans233/IrisPick/issues</url>
+  <url type="vcs-browser">https://github.com/ryans233/IrisPick</url>
+  <developer>
+    <name>IrisPick contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Utility</category>
+    <category>Graphics</category>
+  </categories>
+  <releases>
+    <release version="1.1.0" date="2026-12-30">
+      <description>
+        <ul>
+          <li>Added Linux support for Wayland and X11, including HDR capture, window and element detection, global shortcuts and packaging.</li>
+          <li>Added GitHub release update checks with startup notifications and an inline Check for updates action in About.</li>
+          <li>Added a cross-platform System Diagnostics page with refresh and copy-to-clipboard.</li>
+          <li>Color picker formats are selected from checkboxes with output previews, including uppercase HEX variants.</li>
+          <li>Manual saves use one native dialog with format menus and typed-extension overrides.</li>
+          <li>SDR frames hide HDR tone-map controls and shortcuts; fixed pin pixel rounding, X11 hotkey grabs and macOS selection resize issues.</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.0.0" date="2026-12-25">
+      <description>
+        <p>Initial release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

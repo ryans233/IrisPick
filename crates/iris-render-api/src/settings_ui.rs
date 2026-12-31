@@ -6,12 +6,13 @@
 
 use egui::{Color32, ComboBox, DragValue, RichText, Sense, TextureHandle, TextureOptions, Ui};
 use iris_config::{
-    CapabilityItem, CapabilityState, DesktopDiagnostics, Hotkey, HotkeySettings, LanguageSetting,
-    Modifier, ModifierSide, RuntimeSettings, ShotShortcutId, ToolDefaults, export_json,
-    import_json, load_settings_file, save_settings_file,
+    CapabilityItem, CapabilityState, Hotkey, HotkeySettings, LanguageSetting, Modifier,
+    ModifierSide, RuntimeSettings, ShotShortcutId, SystemAction, SystemDiagnostics, ToolDefaults,
+    export_json, import_json, load_settings_file, save_settings_file,
 };
 use iris_core::ColorFormat;
 use iris_core::color::{self, ANNOTATION_PALETTE, ToneMapSettings};
+use iris_core::color_format::format_color;
 use iris_core::export::SaveFormat;
 use iris_core::hdr_preview::{HdrPreviewImage, builtin_previews};
 use winit::event::{ElementState as WinitElementState, WindowEvent};
@@ -53,6 +54,7 @@ enum Tab {
     Save,
     Hdr,
     Advanced,
+    Diagnostics,
     Manage,
 }
 
@@ -64,7 +66,7 @@ impl Tab {
             &[Tab::Hotkeys, Tab::Capture, Tab::Annotations, Tab::Pin],
         ),
         ("Output", &[Tab::Save, Tab::Hdr]),
-        ("System", &[Tab::Advanced, Tab::Manage]),
+        ("System", &[Tab::Advanced, Tab::Diagnostics, Tab::Manage]),
     ];
 
     fn label(self) -> &'static str {
@@ -76,6 +78,7 @@ impl Tab {
             Tab::Save => iris_i18n::t("Save"),
             Tab::Hdr => "HDR",
             Tab::Advanced => iris_i18n::t("Advanced"),
+            Tab::Diagnostics => iris_i18n::t("Diagnostics"),
             Tab::Manage => iris_i18n::t("Manage"),
         }
     }
@@ -89,6 +92,7 @@ impl Tab {
             Tab::Save => iris_i18n::t("Save Policy"),
             Tab::Hdr => "HDR → SDR",
             Tab::Advanced => iris_i18n::t("Advanced"),
+            Tab::Diagnostics => iris_i18n::t("System Diagnostics"),
             Tab::Manage => iris_i18n::t("Settings Document"),
         }
     }
@@ -107,7 +111,12 @@ impl Tab {
             Tab::Pin => iris_i18n::t("Default appearance and text layout for pin windows."),
             Tab::Save => iris_i18n::t("File name templates, image formats and auto-save."),
             Tab::Hdr => iris_i18n::t("HDR to SDR mapping curve and preview."),
-            Tab::Advanced => iris_i18n::t("Render backend, keep-warm cache and element detection."),
+            Tab::Advanced => iris_i18n::t(
+                "Language, updates, render backend, keep-warm cache and element detection.",
+            ),
+            Tab::Diagnostics => {
+                iris_i18n::t("Detected platform capabilities, permissions and runtime features.")
+            }
             Tab::Manage => iris_i18n::t("Import, export and back up the complete settings."),
         }
     }
@@ -221,9 +230,14 @@ pub struct SettingsUi {
     apply: Option<ApplyFn>,
     /// False in Windows D3D11-only builds; hides the wgpu backend option.
     wgpu_available: bool,
-    /// Optional platform WM / enhancement diagnostics (Linux debug card).
-    desktop_diagnostics: Option<DesktopDiagnostics>,
-    diagnostics_provider: Option<Box<dyn Fn() -> Option<DesktopDiagnostics>>>,
+    /// Which platform-specific settings cards to show.
+    settings_platform: iris_config::SettingsPlatform,
+    /// Detected platform/session capabilities for the Diagnostics page.
+    system_diagnostics: Option<SystemDiagnostics>,
+    diagnostics_provider: Option<Box<dyn Fn() -> SystemDiagnostics>>,
+    /// Interface language the cached diagnostics snapshot was collected in.
+    diagnostics_language: Option<iris_i18n::Language>,
+    system_action_handler: Option<Box<dyn Fn(SystemAction)>>,
     /// Last applied document, used for dirty/restart indicators.
     baseline_runtime: RuntimeSettings,
     baseline_hotkeys: HotkeySettings,
@@ -231,7 +245,6 @@ pub struct SettingsUi {
     confirm_close: bool,
     /// Snapshot of the current page before 「恢复默认」, for one-click undo.
     tab_reset_backup: Option<(Tab, RuntimeSettings, HotkeySettings, ToneMapSettings)>,
-    color_formats_error: Option<String>,
 
     tab: Tab,
     recording: Option<RecordTarget>,
@@ -243,7 +256,6 @@ pub struct SettingsUi {
     cleanup_enabled: bool,
     cleanup_days: u32,
     json_text: String,
-    color_formats_text: String,
     status: String,
     status_error: bool,
 
@@ -269,14 +281,16 @@ impl SettingsUi {
             tone_defaults: ToneMapSettings::default(),
             apply: None,
             wgpu_available: true,
-            desktop_diagnostics: None,
+            settings_platform: iris_config::SettingsPlatform::default(),
+            system_diagnostics: None,
             diagnostics_provider: None,
+            diagnostics_language: None,
+            system_action_handler: None,
             baseline_runtime,
             baseline_hotkeys,
             baseline_tone,
             confirm_close: false,
             tab_reset_backup: None,
-            color_formats_error: None,
             tab: Tab::Hotkeys,
             recording: None,
             pending_modifier: None,
@@ -287,7 +301,6 @@ impl SettingsUi {
             cleanup_enabled: false,
             cleanup_days: 7,
             json_text: String::new(),
-            color_formats_text: String::new(),
             presets: Vec::new(),
             preset_index: 0,
             preset_name: String::new(),
@@ -322,15 +335,27 @@ impl SettingsUi {
         self
     }
 
-    /// Supply live WM / enhancement diagnostics for the Advanced debug card.
+    /// Choose which platform-specific element-detection cards to show.
+    pub fn with_platform_settings(mut self, platform: iris_config::SettingsPlatform) -> Self {
+        self.settings_platform = platform;
+        self
+    }
+
+    /// Supply live platform/session diagnostics for the Diagnostics page.
     pub fn with_diagnostics_provider(
         mut self,
-        provider: impl Fn() -> Option<DesktopDiagnostics> + 'static,
+        provider: impl Fn() -> SystemDiagnostics + 'static,
     ) -> Self {
-        if let Some(diag) = provider() {
-            self.desktop_diagnostics = Some(diag);
-            self.diagnostics_provider = Some(Box::new(provider));
-        }
+        self.system_diagnostics = Some(provider());
+        self.diagnostics_provider = Some(Box::new(provider));
+        self.diagnostics_language = Some(iris_i18n::current());
+        self
+    }
+
+    /// Handle OS actions offered by the Diagnostics page (e.g. requesting a
+    /// macOS permission prompt).
+    pub fn with_system_action(mut self, handler: impl Fn(SystemAction) + 'static) -> Self {
+        self.system_action_handler = Some(Box::new(handler));
         self
     }
 
@@ -345,15 +370,6 @@ impl SettingsUi {
             .unwrap_or_default();
         self.cleanup_days = self.runtime.save.auto_cleanup_days.unwrap_or(7);
         self.cleanup_enabled = self.runtime.save.auto_cleanup_days.is_some();
-        self.color_formats_text = self
-            .runtime
-            .color_formats
-            .iter()
-            .flatten()
-            .map(|format| color_format_name(*format))
-            .collect::<Vec<_>>()
-            .join(",");
-        self.color_formats_error = parse_color_formats(&self.color_formats_text).err();
         self.preview_sig = None;
     }
 
@@ -379,13 +395,10 @@ impl SettingsUi {
     fn validate_edits(&self) -> Result<(), String> {
         self.hotkeys.validate()?;
         self.runtime.shot_shortcuts.validate()?;
-        if let Some(err) = &self.color_formats_error {
-            return Err(iris_i18n::tf(
-                "Invalid color format: {err}",
-                &[("err", err)],
-            ));
+        self.runtime.save.validate()?;
+        if !color_formats_valid(&self.runtime.color_formats) {
+            return Err(iris_i18n::t("Select at least one color format.").into());
         }
-        parse_color_formats(&self.color_formats_text).map(|_| ())?;
         Ok(())
     }
 
@@ -441,7 +454,7 @@ impl SettingsUi {
     /// Restore the current tab's fields to defaults; other tabs are untouched
     /// until 应用 is clicked.
     fn reset_current_tab(&mut self) {
-        if self.tab != Tab::Manage {
+        if !matches!(self.tab, Tab::Manage | Tab::Diagnostics) {
             self.tab_reset_backup = Some((
                 self.tab,
                 self.runtime.clone(),
@@ -483,7 +496,10 @@ impl SettingsUi {
                 r.d3d11_keep_gpu = defaults.d3d11_keep_gpu;
                 r.zero_copy = defaults.zero_copy;
                 r.win_uia = defaults.win_uia;
+                r.linux_elements = defaults.linux_elements;
+                r.linux_atspi = defaults.linux_atspi;
                 r.launch_at_login = defaults.launch_at_login;
+                r.check_updates_on_startup = defaults.check_updates_on_startup;
             }
             Tab::Pin => {
                 let defaults = RuntimeSettings::default();
@@ -493,6 +509,7 @@ impl SettingsUi {
                 r.pin_text_max_width = defaults.pin_text_max_width;
                 r.pin_long_text_confirm = defaults.pin_long_text_confirm;
             }
+            Tab::Diagnostics => {}
             Tab::Manage => {
                 self.json_text.clear();
                 self.set_status(iris_i18n::t("Cleared the Manage text box."), false);
@@ -560,9 +577,7 @@ impl SettingsUi {
     }
 
     fn accept_recorded_binding(&mut self, target: RecordTarget, binding: Hotkey) {
-        if matches!(target, RecordTarget::Global(_))
-            && (!binding.modifiers.is_none() || !global_key_supported(&binding.key))
-        {
+        if matches!(target, RecordTarget::Global(_)) && !global_key_supported(&binding.key) {
             self.set_status(
                 iris_i18n::t(
                     "Global hotkeys support letters, digits, F1–F12 and generic modifiers.",
@@ -810,31 +825,29 @@ impl SettingsUi {
     fn ui_capture(&mut self, ui: &mut Ui) {
         let alt = alt_key_name();
         let description = iris_i18n::tf(
-            "Hold {alt} during a screenshot to pick colors; color formats are tried in comma order, up to 6.",
+            "Hold {alt} during a screenshot to pick colors. Select one or more formats; the sample shows the copied text, and enabled formats cycle in the order below.",
             &[("alt", alt)],
         );
         let toggle_label = iris_i18n::tf("{alt} Color Picker", &[("alt", alt)]);
         card(ui, iris_i18n::t("Color Picker"), Some(&description), |ui| {
             toggle(ui, &toggle_label, &mut self.runtime.color_picker_on_alt);
-            let response = text_field(
-                ui,
-                iris_i18n::t("Color formats"),
-                &mut self.color_formats_text,
+            ui.add_space(3.0);
+            ui.label(
+                RichText::new(iris_i18n::t("Color formats"))
+                    .size(13.0)
+                    .color(TEXT),
             );
-            if response.changed() {
-                match parse_color_formats(&self.color_formats_text) {
-                    Ok(formats) => {
-                        self.runtime.color_formats = formats;
-                        self.color_formats_error = None;
-                    }
-                    Err(err) => self.color_formats_error = Some(err),
-                }
+            color_format_choices(ui, &mut self.runtime.color_formats);
+            let order = color_format_order(&self.runtime.color_formats);
+            if !order.is_empty() {
+                field_row(ui, iris_i18n::t("Cycle order"), |ui| {
+                    ui.label(RichText::new(&order).size(11.5).monospace().color(MUTED));
+                });
             }
-            if let Some(err) = &self.color_formats_error {
+            if !color_formats_valid(&self.runtime.color_formats) {
                 ui.colored_label(
                     ERROR,
-                    RichText::new(iris_i18n::tf("Invalid format: {err}", &[("err", err)]))
-                        .size(11.0),
+                    RichText::new(iris_i18n::t("Select at least one color format.")).size(11.0),
                 );
             }
         });
@@ -1353,74 +1366,200 @@ impl SettingsUi {
         );
     }
 
-    fn ui_advanced(&mut self, ui: &mut Ui) {
-        if self.desktop_diagnostics.is_some() || self.diagnostics_provider.is_some() {
-            let mut refresh = false;
-            let mut copy_report: Option<String> = None;
-            card(
-                ui,
-                iris_i18n::t("Window Manager & Enhancements (Debug)"),
-                Some(iris_i18n::t(
-                    "Auto-detected compositor and active runtime enhancements on this session.",
-                )),
-                |ui| {
-                    if let Some(diag) = self.desktop_diagnostics.as_ref() {
-                        field_row(ui, iris_i18n::t("Session protocol"), |ui| {
-                            ui.label(
-                                RichText::new(&diag.session_protocol)
-                                    .size(13.0)
-                                    .monospace()
-                                    .color(TEXT),
-                            );
-                        });
-                        field_row(ui, iris_i18n::t("Detected WM"), |ui| {
-                            ui.label(
-                                RichText::new(&diag.compositor)
-                                    .size(13.0)
-                                    .strong()
-                                    .color(TEXT),
-                            );
-                        });
-                        field_row(ui, iris_i18n::t("Detection source"), |ui| {
-                            ui.label(
-                                RichText::new(&diag.detection_source)
-                                    .size(12.0)
-                                    .monospace()
-                                    .color(MUTED),
-                            );
-                        });
-                        ui.add_space(4.0);
-                        ui.separator();
-                        ui.add_space(4.0);
-                        for item in &diag.capabilities {
-                            capability_row(ui, item);
-                        }
-                        ui.add_space(6.0);
-                    }
-                    ui.horizontal(|ui| {
-                        if self.diagnostics_provider.is_some()
-                            && ui.button(iris_i18n::t("Refresh detection")).clicked()
-                        {
-                            refresh = true;
-                        }
-                        if let Some(diag) = self.desktop_diagnostics.as_ref()
-                            && ui.button(iris_i18n::t("Copy debug info")).clicked()
-                        {
-                            copy_report = Some(diag.format_report());
-                        }
+    fn ui_diagnostics(&mut self, ui: &mut Ui) {
+        let mut refresh = false;
+        let mut copy_report: Option<String> = None;
+        let system_action = self
+            .system_diagnostics
+            .as_ref()
+            .and_then(|diag| diag.system_action);
+        let can_trigger_action = self.system_action_handler.is_some();
+        let mut requested_action = None;
+        card(
+            ui,
+            iris_i18n::t("System & Capabilities"),
+            Some(iris_i18n::t(
+                "Detected platform, session and runtime features on this system.",
+            )),
+            |ui| {
+                if let Some(diag) = self.system_diagnostics.as_ref() {
+                    field_row(ui, iris_i18n::t("IrisPick version"), |ui| {
+                        ui.label(RichText::new(&diag.version).size(13.0).strong().color(TEXT));
                     });
-                },
-            );
-            if refresh && let Some(provider) = self.diagnostics_provider.as_ref() {
-                self.desktop_diagnostics = provider();
-                self.set_status(iris_i18n::t("Refreshed WM detection."), false);
-            }
-            if let Some(report) = copy_report {
-                ui.ctx().copy_text(report);
-                self.set_status(iris_i18n::t("Copied WM debug info to clipboard."), false);
-            }
+                    field_row(ui, iris_i18n::t("Platform"), |ui| {
+                        ui.label(
+                            RichText::new(&diag.platform)
+                                .size(13.0)
+                                .strong()
+                                .color(TEXT),
+                        );
+                    });
+                    field_row(ui, iris_i18n::t("Session"), |ui| {
+                        ui.label(
+                            RichText::new(&diag.session)
+                                .size(13.0)
+                                .monospace()
+                                .color(TEXT),
+                        );
+                    });
+                    field_row(ui, iris_i18n::t("Desktop / compositor"), |ui| {
+                        ui.label(
+                            RichText::new(&diag.compositor)
+                                .size(13.0)
+                                .strong()
+                                .color(TEXT),
+                        );
+                    });
+                    field_row(ui, iris_i18n::t("Detection source"), |ui| {
+                        ui.label(
+                            RichText::new(&diag.detection_source)
+                                .size(12.0)
+                                .monospace()
+                                .color(MUTED),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    if diag.capabilities.is_empty() {
+                        hint(ui, iris_i18n::t("No system capabilities reported."));
+                    } else {
+                        let avail = ui.available_width();
+                        let label_w = (LABEL_W + 30.0).min((avail * 0.42).max(120.0));
+                        let badge_w = (avail * 0.16).clamp(72.0, 104.0);
+                        let detail_w = (avail - label_w - badge_w - 20.0).max(40.0);
+                        for item in &diag.capabilities {
+                            capability_row(ui, item, avail, label_w, badge_w, detail_w);
+                            ui.add_space(4.0);
+                        }
+                    }
+                    ui.add_space(6.0);
+                } else {
+                    hint(ui, iris_i18n::t("No system diagnostics available."));
+                }
+                ui.horizontal(|ui| {
+                    if self.diagnostics_provider.is_some()
+                        && ui.button(iris_i18n::t("Refresh detection")).clicked()
+                    {
+                        refresh = true;
+                    }
+                    if let Some(diag) = self.system_diagnostics.as_ref()
+                        && ui.button(iris_i18n::t("Copy debug info")).clicked()
+                    {
+                        copy_report = Some(diag.format_report());
+                    }
+                });
+            },
+        );
+        if let Some(action) = system_action {
+            let (title, intro) = match action {
+                SystemAction::RequestAccessibility => (
+                    iris_i18n::t("Enable Element Framing (Accessibility)"),
+                    iris_i18n::t(
+                        "Currently falling back to window-only framing. Follow the steps below to grant Accessibility permission and enable element framing; screenshots, OCR and pin windows work without it.",
+                    ),
+                ),
+                SystemAction::GrantSystemAppProtectionOverride => (
+                    iris_i18n::t("Enable Element Framing (System & App Protection Override)"),
+                    iris_i18n::t(
+                        "Currently falling back to window-only framing. Follow the steps below to grant System & App Protection Override on macOS 27.3+ and enable element framing; screenshots, OCR and pin windows work without it.",
+                    ),
+                ),
+            };
+            card(ui, title, Some(intro), |ui| {
+                match action {
+                    SystemAction::RequestAccessibility => {
+                        permission_step(
+                            ui,
+                            "1",
+                            iris_i18n::t(
+                                "Click Open Permission Settings. In System Settings, go to Privacy & Security → Accessibility.",
+                            ),
+                        );
+                        permission_step(
+                            ui,
+                            "2",
+                            iris_i18n::t(
+                                "Click + and choose IrisPick (/Applications/IrisPick.app), then turn on its switch.",
+                            ),
+                        );
+                        permission_step(
+                            ui,
+                            "3",
+                            iris_i18n::t(
+                                "Return here and click Refresh detection. Element auto-detection should become Enabled.",
+                            ),
+                        );
+                    }
+                    SystemAction::GrantSystemAppProtectionOverride => {
+                        permission_step(
+                            ui,
+                            "1",
+                            iris_i18n::t(
+                                "Click Open Permission Settings. In System Settings, go to Privacy & Security → System & App Protection Override (near the bottom of the list).",
+                            ),
+                        );
+                        permission_step(
+                            ui,
+                            "2",
+                            iris_i18n::t(
+                                "Click + at the bottom of the list and choose IrisPick (/Applications/IrisPick.app). If IrisPick is already listed with only per-app choices, remove it with − and add it again.",
+                            ),
+                        );
+                        permission_step(
+                            ui,
+                            "3",
+                            iris_i18n::t(
+                                "In the dialog choose “Override System Protections”, click the red OK button for every item, then click “Allow System & App Protection Override” and enter your password.",
+                            ),
+                        );
+                        permission_step(
+                            ui,
+                            "4",
+                            iris_i18n::t(
+                                "Return here and click Refresh detection. Element auto-detection should become Enabled.",
+                            ),
+                        );
+                        hint(
+                            ui,
+                            iris_i18n::t(
+                                "“Choose Apps” also works, but only grants access to the selected apps; IrisPick recommends Override System Protections so any app under the cursor can be inspected.",
+                            ),
+                        );
+                    }
+                }
+                if can_trigger_action
+                    && ui
+                        .button(iris_i18n::t("Open Permission Settings"))
+                        .clicked()
+                {
+                    requested_action = Some(action);
+                }
+            });
         }
+        if let Some(action) = requested_action
+            && let Some(handler) = self.system_action_handler.as_ref()
+        {
+            handler(action);
+            self.set_status(
+                iris_i18n::t(
+                    "Opened System Settings. Follow the steps above, then click Refresh detection.",
+                ),
+                false,
+            );
+        }
+        if refresh && let Some(provider) = self.diagnostics_provider.as_ref() {
+            self.system_diagnostics = Some(provider());
+            self.diagnostics_language = Some(iris_i18n::current());
+            self.set_status(iris_i18n::t("Refreshed diagnostics."), false);
+        }
+        if let Some(report) = copy_report {
+            ui.ctx().copy_text(report);
+            self.set_status(iris_i18n::t("Copied diagnostics to clipboard."), false);
+        }
+    }
 
+    fn ui_advanced(&mut self, ui: &mut Ui) {
         card(
             ui,
             iris_i18n::t("Language"),
@@ -1455,6 +1594,25 @@ impl SettingsUi {
                     ui,
                     iris_i18n::t(
                         "Applied through system startup items. On macOS, allow IrisPick in Login Items if prompted.",
+                    ),
+                );
+            },
+        );
+
+        card(
+            ui,
+            iris_i18n::t("Updates"),
+            Some(iris_i18n::t("Check GitHub releases for a newer version.")),
+            |ui| {
+                toggle(
+                    ui,
+                    iris_i18n::t("Check for updates on startup"),
+                    &mut self.runtime.check_updates_on_startup,
+                );
+                hint(
+                    ui,
+                    iris_i18n::t(
+                        "When enabled, IrisPick checks GitHub after startup and notifies you when a newer version is available. Use Check for updates in About to check on demand and open the GitHub release.",
                     ),
                 );
             },
@@ -1536,20 +1694,49 @@ impl SettingsUi {
             },
         );
 
-        card(
-            ui,
-            iris_i18n::t("Element Detection"),
-            Some(iris_i18n::t(
-                "Windows-only UI Automation refinement; off by default.",
-            )),
-            |ui| {
-                toggle(
-                    ui,
-                    iris_i18n::t("Windows UIA refinement"),
-                    &mut self.runtime.win_uia,
-                );
-            },
-        );
+        if self.settings_platform.linux_elements {
+            card(
+                ui,
+                iris_i18n::t("Element Detection"),
+                Some(iris_i18n::t(
+                    "Window and accessibility element detection on Linux.",
+                )),
+                |ui| {
+                    toggle(
+                        ui,
+                        iris_i18n::t("Enable element detection"),
+                        &mut self.runtime.linux_elements,
+                    );
+                    toggle(
+                        ui,
+                        iris_i18n::t("Use AT-SPI controls"),
+                        &mut self.runtime.linux_atspi,
+                    );
+                    hint(
+                        ui,
+                        iris_i18n::t(
+                            "Window detection is enabled by default. On X11 IrisPick reads the window list. GNOME Wayland requires the IrisPick Shell extension, installed in your user's extension directory (administrator authentication is requested only as a fallback if that directory is not writable). Other Wayland compositors use their native window IPC. AT-SPI control detection is off by default. Enable it here or press Shift+Tab during a capture. It can temporarily activate accessibility for other apps in this desktop session.",
+                        ),
+                    );
+                },
+            );
+        }
+        if self.settings_platform.windows_uia {
+            card(
+                ui,
+                iris_i18n::t("Element Detection"),
+                Some(iris_i18n::t(
+                    "Windows-only UI Automation refinement; off by default.",
+                )),
+                |ui| {
+                    toggle(
+                        ui,
+                        iris_i18n::t("Windows UIA refinement"),
+                        &mut self.runtime.win_uia,
+                    );
+                },
+            );
+        }
     }
 
     fn ui_manage(&mut self, ui: &mut Ui) {
@@ -1688,6 +1875,13 @@ impl SimpleUi for SettingsUi {
     }
 
     fn show(&mut self, ctx: &egui::Context, mut raw: egui::RawInput) -> (egui::FullOutput, bool) {
+        if let Some(provider) = self.diagnostics_provider.as_ref() {
+            let language = iris_i18n::current();
+            if self.diagnostics_language != Some(language) {
+                self.system_diagnostics = Some(provider());
+                self.diagnostics_language = Some(language);
+            }
+        }
         let mut close = false;
         let mut apply_requested = false;
         let mut close_requested = false;
@@ -1752,7 +1946,8 @@ impl SimpleUi for SettingsUi {
                                     bottom: 10,
                                 }))
                                 .show(ui, |ui| {
-                                    let show_reset = self.tab != Tab::Manage;
+                                    let show_reset =
+                                        !matches!(self.tab, Tab::Manage | Tab::Diagnostics);
                                     if page_header(
                                         ui,
                                         self.tab.title(),
@@ -1899,6 +2094,7 @@ impl SimpleUi for SettingsUi {
                                                 Tab::Save => self.ui_save(ui),
                                                 Tab::Hdr => self.ui_hdr(ui, ctx),
                                                 Tab::Advanced => self.ui_advanced(ui),
+                                                Tab::Diagnostics => self.ui_diagnostics(ui),
                                                 Tab::Manage => self.ui_manage(ui),
                                             }
                                             ui.add_space(4.0);
@@ -2140,33 +2336,69 @@ fn field_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
-fn capability_row(ui: &mut Ui, item: &CapabilityItem) {
+fn permission_step(ui: &mut Ui, number: &str, text: &str) {
+    ui.horizontal(|ui| {
+        ui.add_sized(
+            [20.0, 18.0],
+            egui::Label::new(RichText::new(number).size(12.5).strong().color(ACCENT)),
+        );
+        ui.add(egui::Label::new(RichText::new(text).size(12.5).color(TEXT)).wrap());
+    });
+}
+
+fn capability_row(
+    ui: &mut Ui,
+    item: &CapabilityItem,
+    row_w: f32,
+    label_w: f32,
+    badge_w: f32,
+    detail_w: f32,
+) {
+    const ROW_H: f32 = 22.0;
+    const COL_GAP: f32 = 10.0;
     let badge_color = match item.state {
         CapabilityState::Active => OK,
         CapabilityState::Fallback => WARN,
         CapabilityState::Unavailable => MUTED,
     };
-    ui.horizontal(|ui| {
-        let label_w = (LABEL_W + 30.0).min((ui.available_width() * 0.42).max(120.0));
-        ui.add_sized(
-            [label_w, 20.0],
-            egui::Label::new(RichText::new(&item.name).size(12.5).color(TEXT)).truncate(),
+
+    let (row_rect, _) = ui.allocate_exact_size(egui::vec2(row_w, ROW_H), egui::Sense::hover());
+
+    let cell = |ui: &mut Ui, x: f32, w: f32| {
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(row_rect.left() + x, row_rect.top()),
+            egui::vec2(w, ROW_H),
         );
-        egui::Frame::new()
-            .fill(badge_color.gamma_multiply(0.18))
-            .stroke(egui::Stroke::new(1.0, badge_color.gamma_multiply(0.55)))
-            .corner_radius(4)
-            .inner_margin(egui::Margin::symmetric(6, 1))
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(item.state.label())
-                        .size(11.0)
-                        .strong()
-                        .color(badge_color),
-                );
-            });
-        ui.add_space(6.0);
-        ui.add(
+        ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        )
+    };
+
+    let mut name_ui = cell(ui, 0.0, label_w);
+    name_ui
+        .add(egui::Label::new(RichText::new(&item.name).size(12.5).color(TEXT)).truncate())
+        .on_hover_text(&item.name);
+
+    let mut badge_ui = cell(ui, label_w + COL_GAP, badge_w);
+    egui::Frame::new()
+        .fill(badge_color.gamma_multiply(0.18))
+        .stroke(egui::Stroke::new(1.0, badge_color.gamma_multiply(0.55)))
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(6, 1))
+        .show(&mut badge_ui, |ui| {
+            ui.label(
+                RichText::new(item.state.label())
+                    .size(11.0)
+                    .strong()
+                    .color(badge_color),
+            );
+        });
+
+    let mut detail_ui = cell(ui, label_w + badge_w + COL_GAP * 2.0, detail_w);
+    detail_ui
+        .add(
             egui::Label::new(
                 RichText::new(&item.detail)
                     .size(11.5)
@@ -2176,7 +2408,6 @@ fn capability_row(ui: &mut Ui, item: &CapabilityItem) {
             .truncate(),
         )
         .on_hover_text(&item.detail);
-    });
 }
 
 fn hint(ui: &mut Ui, text: &str) {
@@ -2630,43 +2861,96 @@ fn tone_signature(t: &ToneMapSettings) -> [u32; 7] {
     ]
 }
 
-fn color_format_name(format: ColorFormat) -> &'static str {
+fn color_format_label(format: ColorFormat) -> &'static str {
     match format {
         ColorFormat::Rgb => "rgb",
         ColorFormat::Bgr => "bgr",
         ColorFormat::Hex => "hex",
         ColorFormat::HashHex => "#hex",
+        ColorFormat::HexUpper => "HEX",
+        ColorFormat::HashHexUpper => "#HEX",
         ColorFormat::Hsv => "hsv",
         ColorFormat::Hsl => "hsl",
     }
 }
 
-/// Parse comma-separated colour formats into the 6-slot runtime matrix.
-fn parse_color_formats(text: &str) -> Result<[Option<ColorFormat>; 6], String> {
-    let tokens: Vec<&str> = text
-        .split(',')
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-        .collect();
-    if tokens.is_empty() {
-        return Err(iris_i18n::t("Enter at least one color format (e.g. rgb,hex)").into());
-    }
-    if tokens.len() > 6 {
-        return Err(iris_i18n::tf(
-            "At most 6 formats; currently {count}",
-            &[("count", &tokens.len().to_string())],
-        ));
-    }
-    let mut out = [None; 6];
-    for (index, token) in tokens.iter().enumerate() {
-        match ColorFormat::parse(token) {
-            Some(format) => out[index] = Some(format),
-            None => {
-                return Err(iris_i18n::tf("Unrecognized `{token}`", &[("token", token)]));
-            }
+fn color_formats_valid(formats: &[Option<ColorFormat>; 8]) -> bool {
+    formats.iter().any(Option::is_some)
+}
+
+fn color_format_order(formats: &[Option<ColorFormat>; 8]) -> String {
+    formats
+        .iter()
+        .flatten()
+        .map(|format| color_format_label(*format))
+        .collect::<Vec<_>>()
+        .join(" → ")
+}
+
+fn color_format_choices(ui: &mut Ui, formats: &mut [Option<ColorFormat>; 8]) {
+    if ui.available_width() >= 520.0 {
+        egui::Grid::new("color_format_choices")
+            .num_columns(2)
+            .spacing([24.0, 6.0])
+            .show(ui, |ui| {
+                for (index, format) in ColorFormat::ALL.into_iter().enumerate() {
+                    color_format_choice(ui, formats, format);
+                    if index % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+    } else {
+        for format in ColorFormat::ALL {
+            color_format_choice(ui, formats, format);
         }
     }
-    Ok(out)
+}
+
+fn color_format_choice(ui: &mut Ui, formats: &mut [Option<ColorFormat>; 8], format: ColorFormat) {
+    const SAMPLE: [u8; 3] = [4, 133, 247];
+    let mut selected = formats.contains(&Some(format));
+    let response = ui
+        .horizontal(|ui| {
+            let response = ui.checkbox(
+                &mut selected,
+                RichText::new(color_format_label(format))
+                    .size(12.5)
+                    .color(TEXT),
+            );
+            ui.label(
+                RichText::new(format_color(format, SAMPLE[0], SAMPLE[1], SAMPLE[2]))
+                    .size(11.5)
+                    .monospace()
+                    .color(MUTED),
+            );
+            response
+        })
+        .inner;
+    if response.changed() {
+        set_color_format(formats, format, selected);
+    }
+}
+
+/// Toggle one format while keeping enabled formats compact and in cycle order.
+/// New selections append to the end so the first enabled format stays stable.
+fn set_color_format(formats: &mut [Option<ColorFormat>; 8], format: ColorFormat, enabled: bool) {
+    let present = formats.iter().flatten().any(|existing| *existing == format);
+    if present == enabled {
+        return;
+    }
+    let mut next = [None; 8];
+    let mut index = 0;
+    for existing in formats.iter().flatten().copied() {
+        if existing != format {
+            next[index] = Some(existing);
+            index += 1;
+        }
+    }
+    if enabled && index < next.len() {
+        next[index] = Some(format);
+    }
+    *formats = next;
 }
 
 #[cfg(test)]
@@ -2693,11 +2977,11 @@ mod tests {
         assert_eq!(ui.runtime.park_secs, 30);
         ui.undo_tab_reset();
         assert_eq!(ui.runtime.park_secs, 99);
-        // Invalid colour format blocks applying.
-        ui.color_formats_text = "rgb,nope".into();
-        ui.color_formats_error = parse_color_formats(&ui.color_formats_text).err();
+        // An empty colour-format selection blocks applying.
+        let valid_formats = ui.runtime.color_formats;
+        ui.runtime.color_formats = [None; 8];
         assert!(ui.validate_edits().is_err());
-        ui.sync_buffers();
+        ui.runtime.color_formats = valid_formats;
         assert!(ui.validate_edits().is_ok());
         // Duplicate global hotkeys block applying.
         ui.hotkeys.pin_clipboard = ui.hotkeys.screenshot.clone();
@@ -2714,6 +2998,10 @@ mod tests {
             modifiers: Modifier::NONE,
             key: String::new(),
         };
+        // Invalid save templates block applying too.
+        ui.runtime.save.manual_template = "shot.jpg".into();
+        assert!(ui.validate_edits().is_err());
+        ui.runtime.save = iris_config::SaveSettings::default();
         assert!(ui.validate_edits().is_ok());
         // Hotkeys reset restores global and overlay bindings together.
         ui.runtime.shot_shortcuts.select = Hotkey {
@@ -2726,8 +3014,60 @@ mod tests {
             ui.runtime.shot_shortcuts,
             RuntimeSettings::default().shot_shortcuts
         );
-        assert!(parse_color_formats("rgb, bgr, #hex, hsv, hsl").is_ok());
-        assert!(parse_color_formats("").is_err());
+    }
+
+    #[test]
+    fn color_format_selection_tracks_order_and_reset() {
+        let mut ui = SettingsUi::new(
+            RuntimeSettings::default(),
+            HotkeySettings::default(),
+            ToneMapSettings::default(),
+        );
+        set_color_format(&mut ui.runtime.color_formats, ColorFormat::Hsv, true);
+        set_color_format(&mut ui.runtime.color_formats, ColorFormat::Rgb, false);
+        assert_eq!(
+            ui.runtime.color_formats,
+            [
+                Some(ColorFormat::HashHex),
+                Some(ColorFormat::Hsv),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None
+            ]
+        );
+        assert_eq!(color_format_order(&ui.runtime.color_formats), "#hex → hsv");
+
+        let mut formats = [None; 8];
+        for format in ColorFormat::ALL {
+            set_color_format(&mut formats, format, true);
+            set_color_format(&mut formats, format, true);
+        }
+        assert_eq!(formats, ColorFormat::ALL.map(Some));
+
+        assert!(ui.is_dirty());
+        ui.tab = Tab::Capture;
+        ui.reset_current_tab();
+        assert_eq!(
+            ui.runtime.color_formats,
+            RuntimeSettings::default().color_formats
+        );
+        ui.undo_tab_reset();
+        assert_eq!(
+            ui.runtime.color_formats,
+            [
+                Some(ColorFormat::HashHex),
+                Some(ColorFormat::Hsv),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None
+            ]
+        );
     }
 
     #[test]
@@ -2774,14 +3114,59 @@ mod tests {
     }
 
     #[test]
-    fn hides_diagnostics_card_when_provider_returns_none() {
+    fn stores_system_diagnostics_from_provider() {
+        let diag = SystemDiagnostics {
+            version: "1.0.0".into(),
+            platform: "TestOS 1.0 (x86_64)".into(),
+            session: "Test".into(),
+            compositor: "Test WM".into(),
+            detection_source: "unit test".into(),
+            capabilities: Vec::new(),
+            system_action: None,
+        };
         let ui = SettingsUi::new(
             RuntimeSettings::default(),
             HotkeySettings::default(),
             ToneMapSettings::default(),
         )
-        .with_diagnostics_provider(|| None);
-        assert!(ui.desktop_diagnostics.is_none());
-        assert!(ui.diagnostics_provider.is_none());
+        .with_diagnostics_provider({
+            let diag = diag.clone();
+            move || diag.clone()
+        });
+        assert_eq!(ui.system_diagnostics, Some(diag));
+        assert!(ui.diagnostics_provider.is_some());
+    }
+
+    #[test]
+    fn records_global_hotkey_modifier_combinations() {
+        let mut ui = SettingsUi::new(
+            RuntimeSettings::default(),
+            HotkeySettings::default(),
+            ToneMapSettings::default(),
+        );
+        ui.recording = Some(RecordTarget::Global(0));
+        ui.handle_native_key_code(KeyCode::ControlLeft, true, false);
+        ui.handle_native_key_code(KeyCode::AltLeft, true, false);
+        ui.handle_native_key_code(KeyCode::KeyA, true, false);
+        let screenshot = &ui.hotkeys.screenshot;
+        assert_eq!(screenshot.key, "A");
+        assert!(screenshot.modifiers.control);
+        assert!(screenshot.modifiers.alt);
+        let expected = if cfg!(target_os = "macos") {
+            "Ctrl+Option+A"
+        } else {
+            "Ctrl+Alt+A"
+        };
+        assert_eq!(screenshot.label(), expected);
+
+        ui.handle_native_key_code(KeyCode::AltLeft, false, false);
+        ui.handle_native_key_code(KeyCode::ControlLeft, false, false);
+        ui.hotkeys.restore_pin = Hotkey {
+            modifiers: Modifier::NONE,
+            key: String::new(),
+        };
+        ui.recording = Some(RecordTarget::Global(2));
+        ui.handle_native_key_code(KeyCode::BracketLeft, true, false);
+        assert!(!ui.hotkeys.restore_pin.is_bound());
     }
 }

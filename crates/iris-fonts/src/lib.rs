@@ -65,6 +65,21 @@ const CJK_CANDIDATES: &[CjkCandidate] = &[
         y_offset_factor: 0.0,
     },
     CjkCandidate {
+        name: "google-noto-cjk-vf",
+        path: "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+        y_offset_factor: 0.0,
+    },
+    CjkCandidate {
+        name: "google-noto-cjk-vf-other",
+        path: "/usr/share/fonts/google-noto-cjk/NotoSansCJK-VF.ttc",
+        y_offset_factor: 0.0,
+    },
+    CjkCandidate {
+        name: "google-droid-fallback",
+        path: "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",
+        y_offset_factor: 0.0,
+    },
+    CjkCandidate {
         name: "noto-cjk-truetype",
         path: "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         y_offset_factor: 0.0,
@@ -310,6 +325,31 @@ mod tests {
             }
         });
         assert!(missing.is_empty(), "icon subset is missing: {missing:?}");
+    }
+
+    #[test]
+    fn cjk_font_covers_chinese_when_available() {
+        #[cfg(target_os = "linux")]
+        let available = CJK_CANDIDATES
+            .iter()
+            .any(|c| std::path::Path::new(c.path).is_file())
+            || discover_linux_cjk_font().is_some();
+        #[cfg(not(target_os = "linux"))]
+        let available = CJK_CANDIDATES
+            .iter()
+            .any(|c| std::path::Path::new(c.path).is_file());
+        if !available {
+            return;
+        }
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
+        let font = egui::FontId::proportional(14.0);
+        ctx.fonts_mut(|fonts| {
+            assert!(fonts.has_glyph(&font, '中'), "CJK font lacks 中");
+            assert!(fonts.has_glyph(&font, '文'), "CJK font lacks 文");
+        });
     }
 
     #[test]

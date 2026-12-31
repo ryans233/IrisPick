@@ -57,6 +57,7 @@ pub struct UiState {
     pub last_geometry: Tool,
     pub last_arrow: Tool,
     pub last_pencil: Tool,
+    pub last_privacy: Tool,
     pub color_index: usize,
     pub custom_color: [u8; 3],
     pub custom_active: bool,
@@ -128,6 +129,7 @@ impl UiState {
             last_geometry: Tool::Rect,
             last_arrow: Tool::Arrow,
             last_pencil: Tool::Pen,
+            last_privacy: Tool::Mosaic,
             color_index: defaults.color_index,
             custom_color: defaults.custom_color,
             custom_active: defaults.custom_active,
@@ -293,6 +295,7 @@ impl UiState {
             ToolGroup::Geometry => self.last_geometry = tool,
             ToolGroup::Arrow => self.last_arrow = tool,
             ToolGroup::Pencil => self.last_pencil = tool,
+            ToolGroup::Privacy => self.last_privacy = tool,
             _ => {}
         }
     }

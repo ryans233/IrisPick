@@ -5,7 +5,29 @@
 #[cfg(feature = "wgpu")]
 use iris_core::frame::SharedTexture;
 
-/// Import a platform shared texture as a wgpu texture.
+/// A producer can supply compatible CPU pixels when GPU import fails.
+/// This lets the renderer upload them without starting another capture session.
+#[cfg(feature = "wgpu")]
+pub enum ImportedFrame {
+    Texture(wgpu::Texture),
+    CpuFallback {
+        bytes: std::sync::Arc<[u8]>,
+        reason: String,
+    },
+}
+
+#[cfg(feature = "wgpu")]
+impl ImportedFrame {
+    /// Require a genuine GPU import in the zero-copy probe.
+    pub fn into_texture(self) -> Result<wgpu::Texture, String> {
+        match self {
+            Self::Texture(texture) => Ok(texture),
+            Self::CpuFallback { reason, .. } => Err(reason),
+        }
+    }
+}
+
+/// Import a platform shared texture using the renderer's device and queue.
 ///
 /// Takes ownership of `shared`; the platform handle is invalidated after this
 /// call whether the import succeeded or not.
@@ -18,8 +40,9 @@ pub trait SharedTextureImporter: Send + Sync {
     fn import(
         &self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         shared: SharedTexture,
         width: u32,
         height: u32,
-    ) -> Result<wgpu::Texture, String>;
+    ) -> Result<ImportedFrame, String>;
 }

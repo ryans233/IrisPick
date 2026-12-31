@@ -350,6 +350,7 @@ fn date_time(secs: i64) -> (i32, u32, u32, i64, i64, i64) {
 /// Longest-first: `yyyyUtc` must win over `yyyy`.
 const TIME_TOKENS: &[(&str, bool)] = &[
     ("yyyyUtc", true),
+    ("YYYYUtc", true),
     ("yyUtc", true),
     ("MMUtc", true),
     ("ddUtc", true),
@@ -384,7 +385,7 @@ fn format_time(pattern: &str, ctx: &SaveContext) -> Result<String, String> {
         if let Some(&(token, is_utc)) = matched {
             let (year, month, day, hour, minute, second) = if is_utc { utc } else { local };
             let value = match token {
-                "yyyy" | "yyyyUtc" | "YYYY" => format!("{year:04}"),
+                "yyyy" | "yyyyUtc" | "YYYY" | "YYYYUtc" => format!("{year:04}"),
                 "yy" | "yyUtc" => format!("{:02}", year.rem_euclid(100)),
                 "MM" | "MMUtc" => format!("{month:02}"),
                 "dd" | "ddUtc" => format!("{day:02}"),
@@ -467,7 +468,7 @@ fn expand_variable(spec: &str, ctx: &SaveContext) -> Result<String, String> {
             if cfg!(target_os = "macos") {
                 "mac"
             } else {
-                "windows"
+                std::env::consts::OS
             }
             .into(),
             false,
@@ -768,6 +769,7 @@ mod tests {
         let utc = expand("$yyyyUtc-MMUtc-ddUtc_HHUtc-mmUtc-ssUtc$", &ctx()).unwrap();
         assert_eq!(utc, "2025-11-16_12-37-05");
         assert_eq!(expand("$yyyyUtc$", &ctx()).unwrap(), "2025");
+        assert_eq!(expand("$YYYYUtc$", &ctx()).unwrap(), "2025");
         assert_eq!(expand("$yyUtc$", &ctx()).unwrap(), "25");
         assert!(expand("$bogus$", &ctx()).is_err());
         assert!(expand("$yyyy", &ctx()).is_err());
@@ -780,14 +782,12 @@ mod tests {
         assert_eq!(expand("%process!%", &ctx()).unwrap(), "Editor");
         assert_eq!(expand("%process!#3%", &ctx()).unwrap(), "Edi");
         assert_eq!(expand("%width%x%height%", &ctx()).unwrap(), "1600x900");
-        assert_eq!(
-            expand("%os%", &ctx()).unwrap(),
-            if cfg!(target_os = "macos") {
-                "mac"
-            } else {
-                "windows"
-            }
-        );
+        #[cfg(target_os = "linux")]
+        assert_eq!(expand("%os%", &ctx()).unwrap(), "linux");
+        #[cfg(target_os = "macos")]
+        assert_eq!(expand("%os%", &ctx()).unwrap(), "mac");
+        #[cfg(windows)]
+        assert_eq!(expand("%os%", &ctx()).unwrap(), "windows");
         assert_eq!(expand("%timestampS%", &ctx()).unwrap(), "1763296625");
         assert_eq!(expand("%timestampMS%", &ctx()).unwrap(), "1763296625000");
         assert!(expand("%missing%", &ctx()).is_err());

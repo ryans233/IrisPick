@@ -15,7 +15,7 @@
 //! `IRISPICK_WGPU_KEEP_GPU`. Renderer selection itself is parsed by the app.
 use iris_core::ColorFormat;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::language::LanguageSetting;
 use super::save::SaveSettings;
@@ -55,6 +55,13 @@ pub struct RuntimeSettings {
     /// Windows-only element detection: also refine with UIA on top of MSAA.
     /// Off by default; coarse UIA nodes can shadow finer MSAA hits.
     pub win_uia: bool,
+    /// Linux-only window and accessibility element detection. Enabled by
+    /// default; on GNOME it requires the IrisPick shell extension.
+    pub linux_elements: bool,
+    /// Linux-only AT-SPI control-level refinement. Off by default: element
+    /// detection defaults to top-level window rectangles; enable this to
+    /// refine them with AT-SPI controls (or toggle per capture with Shift+Tab).
+    pub linux_atspi: bool,
     /// Default opacity of a new pin window (0.1–1.0).
     pub pin_opacity: f32,
     /// Opacity applied while mouse passthrough is enabled.
@@ -81,7 +88,7 @@ pub struct RuntimeSettings {
     pub magnifier_guide_color: [u8; 3],
     /// Smooth the magnified pixels instead of nearest-neighbour.
     pub magnifier_smooth: bool,
-    /// Show pointer coordinates in the magnifier readout.
+    /// Show operation hints (picker shortcuts) in the magnifier card.
     pub magnifier_hints: bool,
     /// Show the bottom-left shortcut hint card on each screenshot.
     pub show_shortcut_hints: bool,
@@ -93,8 +100,13 @@ pub struct RuntimeSettings {
     /// settings apply callback writes this to the OS startup integration; the
     /// stored value only remembers the user's choice.
     pub launch_at_login: bool,
+    /// Check GitHub releases shortly after startup and notify when a newer
+    /// version is available. On by default; the About window can check on
+    /// demand regardless of this setting.
+    pub check_updates_on_startup: bool,
     /// Enabled colour formats, in `Shift` cycle order (`None` = disabled).
-    pub color_formats: [Option<ColorFormat>; 6],
+    #[serde(deserialize_with = "deserialize_color_formats")]
+    pub color_formats: [Option<ColorFormat>; 8],
     /// Save policy: manual/quick/auto save, templates and post-save actions.
     /// The settings page mutates this and passes the updated `RuntimeSettings`
     /// back to the overlay and pin windows.
@@ -112,6 +124,8 @@ impl Default for RuntimeSettings {
             language: LanguageSetting::System,
             zero_copy: true,
             win_uia: false,
+            linux_elements: true,
+            linux_atspi: false,
             wgpu_keep_gpu: true,
             d3d11_keep_gpu: true,
             pin_opacity: 1.0,
@@ -131,9 +145,12 @@ impl Default for RuntimeSettings {
             show_shortcut_hints: true,
             shortcut_hints_close_asked: false,
             launch_at_login: false,
+            check_updates_on_startup: true,
             color_formats: [
                 Some(ColorFormat::Rgb),
                 Some(ColorFormat::HashHex),
+                None,
+                None,
                 None,
                 None,
                 None,
@@ -197,6 +214,8 @@ impl RuntimeSettings {
             "IRISPICK_D3D11_KEEP_GPU" => self.d3d11_keep_gpu = truthy(value),
             "IRISPICK_ZERO_COPY" => self.zero_copy = truthy(value),
             "IRISPICK_WIN_UIA" => self.win_uia = truthy(value),
+            "IRISPICK_LINUX_ELEMENTS" => self.linux_elements = truthy(value),
+            "IRISPICK_LINUX_ATSPI" => self.linux_atspi = truthy(value),
             "IRISPICK_PIN_OPACITY" => {
                 if let Ok(value) = value.trim().parse::<f32>()
                     && (0.1..=1.0).contains(&value)
@@ -237,8 +256,11 @@ impl RuntimeSettings {
             "IRISPICK_MAGNIFIER_HINTS" => self.magnifier_hints = truthy(value),
             "IRISPICK_SHOW_SHORTCUT_HINTS" => self.show_shortcut_hints = truthy(value),
             "IRISPICK_LAUNCH_AT_LOGIN" => self.launch_at_login = truthy(value),
+            "IRISPICK_CHECK_UPDATES_ON_STARTUP" => {
+                self.check_updates_on_startup = truthy(value);
+            }
             "IRISPICK_COLOR_FORMATS" => {
-                let mut next = [None; 6];
+                let mut next = [None; 8];
                 for (slot, name) in next.iter_mut().zip(value.split(',')) {
                     *slot = ColorFormat::parse(name);
                 }
@@ -249,6 +271,24 @@ impl RuntimeSettings {
             _ => {}
         }
     }
+}
+
+/// Accept both the legacy six-slot array and the current eight-slot array so
+/// older `settings.json` files keep their color-format order.
+fn deserialize_color_formats<'de, D>(deserializer: D) -> Result<[Option<ColorFormat>; 8], D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let values = Vec::<Option<ColorFormat>>::deserialize(deserializer)?;
+    if values.len() > 8 {
+        return Err(<D::Error as serde::de::Error>::invalid_length(
+            values.len(),
+            &"at most 8 color formats",
+        ));
+    }
+    let mut formats = [None; 8];
+    formats[..values.len()].copy_from_slice(&values);
+    Ok(formats)
 }
 
 fn parse_hex_color(value: &str) -> Option<[u8; 3]> {
@@ -282,7 +322,9 @@ mod tests {
         assert!(s.d3d11_keep_gpu);
         assert!(s.zero_copy);
         assert!(!s.win_uia);
+        assert!(s.linux_elements);
         assert!(!s.launch_at_login);
+        assert!(s.check_updates_on_startup);
         assert_eq!(s.language, LanguageSetting::System);
     }
 
@@ -376,6 +418,21 @@ mod tests {
     }
 
     #[test]
+    fn linux_element_detection_defaults_on_and_parses_env() {
+        let mut s = RuntimeSettings::default();
+        assert!(s.linux_elements);
+        assert!(!s.linux_atspi);
+        s.apply("IRISPICK_LINUX_ELEMENTS", "0");
+        assert!(!s.linux_elements);
+        s.apply("IRISPICK_LINUX_ELEMENTS", "1");
+        assert!(s.linux_elements);
+        s.apply("IRISPICK_LINUX_ATSPI", "1");
+        assert!(s.linux_atspi);
+        s.apply("IRISPICK_LINUX_ATSPI", "0");
+        assert!(!s.linux_atspi);
+    }
+
+    #[test]
     fn launch_at_login_defaults_off_and_parses_env() {
         let mut s = RuntimeSettings::default();
         assert!(!s.launch_at_login);
@@ -383,6 +440,16 @@ mod tests {
         assert!(s.launch_at_login);
         s.apply("IRISPICK_LAUNCH_AT_LOGIN", "off");
         assert!(!s.launch_at_login);
+    }
+
+    #[test]
+    fn update_check_setting_defaults_on_and_parses_env() {
+        let mut s = RuntimeSettings::default();
+        assert!(s.check_updates_on_startup);
+        s.apply("IRISPICK_CHECK_UPDATES_ON_STARTUP", "0");
+        assert!(!s.check_updates_on_startup);
+        s.apply("IRISPICK_CHECK_UPDATES_ON_STARTUP", "1");
+        assert!(s.check_updates_on_startup);
     }
 }
 
@@ -398,6 +465,8 @@ fn magnifier_settings_parse_and_clamp() {
             None,
             None,
             None,
+            None,
+            None,
             None
         ]
     );
@@ -406,13 +475,26 @@ fn magnifier_settings_parse_and_clamp() {
     s.apply("IRISPICK_MAGNIFIER_ZOOM", "4");
     s.apply("IRISPICK_MAGNIFIER_GRID", "0");
     s.apply("IRISPICK_MAGNIFIER_GUIDE_COLOR", "#04FF80");
-    s.apply("IRISPICK_COLOR_FORMATS", "HEX, hsv, rgb");
+    s.apply(
+        "IRISPICK_COLOR_FORMATS",
+        "hex, #hex, HEX, #HEX, hsv, rgb, bgr, hsl",
+    );
     assert_eq!(s.magnifier_zoom, 4);
     assert!(!s.magnifier_grid);
     assert_eq!(s.magnifier_guide_color, [0x04, 0xFF, 0x80]);
-    assert_eq!(s.color_formats[0], Some(ColorFormat::Hex));
-    assert_eq!(s.color_formats[1], Some(ColorFormat::Hsv));
-    assert_eq!(s.color_formats[2], Some(ColorFormat::Rgb));
+    assert_eq!(
+        s.color_formats,
+        [
+            Some(ColorFormat::Hex),
+            Some(ColorFormat::HashHex),
+            Some(ColorFormat::HexUpper),
+            Some(ColorFormat::HashHexUpper),
+            Some(ColorFormat::Hsv),
+            Some(ColorFormat::Rgb),
+            Some(ColorFormat::Bgr),
+            Some(ColorFormat::Hsl)
+        ]
+    );
 
     s.apply("IRISPICK_MAGNIFIER_ZOOM", "bad");
     s.apply("IRISPICK_MAGNIFIER_GUIDE_COLOR", "nope");
@@ -420,4 +502,44 @@ fn magnifier_settings_parse_and_clamp() {
     assert_eq!(s.magnifier_zoom, 4);
     assert_eq!(s.magnifier_guide_color, [0x04, 0xFF, 0x80]);
     assert_eq!(s.color_formats[0], Some(ColorFormat::Hex));
+}
+
+#[test]
+fn deserializes_legacy_six_slot_and_uppercase_hex_formats() {
+    let legacy: RuntimeSettings =
+        serde_json::from_str(r##"{"color_formats":["rgb","#hex",null,null,null,null]}"##).unwrap();
+    assert_eq!(
+        legacy.color_formats,
+        [
+            Some(ColorFormat::Rgb),
+            Some(ColorFormat::HashHex),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None
+        ]
+    );
+
+    let current: RuntimeSettings = serde_json::from_str(
+        r##"{"color_formats":["HEX","#HEX","hex","#hex","rgb","bgr","hsv","hsl"]}"##,
+    )
+    .unwrap();
+    assert_eq!(
+        current.color_formats,
+        [
+            Some(ColorFormat::HexUpper),
+            Some(ColorFormat::HashHexUpper),
+            Some(ColorFormat::Hex),
+            Some(ColorFormat::HashHex),
+            Some(ColorFormat::Rgb),
+            Some(ColorFormat::Bgr),
+            Some(ColorFormat::Hsv),
+            Some(ColorFormat::Hsl)
+        ]
+    );
+    let json = serde_json::to_string(&current).unwrap();
+    let decoded: RuntimeSettings = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded.color_formats, current.color_formats);
 }

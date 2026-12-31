@@ -88,8 +88,53 @@ jobs:
           path: IrisPick-${{ github.ref_name }}-macos-*.dmg
           if-no-files-found: error
 
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/ci-linux-deps.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Linux release with wgpu and pinned OCR models
+        run: |
+          cargo build --locked --release -p irispick
+          python3 scripts/fetch-ocr-models.py
+          cargo test --locked -p iris-ocr --test service -- --ignored --nocapture
+      - name: Verify packages, offline OCR, Wayland and X11
+        run: |
+          scripts/package-linux.sh "$GITHUB_REF_NAME"
+          scripts/test-linux-packages.sh "$GITHUB_REF_NAME" "${{ matrix.arch }}"
+      - name: Install and remove native Linux packages in clean containers
+        run: scripts/test-linux-install.sh "$GITHUB_REF_NAME" "${{ matrix.arch }}"
+      - name: Upload Linux tarball
+        uses: actions/upload-artifact@v7
+        with:
+          name: IrisPick-${{ github.ref_name }}-linux-${{ matrix.arch }}-tar-gz
+          path: target/linux-dist/IrisPick-*-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+      - name: Upload Linux deb package
+        uses: actions/upload-artifact@v7
+        with:
+          name: IrisPick-${{ github.ref_name }}-linux-${{ matrix.arch }}-deb
+          path: target/linux-dist/IrisPick-*-linux-${{ matrix.arch }}.deb
+          if-no-files-found: error
+      - name: Upload Linux rpm package
+        uses: actions/upload-artifact@v7
+        with:
+          name: IrisPick-${{ github.ref_name }}-linux-${{ matrix.arch }}-rpm
+          path: target/linux-dist/IrisPick-*-linux-${{ matrix.arch }}.rpm
+          if-no-files-found: error
+
   publish:
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8

@@ -3,6 +3,8 @@
 //! GPU canvas, egui presentation and the about window live in the renderer
 //! crates; this crate only owns the screenshot overlay.
 
+mod save_dialog;
+
 pub mod overlay;
 pub mod pin;
 pub mod recognition;

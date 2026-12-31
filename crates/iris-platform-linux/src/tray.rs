@@ -38,7 +38,6 @@ type ItemProps = (i32, HashMap<String, OwnedValue>);
 /// Commands sent from `PlatformService` to the D-Bus tray task.
 pub(crate) enum TrayCommand {
     RefreshLanguage,
-    Shutdown,
 }
 
 /// Convert the embedded monochrome template PNG into a network-byte-order
@@ -444,7 +443,12 @@ pub(crate) async fn run_tray(
     hotkeys: HotkeySettings,
     cmd_rx: async_channel::Receiver<TrayCommand>,
 ) {
-    let service_name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
+    let pid = if crate::sandbox::flatpak_app_id().is_some() {
+        2
+    } else {
+        std::process::id()
+    };
+    let service_name = format!("org.kde.StatusNotifierItem-{pid}-1");
     let revision = Arc::new(AtomicU32::new(1));
     let item = StatusNotifierItem {
         callback: callback.clone(),
@@ -474,13 +478,13 @@ pub(crate) async fn run_tray(
         }
     };
 
-    register_with_watcher(&conn, &service_name).await;
-
+    // Watch before the first registration so an arriving host cannot be missed.
     let dbus_proxy = zbus::fdo::DBusProxy::new(&conn).await.ok();
     let mut name_changes = match dbus_proxy.as_ref() {
         Some(proxy) => proxy.receive_name_owner_changed().await.ok(),
         None => None,
     };
+    register_with_watcher(&conn, &service_name).await;
 
     loop {
         enum Next {
@@ -521,7 +525,7 @@ pub(crate) async fn run_tray(
                 // Keep unused helper reference clear.
                 let _ = (HotkeyAction::Screenshot, &hotkeys);
             }
-            Next::Cmd(Some(TrayCommand::Shutdown)) | Next::Cmd(None) => break,
+            Next::Cmd(None) => break,
         }
     }
     drop(conn);

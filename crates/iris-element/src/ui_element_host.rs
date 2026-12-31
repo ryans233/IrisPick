@@ -34,6 +34,9 @@ pub trait DetectorEngine: 'static {
     ) -> Option<UiElement>;
     /// Drop backend-owned caches without rebuilding the snapshot.
     fn reset_cache(&mut self) {}
+    /// Drop platform control/accessibility refinement resources while keeping
+    /// the window snapshot. Default is a no-op.
+    fn release_controls(&mut self) {}
 }
 
 struct Pending {
@@ -49,6 +52,7 @@ struct State {
     rebuild_gen: u64,
     done_gen: u64,
     clear_cache: bool,
+    release_controls: bool,
     stop: bool,
 }
 
@@ -88,6 +92,7 @@ impl<E: DetectorEngine> DetectorHost<E> {
                 rebuild_gen: 0,
                 done_gen: 0,
                 clear_cache: false,
+                release_controls: false,
                 stop: false,
             }),
             wake: Condvar::new(),
@@ -117,6 +122,7 @@ impl<E: DetectorEngine> UiElementDetector for DetectorHost<E> {
         let mut state = self.inner.state.lock().unwrap();
         state.config = config;
         state.rebuild_gen += 1;
+        state.release_controls = false;
         drop(state);
         // The worker rebuilds before draining queued requests. Never block the
         // UI thread here: cross-process accessibility calls can be slow.
@@ -144,6 +150,16 @@ impl<E: DetectorEngine> UiElementDetector for DetectorHost<E> {
 
     fn reset_cache(&self) {
         self.inner.state.lock().unwrap().clear_cache = true;
+        self.inner.wake.notify_all();
+    }
+
+    fn release_controls(&self) {
+        let mut state = self.inner.state.lock().unwrap();
+        // Make queued requests window-only so an in-flight hit cannot reopen
+        // the accessibility connection after the release is handled.
+        state.config.only_window = true;
+        state.release_controls = true;
+        drop(state);
         self.inner.wake.notify_all();
     }
 }
@@ -193,6 +209,16 @@ fn worker<E: DetectorEngine, F: FnOnce() -> E>(inner: Arc<Inner>, factory: F) {
             engine.reset_cache();
             state.clear_cache = false;
         }
+        if state.release_controls {
+            state.release_controls = false;
+            drop(state);
+            engine.release_controls();
+            state = inner.state.lock().unwrap();
+            if state.stop {
+                break;
+            }
+            continue;
+        }
         if state.pending.is_empty() {
             let (next, _) = inner
                 .wake
@@ -222,4 +248,103 @@ fn worker<E: DetectorEngine, F: FnOnce() -> E>(inner: Arc<Inner>, factory: F) {
         }
     }
     engine.shutdown_thread();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui_element::{PointI, UiElementDetector};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    struct RecordingEngine {
+        events: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl DetectorEngine for RecordingEngine {
+        fn rebuild(&mut self, config: &DetectorConfig, _policy: &DetectionPolicy) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("rebuild:{}", config.only_window));
+        }
+
+        fn detect(
+            &mut self,
+            _query: ElementQuery,
+            _cache: &mut PointCache,
+            config: &DetectorConfig,
+            _policy: &DetectionPolicy,
+        ) -> Option<UiElement> {
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("detect:{}", config.only_window));
+            None
+        }
+
+        fn release_controls(&mut self) {
+            self.events.lock().unwrap().push("release".into());
+        }
+    }
+
+    fn wait_for_results(host: &DetectorHost<RecordingEngine>) -> Vec<ElementDetection> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let results = host.take_results();
+            if !results.is_empty() {
+                return results;
+            }
+            assert!(Instant::now() < deadline, "detector result timeout");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn release_controls_makes_queued_requests_window_only_until_reconfigured() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let host = DetectorHost::new(RecordingEngine {
+            events: Arc::clone(&events),
+        });
+        let point = PointI { x: 10, y: 20 };
+        host.configure(DetectorConfig {
+            only_window: false,
+            ..DetectorConfig::default()
+        });
+        host.request(ElementQuery::Hit(point));
+        wait_for_results(&host);
+        assert_eq!(
+            events.lock().unwrap().as_slice(),
+            ["rebuild:false", "detect:false"]
+        );
+
+        events.lock().unwrap().clear();
+        host.release_controls();
+        host.request(ElementQuery::Hit(point));
+        wait_for_results(&host);
+        {
+            let log = events.lock().unwrap();
+            let release = log
+                .iter()
+                .position(|event| event == "release")
+                .expect("release event");
+            let detect = log
+                .iter()
+                .position(|event| event == "detect:true")
+                .expect("window-only detect");
+            assert!(release < detect, "unexpected event order: {log:?}");
+        }
+
+        events.lock().unwrap().clear();
+        host.configure(DetectorConfig {
+            only_window: false,
+            ..DetectorConfig::default()
+        });
+        host.request(ElementQuery::Hit(point));
+        wait_for_results(&host);
+        let log = events.lock().unwrap();
+        assert!(log.contains(&"rebuild:false".to_string()));
+        assert!(log.contains(&"detect:false".to_string()));
+        assert!(!log.contains(&"detect:true".to_string()));
+    }
 }

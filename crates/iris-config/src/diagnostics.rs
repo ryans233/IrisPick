@@ -1,7 +1,7 @@
-//! Platform-neutral desktop environment / window manager diagnostic report.
+//! Platform-neutral system diagnostic report.
 //!
-//! Pure data structures shared by platform backends, the settings UI debug
-//! card, and CLI probes (`--wm-probe`).
+//! Pure data structures shared by platform backends, the Settings diagnostics
+//! page, and CLI probes (`--diagnostics-probe`).
 
 use serde::{Deserialize, Serialize};
 
@@ -34,7 +34,7 @@ impl CapabilityState {
     }
 }
 
-/// One capability row shown in Settings and `--wm-probe`.
+/// One capability row shown in Settings and `--diagnostics-probe`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityItem {
     pub name: String,
@@ -42,21 +42,45 @@ pub struct CapabilityItem {
     pub detail: String,
 }
 
-/// Snapshot of the detected desktop session, compositor/WM, and active
-/// enhancement paths.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DesktopDiagnostics {
-    pub session_protocol: String,
-    pub compositor: String,
-    pub detection_source: String,
-    pub capabilities: Vec<CapabilityItem>,
+/// An OS action the Diagnostics page can trigger directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SystemAction {
+    /// Ask macOS (26 and earlier) for Accessibility access and open the
+    /// Privacy & Security → Accessibility pane.
+    RequestAccessibility,
+    /// Open macOS 27.3+ System & App Protection Override and prompt for the
+    /// legacy rule; the user must add IrisPick with + and choose Override
+    /// System Protections.
+    GrantSystemAppProtectionOverride,
 }
 
-impl DesktopDiagnostics {
-    /// Format a plain-text report suitable for `--wm-probe` and clipboard copy.
+/// Snapshot of the detected platform, session, compositor/desktop and active
+/// capability paths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemDiagnostics {
+    /// IrisPick application version, e.g. "1.0.0".
+    pub version: String,
+    /// Operating system / platform summary, e.g. "macOS 26.4 (aarch64)".
+    pub platform: String,
+    /// Session / windowing protocol, e.g. "Wayland", "Aqua", "Win32 desktop".
+    pub session: String,
+    /// Desktop environment / compositor / window manager summary.
+    pub compositor: String,
+    /// How the values above were detected.
+    pub detection_source: String,
+    pub capabilities: Vec<CapabilityItem>,
+    /// Optional remediation action rendered as a button on the Diagnostics page.
+    pub system_action: Option<SystemAction>,
+}
+
+impl SystemDiagnostics {
+    /// Format a plain-text report suitable for `--diagnostics-probe` and
+    /// clipboard copy.
     pub fn format_report(&self) -> String {
-        let mut lines = Vec::with_capacity(self.capabilities.len() + 3);
-        lines.push(format!("session_protocol: {}", self.session_protocol));
+        let mut lines = Vec::with_capacity(self.capabilities.len() + 5);
+        lines.push(format!("version: {}", self.version));
+        lines.push(format!("platform: {}", self.platform));
+        lines.push(format!("session: {}", self.session));
         lines.push(format!("compositor: {}", self.compositor));
         lines.push(format!("detection_source: {}", self.detection_source));
         for item in &self.capabilities {
@@ -76,11 +100,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn formats_desktop_diagnostics_report() {
-        let diag = DesktopDiagnostics {
-            session_protocol: "Wayland".into(),
+    fn formats_system_diagnostics_report() {
+        let diag = SystemDiagnostics {
+            version: "1.2.3".into(),
+            platform: "TestOS 1.0 (x86_64)".into(),
+            session: "Wayland".into(),
             compositor: "Niri".into(),
             detection_source: "$NIRI_SOCKET".into(),
+            system_action: None,
             capabilities: vec![
                 CapabilityItem {
                     name: "Screen capture".into(),
@@ -95,7 +122,9 @@ mod tests {
             ],
         };
         let report = diag.format_report();
-        assert!(report.contains("session_protocol: Wayland"));
+        assert!(report.contains("version: 1.2.3"));
+        assert!(report.contains("platform: TestOS 1.0 (x86_64)"));
+        assert!(report.contains("session: Wayland"));
         assert!(report.contains("compositor: Niri"));
         assert!(report.contains("detection_source: $NIRI_SOCKET"));
         assert!(report.contains("[active] Screen capture: ext-image-copy-capture-v1"));

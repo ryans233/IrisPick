@@ -17,28 +17,6 @@ pub fn hwnd(window: &Window) -> Option<isize> {
     }
 }
 
-fn pin_menu_label(action: PinMenuAction) -> &'static str {
-    match action {
-        PinMenuAction::CopyImage => iris_i18n::t("Copy image"),
-        PinMenuAction::SaveImage => iris_i18n::t("Save image"),
-        PinMenuAction::CopyOriginal => iris_i18n::t("Copy original image"),
-        PinMenuAction::SaveOriginal => iris_i18n::t("Save original image as"),
-        PinMenuAction::Thumbnail => iris_i18n::t("Thumbnail mode"),
-        PinMenuAction::Brighten => iris_i18n::t("Brightness +10%"),
-        PinMenuAction::Darken => iris_i18n::t("Brightness -10%"),
-        PinMenuAction::RestoreImage => iris_i18n::t("Restore original image"),
-        PinMenuAction::ResetZoom => iris_i18n::t("Reset zoom to 100%"),
-        PinMenuAction::CopyText => iris_i18n::t("Copy all text"),
-        PinMenuAction::PlainText => iris_i18n::t("Ignore formatting"),
-        PinMenuAction::Topmost => iris_i18n::t("Pin on top"),
-        PinMenuAction::Lock => iris_i18n::t("Lock"),
-        PinMenuAction::Passthrough => iris_i18n::t("Mouse passthrough"),
-        PinMenuAction::OpacityDown => iris_i18n::t("Opacity -5%"),
-        PinMenuAction::OpacityUp => iris_i18n::t("Opacity +5%"),
-        PinMenuAction::Close => iris_i18n::t("Close"),
-    }
-}
-
 /// `TPM_RETURNCMD` returns the picked id directly; winit owns the window's
 /// wndproc, so we cannot rely on `WM_COMMAND` delivery here.
 fn native_pin_menu(
@@ -64,7 +42,8 @@ fn native_pin_menu(
             return PinMenuResult::Unsupported;
         };
         for (index, action) in items.iter().enumerate() {
-            let label: Vec<u16> = pin_menu_label(*action)
+            let label: Vec<u16> = action
+                .label()
                 .encode_utf16()
                 .chain(std::iter::once(0))
                 .collect();

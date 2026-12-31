@@ -11,6 +11,7 @@ impl OverlaySession {
         event_loop: &ActiveEventLoop,
         event: &WindowEvent,
     ) -> OverlayAction {
+        self.picker.always_show = self.selection.is_none();
         self.renderer.on_event(&self.window, event);
         self.poll_element_results();
         self.poll_recognition();
@@ -352,6 +353,7 @@ impl OverlaySession {
         modified: bool,
     ) -> Option<ShotShortcutId> {
         let picker_active = self.picker.active(self.modifiers.alt_key());
+        let hdr = self.frame_is_hdr();
         let physical_name = physical_key_canonical(physical);
         self.shortcuts
             .entries()
@@ -360,7 +362,7 @@ impl OverlaySession {
                 if !binding.is_bound() || binding.modifiers.is_none() == modified {
                     return None;
                 }
-                if id.requires_picker() && !picker_active {
+                if !frame_allows_shortcut(id, hdr) || (id.requires_picker() && !picker_active) {
                     return None;
                 }
                 hotkey_matches_resolved(
@@ -583,7 +585,7 @@ impl OverlaySession {
             self.ocr_menu_rect = None;
             self.element_preview = None;
             self.element_result = None;
-            if self.platform.element_detector.is_some() {
+            if self.element_detection_available() {
                 self.element_mode = true;
                 self.element_configured = false;
                 self.configure_detector();
@@ -1029,6 +1031,7 @@ impl OverlaySession {
                 self.element_preview
             };
             if self.selection.is_some() {
+                self.release_control_detection();
                 self.element_mode = false;
                 self.element_preview = None;
                 self.element_result = None;
@@ -1192,7 +1195,7 @@ impl OverlaySession {
             self.ocr_menu_rect = None;
             self.element_preview = None;
             self.element_result = None;
-            if self.platform.element_detector.is_some() {
+            if self.element_detection_available() {
                 self.element_mode = true;
                 self.element_configured = false;
                 self.configure_detector();
@@ -1384,14 +1387,20 @@ impl OverlaySession {
         self.window.request_redraw();
     }
 
+    pub(super) fn element_detection_available(&self) -> bool {
+        self.element_prefs.enabled && self.platform.element_detector.is_some()
+    }
+
     /// Element detection toggle; `only_window` switches to window-only.
     fn toggle_element_mode(&mut self, only_window: bool) {
-        if self.platform.element_detector.is_none() {
+        if !self.element_detection_available() {
             return;
         }
         if only_window {
             self.element_only_window = !self.element_only_window;
             self.element_configured = false;
+            self.element_preview = None;
+            self.element_result = None;
             if self.element_mode {
                 self.configure_detector();
                 self.request_element(ElementQuery::Hit(self.screen_point()));
@@ -1405,6 +1414,7 @@ impl OverlaySession {
             self.configure_detector();
             self.request_element(ElementQuery::Hit(self.screen_point()));
         } else {
+            self.release_control_detection();
             self.element_preview = None;
             if let Some(detector) = self.platform.element_detector.as_deref() {
                 detector.reset_cache();
@@ -1418,7 +1428,7 @@ impl OverlaySession {
     }
 
     pub(super) fn configure_detector(&mut self) {
-        if self.element_configured || self.platform.element_detector.is_none() {
+        if self.element_configured || !self.element_detection_available() {
             return;
         }
         let Some(detector) = self.platform.element_detector.clone() else {
@@ -1432,10 +1442,31 @@ impl OverlaySession {
             .collect();
         detector.configure(DetectorConfig {
             only_window: self.element_only_window,
-            win_uia: self.win_uia,
+            enabled: self.element_prefs.enabled,
+            refine: self.element_prefs.refine,
             excluded,
         });
         self.element_configured = true;
+    }
+
+    pub(super) fn request_initial_control(&mut self) {
+        // A hotkey capture can start without any CursorMoved event.
+        if self.active
+            && self.element_prefs.prefetch_initial_hit
+            && self.element_configured
+            && self.element_mode
+        {
+            self.request_element(ElementQuery::Hit(self.screen_point()));
+        }
+    }
+
+    pub(super) fn release_control_detection(&mut self) {
+        self.element_configured = false;
+        if let Some(detector) = self.platform.element_detector.as_deref() {
+            // The host makes queued requests window-only before the backend
+            // drops its accessibility connection.
+            detector.release_controls();
+        }
     }
 
     fn request_element(&mut self, kind: ElementQuery) {
@@ -1452,7 +1483,10 @@ impl OverlaySession {
             return;
         };
         for result in detector.take_results() {
-            if self.selection.is_some()
+            if !self.element_mode
+                || self.selection.is_some()
+                || (self.element_only_window
+                    && result.element.kind == iris_element::ElementKind::Accessible)
                 || is_stale(&result, self.element_point, self.element_sequence)
             {
                 continue;
@@ -1728,7 +1762,7 @@ impl OverlaySession {
             self.clear_qr();
             self.element_preview = None;
             self.element_result = None;
-            if self.platform.element_detector.is_some() {
+            if self.element_detection_available() {
                 self.element_mode = true;
                 self.element_configured = false;
                 self.configure_detector();

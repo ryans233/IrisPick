@@ -5,6 +5,7 @@
 
 pub mod capture;
 pub mod clipboard;
+pub mod diagnostics;
 pub mod display;
 pub mod gpu;
 pub mod pin_menu;
@@ -69,3 +70,18 @@ pub fn trim_working_set() {
 pub use service::{acquire_single_instance, signal_existing_instance};
 
 pub use display::cursor_physical;
+
+/// Auto-detected platform/session capabilities and active enhancements.
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
+    diagnostics::collect()
+}
+
+/// Ask macOS to prompt for and register Accessibility access.
+pub fn request_accessibility_permission() -> bool {
+    diagnostics::request_accessibility_permission()
+}
+
+/// Open the macOS Privacy & Security pane for AX control permission.
+pub fn open_accessibility_settings_pane() -> bool {
+    diagnostics::open_accessibility_settings_pane()
+}

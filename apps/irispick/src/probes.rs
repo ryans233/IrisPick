@@ -6,21 +6,21 @@ use std::time::Instant;
 use anyhow::anyhow;
 use iris_config::HotkeySettings;
 use iris_config::RuntimeSettings;
-use iris_core::color::load_app_tonemap;
 use iris_core::frame::{CapturedFrame, MonitorInfo};
 use iris_core::geometry::RectI;
-use iris_render::{AboutUi, RendererKind, SettingsUi, SimpleWindow, SimpleWindowHost};
+use iris_render::{AboutUi, AboutUpdate, RendererKind, SimpleWindow, SimpleWindowHost};
 use iris_ui::overlay::OverlaySession;
+use iris_update::UpdateStore;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::WindowId;
 
 use super::{about_window_options, make_platform};
 
 pub(super) fn run_about(kind: RendererKind) -> anyhow::Result<()> {
     iris_native::init_process();
-    let event_loop = EventLoop::new()?;
+    let event_loop = super::display_event_loop()?;
     let mut app = AboutProbe {
         host: iris_render::window_host(kind),
         about: None,
@@ -124,10 +124,19 @@ impl ApplicationHandler for AboutProbe {
         if self.about.is_some() {
             return;
         }
+        let store = UpdateStore::new();
+        let check_store = store.clone();
+        let update = AboutUpdate {
+            state: store,
+            check: Box::new(move || {
+                let store = check_store.clone();
+                crate::update::spawn_check(store, |_| {});
+            }),
+        };
         match self.host.create(
             event_loop,
             about_window_options(event_loop),
-            Box::new(AboutUi::new()),
+            Box::new(AboutUi::new().with_update(update)),
         ) {
             Ok(about) => {
                 about.window().request_redraw();
@@ -175,9 +184,9 @@ pub(super) fn run_settings(
     hotkeys: HotkeySettings,
 ) -> anyhow::Result<()> {
     iris_native::init_process();
+    let event_loop = super::display_event_loop()?;
     let platform = make_platform()?;
     let color = super::current_color_state(&platform);
-    let event_loop = EventLoop::new()?;
     let mut app = SettingsProbe {
         host: iris_render::window_host(kind),
         settings: None,
@@ -205,18 +214,16 @@ impl ApplicationHandler for SettingsProbe {
         if self.settings.is_some() {
             return;
         }
-        let tone = load_app_tonemap(&self.color);
-        let tone_defaults = iris_core::color::ToneMapSettings::for_frame(&self.color);
         let (runtime, hotkeys) = self.values.clone();
         match self.host.create(
             event_loop,
             super::settings_window_options(event_loop),
-            Box::new(
-                SettingsUi::new(runtime, hotkeys, tone)
-                    .with_tone_defaults(tone_defaults)
-                    .with_wgpu_available(super::WGPU_BACKEND_AVAILABLE)
-                    .with_diagnostics_provider(iris_native::desktop_diagnostics),
-            ),
+            Box::new(super::resident::settings_content(
+                runtime,
+                hotkeys,
+                self.color,
+                |_, _| Ok(()),
+            )),
         ) {
             Ok(window) => {
                 window.window().request_redraw();
@@ -261,7 +268,7 @@ impl ApplicationHandler for SettingsProbe {
 /// without any GUI interaction. The synthetic frame makes it reproducible.
 pub(super) fn pin_crop_probe(kind: RendererKind) -> anyhow::Result<()> {
     iris_native::init_process();
-    let event_loop = EventLoop::new()?;
+    let event_loop = super::display_event_loop()?;
     let mut app = PinCropProbe {
         kind,
         host: None,
@@ -413,7 +420,7 @@ pub(super) fn annotation_probe() -> anyhow::Result<()> {
 
 fn run_renderer_compare(annotations: bool) -> anyhow::Result<()> {
     iris_native::init_process();
-    let event_loop = EventLoop::new()?;
+    let event_loop = super::display_event_loop()?;
     let mut app = RendererDiffProbe {
         report: Vec::new(),
         done: false,
@@ -992,7 +999,7 @@ fn compare_rgba(a: &[u8], b: &[u8]) -> (usize, u8, f64) {
 
 #[cfg(feature = "wgpu-backend")]
 pub(super) fn hdr_probe() -> anyhow::Result<()> {
-    let event_loop = EventLoop::new()?;
+    let event_loop = super::display_event_loop()?;
     let mut app = ProbeApp::default();
     event_loop.run_app(&mut app)?;
     for line in &app.report {
@@ -1040,7 +1047,7 @@ pub(super) fn capture_probe(
         .or_else(|| monitors.into_iter().next())
         .ok_or_else(|| anyhow!("no monitor under cursor"))?;
     println!(
-        "capturing {} bounds={:?} hdr={}",
+        "capturing {} bounds={:?} hdr_metadata={}",
         target.device_name,
         target.bounds_phys,
         target.hdr.is_some()
@@ -1069,12 +1076,13 @@ pub(super) fn capture_probe(
     let frame = last.expect("at least one capture");
 
     println!(
-        "capture ok: {}x{} format={:?} stride={} bytes={}",
+        "capture ok: {}x{} format={:?} stride={} bytes={} mode={}",
         frame.width,
         frame.height,
         frame.format,
         frame.stride,
-        frame.bytes.len()
+        frame.bytes.len(),
+        if frame.format.is_hdr() { "HDR" } else { "SDR" }
     );
     println!(
         "color_state: sdr_white={:.1} max={:.1} s={:.3}",
@@ -1085,22 +1093,36 @@ pub(super) fn capture_probe(
 
     let cx = at_x.unwrap_or(frame.width / 2).min(frame.width - 1);
     let cy = at_y.unwrap_or(frame.height / 2).min(frame.height - 1);
-    let tone = iris_core::color::load_app_tonemap(&frame.color_state);
-    println!(
-        "tonemap: paper={:.0} peak={:.0} exposure={:.2} knee={:.2} shoulder={:.2} toe={:+.2} contrast={:+.2}",
-        tone.paper_white_nits,
-        tone.peak_nits,
-        tone.exposure,
-        tone.knee,
-        tone.shoulder,
-        tone.toe,
-        tone.contrast
-    );
-    if let Some(px) = frame.linear_pixel(cx, cy) {
-        let sdr = tone.to_srgb8(px);
+    let tone = frame
+        .format
+        .is_hdr()
+        .then(|| iris_core::color::load_app_tonemap(&frame.color_state));
+    if let Some(tone) = tone {
         println!(
-            "center ({cx},{cy}) linear=({:.4},{:.4},{:.4}) sdr=#{:02X}{:02X}{:02X}",
-            px.r, px.g, px.b, sdr.r, sdr.g, sdr.b
+            "tonemap: paper={:.0} peak={:.0} exposure={:.2} knee={:.2} shoulder={:.2} toe={:+.2} contrast={:+.2}",
+            tone.paper_white_nits,
+            tone.peak_nits,
+            tone.exposure,
+            tone.knee,
+            tone.shoulder,
+            tone.toe,
+            tone.contrast
+        );
+    } else {
+        println!("tonemap: inactive (SDR)");
+    }
+    if let Some(px) = frame.linear_pixel(cx, cy) {
+        let [r, g, b] = if let Some(tone) = tone {
+            let sdr = tone.to_srgb8(px);
+            [sdr.r, sdr.g, sdr.b]
+        } else {
+            // The SDR renderer copies BGRA8 directly, even with a custom HDR preset.
+            let i = cy as usize * frame.stride + cx as usize * frame.bytes_per_pixel();
+            [frame.bytes[i + 2], frame.bytes[i + 1], frame.bytes[i]]
+        };
+        println!(
+            "center ({cx},{cy}) linear=({:.4},{:.4},{:.4}) sdr=#{r:02X}{g:02X}{b:02X}",
+            px.r, px.g, px.b
         );
     }
 

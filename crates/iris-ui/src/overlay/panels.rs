@@ -2,6 +2,7 @@
 //! curve panel, toolbar and the inline text/comment editors.
 
 use super::*;
+use iris_core::export::SaveFormat;
 
 pub(super) struct TextEditor {
     pub target: Option<usize>,
@@ -74,6 +75,7 @@ pub(super) struct ToolbarResponse {
     pub pin: bool,
     pub copy: bool,
     pub save: bool,
+    pub save_format: Option<SaveFormat>,
     pub quick_save: bool,
     pub label_request: bool,
     pub pointer_toggle: bool,
@@ -145,11 +147,12 @@ pub(super) fn draw_shortcut_hints(
     ctx: &egui::Context,
     screen_pts: egui::Vec2,
     shortcuts: &ShotShortcuts,
+    hdr: bool,
 ) -> (egui::Rect, egui::Rect) {
     let mut lines: Vec<(String, String)> = Vec::new();
     let push = |lines: &mut Vec<(String, String)>, id: ShotShortcutId, desc: &str| {
         let binding = shortcuts.get(id);
-        if binding.is_bound() {
+        if binding.is_bound() && frame_allows_shortcut(id, hdr) {
             lines.push((binding.label(), desc.to_string()));
         }
     };
@@ -292,6 +295,7 @@ pub(super) fn draw_shortcut_hints(
     ));
     let exposure_keys = [ShotShortcutId::ExposureDown, ShotShortcutId::ExposureUp]
         .into_iter()
+        .filter(|&id| frame_allows_shortcut(id, hdr))
         .filter_map(|id| {
             let binding = shortcuts.get(id);
             binding.is_bound().then(|| binding.label())
@@ -416,7 +420,8 @@ pub(super) fn draw_color_picker(
     let painter = ctx.layer_painter(picker_layer());
     let side = 120.0f32;
     let card_w = 210.0f32;
-    let mut card_h = 44.0f32;
+    let hint_h = if view.hint.is_some() { 16.0 } else { 0.0 };
+    let mut card_h = 44.0f32 + hint_h;
     if view.element.is_some() {
         card_h += 58.0;
     }
@@ -612,7 +617,7 @@ pub(super) fn draw_color_picker(
         EguiStroke::new(1.0, Color32::from_gray(120)),
         StrokeKind::Middle,
     );
-    if view.hints {
+    if view.coordinates {
         text_line(
             &card_painter,
             card.min + egui::vec2(10.0, 8.0),
@@ -635,9 +640,18 @@ pub(super) fn draw_color_picker(
         FontId::proportional(14.0),
         Color32::WHITE,
     );
+    if let Some(hint) = &view.hint {
+        text_line(
+            &card_painter,
+            card.min + egui::vec2(10.0, 43.0),
+            hint,
+            FontId::proportional(10.0),
+            Color32::from_gray(160),
+        );
+    }
 
     if let Some(info) = &view.element {
-        let base_y = card.min.y + 42.0;
+        let base_y = card.min.y + 42.0 + hint_h;
         card_painter.line_segment(
             [
                 egui::pos2(card.min.x + 8.0, base_y),
@@ -1994,7 +2008,7 @@ pub(super) fn toolbar(
     selection: Option<RectF>,
     scale: f32,
     screen_pts: egui::Vec2,
-    show_tone_panel: &mut bool,
+    show_tone_panel: Option<&mut bool>,
     can_undo: bool,
     can_redo: bool,
     number_next: &mut u32,
@@ -2057,7 +2071,7 @@ pub(super) fn toolbar(
                         let privacy_tool = if matches!(ui_state.tool, Tool::Mosaic | Tool::Blur) {
                             ui_state.tool
                         } else {
-                            Tool::Mosaic
+                            ui_state.last_privacy
                         };
                         let groups = [
                             (Tool::Select, &[][..]),
@@ -2156,24 +2170,23 @@ pub(super) fn toolbar(
                             response.clear = true;
                         }
                         ui.separator();
-                        if icon_button(
-                            ui,
-                            iris_fonts::icons::Icon::AdjustmentsHorizontal,
-                            *show_tone_panel,
-                        )
-                        .on_hover_text(iris_i18n::tf(
-                            "{label}: live preview",
-                            &[(
-                                "label",
-                                &with_shortcut(
-                                    iris_i18n::t("HDR → SDR curve"),
-                                    shortcuts.get(ShotShortcutId::HdrCurve),
-                                ),
-                            )],
-                        ))
-                        .clicked()
-                        {
-                            *show_tone_panel = !*show_tone_panel;
+                        if let Some(open) = show_tone_panel {
+                            let label = with_shortcut(
+                                iris_i18n::t("HDR → SDR curve"),
+                                shortcuts.get(ShotShortcutId::HdrCurve),
+                            );
+                            let button = icon_button(
+                                ui,
+                                iris_fonts::icons::Icon::AdjustmentsHorizontal,
+                                *open,
+                            )
+                            .on_hover_text(iris_i18n::tf(
+                                "{label}: live preview",
+                                &[("label", &label)],
+                            ));
+                            if button.clicked() {
+                                *open = !*open;
+                            }
                         }
                         let ocr_base = if ocr_mode {
                             iris_i18n::t("Exit OCR")
@@ -2205,13 +2218,39 @@ pub(super) fn toolbar(
                         {
                             response.copy = true;
                         }
-                        if icon_button(ui, iris_fonts::icons::Icon::DeviceFloppy, false)
-                            .on_hover_text(with_shortcut(
-                                iris_i18n::t("Save and exit"),
-                                shortcuts.get(ShotShortcutId::Save),
-                            ))
-                            .clicked()
-                        {
+                        let save_response =
+                            tool_menu_button(ui, iris_fonts::icons::Icon::DeviceFloppy, false, true)
+                                .on_hover_text(with_shortcut(
+                                    iris_i18n::t("Save and exit"),
+                                    shortcuts.get(ShotShortcutId::Save),
+                                ));
+                        let save_corner_clicked = save_response.clicked()
+                            && save_response.interact_pointer_pos().is_some_and(|pos| {
+                                tool_menu_corner_rect(save_response.rect).contains(pos)
+                            });
+                        let save_menu_open =
+                            if save_corner_clicked || save_response.secondary_clicked() {
+                                Some(egui::SetOpenCommand::Toggle)
+                            } else if save_response.clicked() {
+                                Some(egui::SetOpenCommand::Bool(false))
+                            } else {
+                                None
+                            };
+                        egui::Popup::menu(&save_response)
+                            .open_memory(save_menu_open)
+                            .show(|ui| {
+                                response.menu_rect = Some(ui.min_rect());
+                                for format in SaveFormat::ALL {
+                                    if ui
+                                        .button(crate::save_dialog::format_menu_label(format))
+                                        .clicked()
+                                    {
+                                        response.save_format = Some(format);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        if save_response.clicked() && !save_corner_clicked {
                             response.save = true;
                         }
                         if icon_button(ui, iris_fonts::icons::Icon::Bolt, false)
@@ -3082,6 +3121,59 @@ pub(super) fn clear_confirmation(ctx: &egui::Context) -> Option<bool> {
 #[cfg(test)]
 mod picker_tests {
     use super::*;
+
+    #[test]
+    fn curve_button_and_shortcut_hints_follow_each_capture() {
+        use iris_fonts::icons::Icon;
+
+        let ctx = egui::Context::default();
+        iris_fonts::install(&ctx);
+        let screen = egui::vec2(1280.0, 960.0);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+        let shortcuts = ShotShortcuts::default();
+        let mut ui = UiState::default();
+        let mut panel_open = false;
+        let mut draw = |hdr: bool| {
+            let mut output = ctx.run_pass(raw.clone(), |ctx| {
+                register_preview_layer(ctx, screen);
+                toolbar(
+                    ctx,
+                    &mut ui,
+                    Some(RectF::new(20.0, 20.0, 300.0, 180.0)),
+                    1.0,
+                    screen,
+                    hdr.then_some(&mut panel_open),
+                    false,
+                    false,
+                    &mut 1,
+                    &shortcuts,
+                );
+                draw_shortcut_hints(ctx, screen, &shortcuts, hdr);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        // The first pass measures the toolbar. Reuse its state across shots.
+        let _ = draw(false);
+        for hdr in [false, true, false] {
+            let output = draw(hdr);
+            let painted = |label: &str| {
+                output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)
+                })
+            };
+            assert!(painted(&Icon::TextRecognition.glyph().to_string()));
+            assert_eq!(
+                painted(&Icon::AdjustmentsHorizontal.glyph().to_string()),
+                hdr
+            );
+            assert_eq!(painted(iris_i18n::t("HDR curve panel")), hdr);
+            assert_eq!(painted(iris_i18n::t("Exposure −/+")), hdr);
+        }
+    }
 
     #[test]
     fn foreground_dialog_paints_above_registered_preview_layer() {

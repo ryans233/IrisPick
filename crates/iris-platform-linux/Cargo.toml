@@ -27,16 +27,25 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 ash = { version = "0.38", optional = true }
 ashpd = { version = "0.11", default-features = false, features = ["async-std", "wayland"] }
 async-channel = "2.5"
+async-io = "2"
+atspi = { version = "0.30", default-features = false, features = ["proxies"] }
 futures-lite = "2"
 futures-util = { version = "0.3", default-features = false }
+half = { workspace = true }
 libc = "0.2"
 percent-encoding = "2"
+pipewire = { version = "0.10", features = ["v0_3_33"] }
 rfd = { workspace = true }
+rustix = { version = "1", features = ["net"] }
 serde_json = { workspace = true }
+tiny-skia = { workspace = true }
 url = "2"
+x11rb = { version = "0.13", features = ["image", "randr", "resource_manager", "shape"] }
+xkeysym = "0.2"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-scanner = "0.31"
 wl-clipboard-rs = "0.9"
 zbus = { version = "5", default-features = false, features = ["async-io"] }

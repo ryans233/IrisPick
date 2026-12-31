@@ -1,9 +1,122 @@
 //! Target-specific composition root for the native backends.
 //!
-//! Keeps every `cfg(windows)` / `cfg(target_os = "macos")` choice in one crate
-//! so the application entry point and the resident lifecycle are platform-free.
+//! Keeps every `cfg(windows)` / `cfg(target_os = "macos")` / `cfg(target_os = "linux")`
+//! choice in one crate so the application entry point and the resident
+//! lifecycle stay platform-free.
 
-pub use iris_platform::{AppEvent, AppService};
+pub use iris_platform::{AppEvent, AppService, ElementSetup, ElementSetupResult};
+
+use iris_config::{RuntimeSettings, SettingsPlatform};
+use iris_element::ElementPreferences;
+
+/// Resolve the runtime element-detection settings into platform-neutral
+/// capability flags for the overlay session.
+#[cfg(target_os = "linux")]
+pub fn element_preferences(settings: &RuntimeSettings) -> ElementPreferences {
+    ElementPreferences {
+        enabled: settings.linux_elements,
+        controls: settings.linux_atspi,
+        refine: false,
+        prefetch_initial_hit: settings.linux_atspi,
+    }
+}
+
+#[cfg(windows)]
+pub fn element_preferences(settings: &RuntimeSettings) -> ElementPreferences {
+    ElementPreferences {
+        enabled: true,
+        controls: true,
+        refine: settings.win_uia,
+        prefetch_initial_hit: false,
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn element_preferences(_settings: &RuntimeSettings) -> ElementPreferences {
+    ElementPreferences {
+        enabled: true,
+        controls: true,
+        refine: false,
+        prefetch_initial_hit: false,
+    }
+}
+
+/// Which platform-specific settings the settings window should expose.
+#[cfg(target_os = "linux")]
+pub fn settings_platform() -> SettingsPlatform {
+    SettingsPlatform {
+        linux_elements: true,
+        windows_uia: false,
+    }
+}
+
+#[cfg(windows)]
+pub fn settings_platform() -> SettingsPlatform {
+    SettingsPlatform {
+        linux_elements: false,
+        windows_uia: true,
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn settings_platform() -> SettingsPlatform {
+    SettingsPlatform::default()
+}
+
+/// Apply platform-specific creation attributes to a simple window.
+///
+/// Keeps OS window properties (for example the Wayland app id) behind the
+/// composition root instead of inside the renderer backends.
+pub fn window_attributes(
+    app_id: &str,
+    attrs: winit::window::WindowAttributes,
+) -> winit::window::WindowAttributes {
+    #[cfg(target_os = "linux")]
+    {
+        iris_platform_linux::apply_attributes(app_id, attrs)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app_id;
+        attrs
+    }
+}
+
+/// True when element detection needs an explicit helper-extension setup step.
+#[cfg(target_os = "linux")]
+pub fn element_setup_required() -> bool {
+    iris_platform_linux::element_setup_required()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn element_setup_required() -> bool {
+    false
+}
+
+/// Ensure the platform element-detection helper is ready.
+#[cfg(target_os = "linux")]
+pub fn ensure_element_setup() -> ElementSetup {
+    iris_platform_linux::ensure_element_setup()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn ensure_element_setup() -> ElementSetup {
+    ElementSetup::NotApplicable
+}
+
+/// Run the platform's interactive element-detection setup flow.
+///
+/// On GNOME Wayland this asks whether to install/enable the helper extension
+/// and persists an explicit refusal. Other platforms do nothing.
+#[cfg(target_os = "linux")]
+pub fn configure_element_detection(runtime: &mut RuntimeSettings) -> ElementSetupResult {
+    iris_platform_linux::configure_element_detection(runtime)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn configure_element_detection(_runtime: &mut RuntimeSettings) -> ElementSetupResult {
+    ElementSetupResult::Unchanged
+}
 
 use iris_platform::{CaptureError, Platform};
 
@@ -90,6 +203,19 @@ pub fn system_locale() -> Option<String> {
     iris_platform_mac::system_locale()
 }
 
+/// Logical dimensions of the monitor new windows open on, when the platform
+/// can report them independently of winit (Wayland fractional scaling).
+#[cfg(target_os = "linux")]
+pub fn logical_monitor_size() -> Option<(f64, f64)> {
+    iris_platform_linux::wayland_logical_size()
+}
+
+/// Non-Wayland platforms let winit's monitor scale determine window sizing.
+#[cfg(not(target_os = "linux"))]
+pub fn logical_monitor_size() -> Option<(f64, f64)> {
+    None
+}
+
 /// Locale fallback for targets without a native language query.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn system_locale() -> Option<String> {
@@ -139,9 +265,16 @@ pub fn start_service(
     on_event: impl Fn(AppEvent) + Send + Sync + 'static,
     hotkeys: iris_config::HotkeySettings,
 ) -> Result<Box<dyn AppService>, String> {
-    Ok(Box::new(
-        iris_platform_linux::service::PlatformService::start(on_event, hotkeys)?,
-    ))
+    Ok(Box::new(iris_platform_linux::PlatformService::start(
+        on_event, hotkeys,
+    )?))
+}
+
+/// Run any internal clipboard owner before probing the desktop or opening UI.
+pub fn run_process_helper() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    iris_platform_linux::init_process()?;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -156,7 +289,7 @@ pub fn init_process() {
 
 #[cfg(target_os = "linux")]
 pub fn init_process() {
-    iris_platform_linux::init_process();
+    // run_process_helper validated the inherited display before argument parsing.
 }
 
 #[cfg(windows)]
@@ -174,19 +307,30 @@ pub fn trim_working_set() {
     iris_platform_linux::trim_working_set();
 }
 
-#[cfg(windows)]
-pub fn acquire_single_instance() -> bool {
-    iris_platform_win::tray::acquire_single_instance()
+/// Share the event loop's display connection with the platform backend.
+pub fn bind_display(display: winit::event_loop::OwnedDisplayHandle) {
+    #[cfg(target_os = "linux")]
+    iris_platform_linux::bind_display(display);
+    #[cfg(not(target_os = "linux"))]
+    let _ = display;
 }
 
-#[cfg(target_os = "macos")]
-pub fn acquire_single_instance() -> bool {
-    iris_platform_mac::acquire_single_instance()
-}
-
-#[cfg(target_os = "linux")]
-pub fn acquire_single_instance() -> bool {
+/// A lock conflict is a normal second launch. Other failures prevent startup.
+pub fn acquire_single_instance() -> Result<bool, String> {
+    #[cfg(windows)]
+    return Ok(iris_platform_win::tray::acquire_single_instance());
+    #[cfg(target_os = "macos")]
+    return Ok(iris_platform_mac::acquire_single_instance());
+    #[cfg(target_os = "linux")]
     iris_platform_linux::acquire_single_instance()
+}
+
+/// Unix command socket for the current graphical session.
+pub fn ipc_path() -> Result<std::path::PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    return iris_platform_linux::ipc_path();
+    #[cfg(not(target_os = "linux"))]
+    Err("resident socket paths are only available on Linux".into())
 }
 
 #[cfg(windows)]
@@ -204,6 +348,32 @@ pub fn signal_existing_instance() {
     iris_platform_linux::signal_existing_instance();
 }
 
+/// Reuse the resident settings or about window when the platform supports it.
+pub fn forward_to_resident(event: AppEvent) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    if iris_platform_linux::resident_running()? {
+        activate_resident(&[event])?;
+        return Ok(true);
+    }
+    let _ = event;
+    Ok(false)
+}
+
+/// Forward startup actions to the existing resident. Platforms whose
+/// instance protocol supports only activation keep their existing behaviour.
+pub fn activate_resident(events: &[AppEvent]) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        iris_platform_linux::activate_resident(events)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = events;
+        signal_existing_instance();
+        Ok(())
+    }
+}
+
 /// Whether launching the resident app at user login is currently enabled.
 #[cfg(windows)]
 pub fn launch_at_login_enabled() -> Result<bool, String> {
@@ -219,7 +389,7 @@ pub fn launch_at_login_enabled() -> Result<bool, String> {
 /// Whether launching the resident app at user login is currently enabled.
 #[cfg(target_os = "linux")]
 pub fn launch_at_login_enabled() -> Result<bool, String> {
-    iris_platform_linux::startup::launch_at_login_enabled()
+    iris_platform_linux::launch_at_login_enabled()
 }
 
 /// Other targets have no startup integration yet.
@@ -243,19 +413,68 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
 /// Enable or disable launching the resident app at user login.
 #[cfg(target_os = "linux")]
 pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
-    iris_platform_linux::startup::set_launch_at_login(enabled)
+    iris_platform_linux::set_launch_at_login(enabled)
 }
 
-/// Auto-detected compositor/WM and active Linux enhancement paths.
+/// Auto-detected platform/session capabilities and active enhancements.
+#[cfg(windows)]
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
+    iris_platform_win::system_diagnostics()
+}
+
+/// Auto-detected platform/session capabilities and active enhancements.
+#[cfg(target_os = "macos")]
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
+    iris_platform_mac::system_diagnostics()
+}
+
+/// Auto-detected platform/session capabilities and active enhancements.
 #[cfg(target_os = "linux")]
-pub fn desktop_diagnostics() -> Option<iris_config::DesktopDiagnostics> {
-    Some(iris_platform_linux::desktop_diagnostics())
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
+    let mut report = iris_platform_linux::system_diagnostics();
+    let (state, detail) = match iris_ocr::discover_model_dir(None) {
+        Ok(path) => (
+            iris_config::CapabilityState::Active,
+            path.display().to_string(),
+        ),
+        Err(err) => (iris_config::CapabilityState::Unavailable, err.to_string()),
+    };
+    report.capabilities.push(iris_config::CapabilityItem {
+        name: iris_i18n::t("OCR model files").into(),
+        state,
+        detail,
+    });
+    report
 }
 
-/// Other platforms do not currently expose a WM diagnostics card.
-#[cfg(not(target_os = "linux"))]
-pub fn desktop_diagnostics() -> Option<iris_config::DesktopDiagnostics> {
-    None
+/// Execute an OS remediation action offered by the Diagnostics page.
+#[cfg(target_os = "macos")]
+pub fn handle_system_action(action: iris_config::SystemAction) {
+    match action {
+        iris_config::SystemAction::RequestAccessibility
+        | iris_config::SystemAction::GrantSystemAppProtectionOverride => {
+            iris_platform_mac::request_accessibility_permission();
+            iris_platform_mac::open_accessibility_settings_pane();
+        }
+    }
+}
+
+/// Execute an OS remediation action offered by the Diagnostics page.
+#[cfg(not(target_os = "macos"))]
+pub fn handle_system_action(_action: iris_config::SystemAction) {}
+
+/// Minimal report for targets without a native platform backend.
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+pub fn system_diagnostics() -> iris_config::SystemDiagnostics {
+    iris_config::SystemDiagnostics {
+        version: env!("CARGO_PKG_VERSION").into(),
+        platform: format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
+        session: "Unknown".into(),
+        compositor: "Unknown".into(),
+        detection_source: "std::env::consts".into(),
+        capabilities: Vec::new(),
+        system_action: None,
+    }
 }
 
 /// Other targets have no startup integration yet.
