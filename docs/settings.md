@@ -248,7 +248,9 @@ alpha.
 | --- | --- | --- | --- |
 | `manual_template` | `IRISPICK_SAVE_NAME_TEMPLATE` | `IrisPick_$yyyy-MM-dd_HH-mm-ss$.png` | Default file name in the manual save dialog |
 | `quick_path` | `IRISPICK_SAVE_QUICK_PATH` | `%IRISPICK_PICTURES%/IrisPick_$yyyy-MM-dd_HH-mm-ss$.png` | Full path template for quick save; no dialog |
-| `format` | `IRISPICK_SAVE_FORMAT` | `png` | `png` / `jpg` (`jpeg` alias) / `webp` / `bmp` / `gif`; changes retarget literal template extensions |
+| `format` | `IRISPICK_SAVE_FORMAT` | `png` | Manual save format (overlay dialog and pins): `png` / `jpg` (`jpeg` alias) / `webp` / `bmp` / `gif`; changes retarget literal `manual_template` extensions |
+| `quick_format` | `IRISPICK_SAVE_QUICK_FORMAT` | `png` | Quick save format, independent of `format`; changes retarget literal `quick_path` extensions |
+| `auto_format` | `IRISPICK_SAVE_AUTO_FORMAT` | `png` | Auto-save format, independent of `format`; changes retarget literal `auto_path` extensions |
 | `quality` | `IRISPICK_SAVE_QUALITY` | `100` | 0–100; JPEG only |
 | `on_conflict` | `IRISPICK_SAVE_ON_CONFLICT` | `suffix` | `suffix` (`shot_1.png`, aliases `add`/`number`) or `overwrite` (alias `replace`) |
 | `after` | `IRISPICK_SAVE_AFTER` | `none` | `none` / `file` / `path`; also accepts `off`, `copy_file`, `copy_path` |
@@ -257,13 +259,19 @@ alpha.
 | `auto_triggers` | `IRISPICK_SAVE_AUTO_TRIGGERS` | `all` | `all`, `none`, or comma subset of `copy,pin,save,ocr` |
 | `auto_cleanup_days` | `IRISPICK_SAVE_AUTO_CLEANUP_DAYS` | off | `1`–`365`; `0` or unset disables cleanup |
 
+`IRISPICK_SAVE_FORMAT` keeps its legacy global meaning for environment
+overrides: it sets all three formats before `IRISPICK_SAVE_QUICK_FORMAT` and
+`IRISPICK_SAVE_AUTO_FORMAT` are applied. Settings files from older versions
+without the per-path fields load with quick and auto inheriting the old
+shared `format`.
+
 ### Save methods and triggers
 
 | Method | Trigger | Destination | Notes |
 | --- | --- | --- | --- |
 | Manual | `Ctrl+S` / `⌘S`, toolbar **Save**, pin `Ctrl+S` / `⌘S` | System dialog | Uses the configured `format` directly; the toolbar Save corner menu (or a pin's Save as submenu) chooses a temporary format and retargets the filename suffix; a typed supported extension overrides the chosen format for that file; cancel writes nothing |
-| Quick | `Ctrl+Shift+S` / `⌘⇧S`, toolbar **Quick save** | Configured quick path | No dialog; conflict policy applies |
-| Auto | copy, pin, save or OCR | Configured auto path | Fires at most once per screenshot flow even if several triggers fire; conflict policy applies |
+| Quick | `Ctrl+Shift+S` / `⌘⇧S`, toolbar **Quick save** | Configured quick path | Uses the configured `quick_format`; no dialog; conflict policy applies |
+| Auto | copy, pin, save or OCR | Configured auto path | Uses the configured `auto_format`; fires at most once per screenshot flow even if several triggers fire; conflict policy applies |
 | Copy | `Ctrl+C` / `⌘C`, `Enter`, double-click, toolbar **Copy** | Clipboard | Always PNG with alpha; triggers auto save when `copy` is enabled |
 
 `on_conflict` applies to quick and auto saves; a path chosen in the manual
@@ -291,10 +299,12 @@ Templates are used by `manual_template`, `quick_path` and `auto_path`:
 - Modifiers: `%title#10%` truncates to 10 characters; `%process!%` drops the
   final extension (`Editor.exe` → `Editor`); combine them as `%process!#12%`.
 - Illegal file-name characters in title/process become `-`.
-- Every template must be non-empty and end with the extension of the selected
-  format (`.png` / `.jpg` / `.webp` / `.bmp` / `.gif`). Changing `format`
-  retargets literal extensions automatically. The Save page shows template
-  validation errors and rejects invalid templates before Apply.
+- Every template must be non-empty and end with the extension of its own
+  format (`.png` / `.jpg` / `.webp` / `.bmp` / `.gif`): `manual_template` uses
+  `format`, `quick_path` uses `quick_format`, and `auto_path` uses
+  `auto_format`. Changing one format retargets only that template's literal
+  extension. The Save page shows template validation errors and rejects
+  invalid templates before Apply.
 - `%IRISPICK_PICTURES%` uses the OS Pictures location where available: the
   Windows `FOLDERID_Pictures` Known Folder (including OneDrive redirection),
   `$XDG_PICTURES_DIR` or `user-dirs.dirs` on Linux. macOS does not override the
